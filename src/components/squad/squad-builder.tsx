@@ -293,7 +293,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
 
   return (
     <DndContext id="squad-dnd" sensors={sensors} onDragEnd={onDragEnd}>
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="min-w-0 space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <input

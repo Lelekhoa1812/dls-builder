@@ -7,7 +7,7 @@ import { ratingBand } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
 import { crestUrl, cn } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
-import { PlayersTable } from "@/components/players/players-table";
+import { ResponsivePlayers } from "@/components/players/players-list";
 
 
 export async function generateMetadata({ params }: PageProps<"/clubs/[slug]">): Promise<Metadata> {
@@ -41,7 +41,7 @@ function RosterGroup({ id, title, players, team }: { id: string; title: string; 
       {players.length === 0 ? (
         <div className="rounded-xl border border-dashed border-line-strong bg-panel px-6 py-8 text-center text-ink-2">No {title.toLowerCase()} in this squad.</div>
       ) : (
-        <PlayersTable
+        <ResponsivePlayers
           items={players}
           sort="ovr"
           dir="desc"

@@ -11,6 +11,7 @@ const NAV = [
   { href: "/upgrade", label: "Upgrade lab" },
   { href: "/compare", label: "Compare" },
   { href: "/clubs", label: "Clubs" },
+  { href: "/nations", label: "Nations" },
   { href: "/versions", label: "Versions" },
 ];
 

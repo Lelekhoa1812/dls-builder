@@ -7,7 +7,7 @@ import type { PlayerRow } from "@/lib/dls/types";
 import { cn, slugify } from "@/lib/utils";
 import { Flag } from "@/components/ui/badges";
 import { Rating } from "@/components/ui/rating";
-import { PlayersTable } from "@/components/players/players-table";
+import { ResponsivePlayers } from "@/components/players/players-list";
 import { ratingBand } from "@/lib/dls/stats";
 
 
@@ -44,7 +44,7 @@ function RosterGroup({ id, title, players, country }: { id: string; title: strin
       {players.length === 0 ? (
         <div className="rounded-xl border border-dashed border-line-strong bg-panel px-6 py-8 text-center text-ink-2">No {title.toLowerCase()} for {country}.</div>
       ) : (
-        <PlayersTable
+        <ResponsivePlayers
           items={players}
           sort="ovr"
           dir="desc"

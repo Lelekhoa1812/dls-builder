@@ -6,6 +6,7 @@ import { FilterPanel } from "@/components/players/filter-panel";
 import { ResultsToolbar } from "@/components/players/results-toolbar";
 import { PlayersTable } from "@/components/players/players-table";
 import { PlayerCard } from "@/components/players/player-card";
+import { PlayersList } from "@/components/players/players-list";
 import { Pagination } from "@/components/players/pagination";
 
 export const metadata: Metadata = {
@@ -63,7 +64,14 @@ export default async function PlayersPage({ searchParams }: PageProps<"/players"
               ))}
             </div>
           ) : (
-            <PlayersTable items={data.items} sort={sort} dir={dir} sortHref={(k, d) => withParams({ sort: k === "ovr" ? null : k, dir: d, page: null })} />
+            <>
+              <div className="md:hidden">
+                <PlayersList items={data.items} />
+              </div>
+              <div className="hidden md:block">
+                <PlayersTable items={data.items} sort={sort} dir={dir} sortHref={(k, d) => withParams({ sort: k === "ovr" ? null : k, dir: d, page: null })} />
+              </div>
+            </>
           )}
           <Pagination page={data.page} pages={pages} href={(n) => withParams({ page: n === 1 ? null : String(n) })} />
         </div>
