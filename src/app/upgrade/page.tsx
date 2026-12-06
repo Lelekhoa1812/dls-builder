@@ -11,7 +11,7 @@ import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
 
 export const metadata: Metadata = {
-  title: "Upgrade lab",
+  title: "Upgrade",
   description: "Simulate Dream League Soccer player development: spend 100 development points, see each stat's cost and the overall you end up with.",
 };
 
@@ -22,7 +22,7 @@ export default async function UpgradePage({ searchParams }: PageProps<"/upgrade"
   return (
     <div className="mx-auto max-w-[1100px] px-4 py-6 lg:px-6">
       <header className="mb-5">
-        <h1 className="font-display text-4xl font-bold uppercase tracking-wide">Upgrade lab</h1>
+        <h1 className="font-display text-4xl font-bold uppercase tracking-wide">Upgrade</h1>
         <p className="mt-1 max-w-[70ch] text-ink-2">
           Every standard card has 100 development points. Each stat costs a different number of points per +1, so the same budget lands differently depending on where you spend it.
         </p>

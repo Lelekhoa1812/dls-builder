@@ -120,7 +120,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
               <ArrowLeftRight className="size-4" /> Compare
             </Link>
             <FavouriteButton id={p.id} name={p.display_name} />
-            <a href="#upgrade" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Upgrade lab</a>
+            <a href="#upgrade" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Upgrade</a>
             <a href="#reviews" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Reviews{reviews.count ? ` (${reviews.count})` : ""}</a>
           </div>
         </div>
@@ -143,7 +143,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
         </div>
       </Section>
 
-      <Section id="upgrade" title="Upgrade lab" aside={<Link href={`/upgrade?p=${p.id}`} className="text-sm text-ink-3 hover:text-ink">Open full screen</Link>}>
+      <Section id="upgrade" title="Upgrade" aside={<Link href={`/upgrade?p=${p.id}`} className="text-sm text-ink-3 hover:text-ink">Open full screen</Link>}>
         <UpgradeLab key={p.id} pos={p.pos} stats={p.stats} cardType={p.card_type} initial={typeof sp.build === "string" ? sp.build : null} />
       </Section>
 

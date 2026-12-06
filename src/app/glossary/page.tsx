@@ -14,7 +14,7 @@ export default function GlossaryPage() {
       <header className="mb-6 max-w-[70ch]">
         <h1 className="font-display text-4xl font-bold uppercase tracking-wide">Glossary</h1>
         <p className="mt-2 text-ink-2">
-          What each stat, position, card type and rating means on this site, and how the upgrade lab and squad builder use them.
+          What each stat, position, card type and rating means on this site, and how the Upgrade page and Builder use them.
         </p>
       </header>
 

@@ -7,7 +7,7 @@ import { PositionBadge, Flag } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
 import type { PlayerRow } from "@/lib/dls/types";
 
-/** Inline typeahead that hands back a player. Used by compare and the upgrade lab. */
+/** Inline typeahead that hands back a player. Used by compare and the Upgrade page. */
 export function PlayerPicker({ onPick, placeholder = "Add a player", autoFocus }: { onPick: (p: PlayerRow) => void; placeholder?: string; autoFocus?: boolean }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);

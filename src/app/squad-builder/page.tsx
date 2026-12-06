@@ -6,7 +6,7 @@ import { getPlayer, getPlayersByIds, getTeamBySlug } from "@/lib/server/players"
 import { autofill } from "@/lib/server/squads";
 
 export const metadata: Metadata = {
-  title: "Squad builder",
+  title: "Builder",
   description: "Build your Dream League Soccer XI on a real pitch: 14 formations, positional fit, team ratings, shareable links and PNG export.",
 };
 
@@ -46,7 +46,7 @@ export default async function SquadBuilderPage({ searchParams }: PageProps<"/squ
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 lg:px-6">
       <header className="mb-5">
-        <h1 className="font-display text-4xl font-bold uppercase tracking-wide">Squad builder</h1>
+        <h1 className="font-display text-4xl font-bold uppercase tracking-wide">Builder</h1>
         <p className="mt-1 text-ink-2">Pick a formation, fill each role and watch the ratings move. Fit dots show who is playing out of position.</p>
       </header>
       <SquadBuilder initial={initial} />

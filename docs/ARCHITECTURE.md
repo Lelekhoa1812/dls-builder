@@ -40,7 +40,7 @@ The development model comes from the upgrade simulator module. Each card has 100
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Cost | 1.576 | 1.2641 | 0.5389 | 1.5298 | 2.1145 | 1.0077 | 0.9892 | 0.9866 | 4.9476 | 4.5596 |
 
-Weight divided by cost is about 10,000 for every stat. So one development point buys about 0.1 OVR wherever it goes, and the stat cap of 100 is the only real constraint. The upgrade lab says this in its copy.
+Weight divided by cost is about 10,000 for every stat. So one development point buys about 0.1 OVR wherever it goes, and the stat cap of 100 is the only real constraint. The Upgrade page says this in its copy.
 
 ## Request path
 

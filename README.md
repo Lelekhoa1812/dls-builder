@@ -4,8 +4,8 @@ A Dream League Soccer player database and squad builder. Production: https://dls
 
 - **Player database**: all 15,483 cards. You can filter by position, overall, card type, club, nation, height, age, foot, market availability and minimum per-stat values. Every filter lives in the URL, so any search can be shared.
 - **Player pages**: show the exact (decimal) overall, an attribute radar, rating history across game versions, similar players and community reviews.
-- **Upgrade lab**: simulates spending the 100 development points, using the game's per-stat costs.
-- **Squad builder**: 14 formations on a scaled pitch. You can drag and drop players, and each one shows how well they fit their position. Team ratings are split into ATT, MID, DEF and GK. The builder can fill a best XI automatically or prefill a club's squad. Squads can be shared with a saved link or a stateless link, or exported as a PNG.
+- **Upgrade**: simulates spending the 100 development points, using the game's per-stat costs.
+- **Builder**: 14 formations on a scaled pitch. You can drag and drop players, and each one shows how well they fit their position. Team ratings are split into ATT, MID, DEF and GK. The builder can fill a best XI automatically or prefill a club's squad. Squads can be shared with a saved link or a stateless link, or exported as a PNG.
 - **Compare**: up to four players side by side.
 - **Other pages**: clubs, nations and a game-version changelog (risers, fallers and new cards).
 

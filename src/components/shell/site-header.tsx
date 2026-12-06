@@ -8,8 +8,8 @@ import { Heart } from "lucide-react";
 
 const NAV = [
   { href: "/players", label: "Players" },
-  { href: "/squad-builder", label: "Squad builder" },
-  { href: "/upgrade", label: "Upgrade lab" },
+  { href: "/squad-builder", label: "Builder" },
+  { href: "/upgrade", label: "Upgrade" },
   { href: "/compare", label: "Compare" },
   { href: "/clubs", label: "Clubs" },
   { href: "/nations", label: "Nations" },
@@ -23,9 +23,14 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-4 px-4 lg:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-2" aria-label="DLS Builder home">
-          <svg viewBox="0 0 32 32" className="size-7" aria-hidden>
-            <rect width="32" height="32" rx="7" fill="var(--accent)" />
-            <path d="M6 22.5h20M16 9.5v13M10 22.5a6 6 0 0 1 12 0" stroke="var(--accent-ink)" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+          <svg viewBox="0 0 64 64" className="size-8" aria-hidden>
+            <rect width="64" height="64" rx="14" fill="var(--accent)" />
+            <g fill="none" stroke="var(--accent-ink)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="11" y="13" width="42" height="38" rx="4" />
+              <path d="M11 32h42" />
+              <circle cx="32" cy="32" r="8.5" />
+            </g>
+            <circle cx="32" cy="32" r="3.6" fill="var(--accent-ink)" />
           </svg>
           <span className="font-display text-xl font-bold uppercase tracking-wide">DLS Builder</span>
         </Link>

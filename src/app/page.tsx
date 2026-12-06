@@ -33,8 +33,8 @@ export default async function Home() {
           <nav className="grid grid-cols-1 gap-2 sm:grid-cols-3" aria-label="Start here">
             {[
               ["/players", "Player database", "Filter by any stat"],
-              ["/squad-builder", "Squad builder", "14 formations"],
-              ["/upgrade", "Upgrade lab", "Spend 100 points"],
+              ["/squad-builder", "Builder", "14 formations"],
+              ["/upgrade", "Upgrade", "Spend 100 points"],
             ].map(([href, label, sub]) => (
               <Link key={href} href={href} className="group flex items-center justify-between rounded-lg border border-line bg-panel px-3.5 py-3 transition-colors hover:border-line-strong">
                 <span>
