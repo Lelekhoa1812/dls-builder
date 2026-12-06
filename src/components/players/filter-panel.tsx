@@ -80,18 +80,23 @@ function SearchableList({ items, selected, onToggle, placeholder, renderLabel }:
   );
 }
 
-export function FilterPanel({ facets }: { facets: Facets }) {
-  const { params, update } = useQueryUpdate();
-  const [open, setOpen] = useState(false);
-  const list = (k: string) => (params.get(k) ?? "").split(",").filter(Boolean);
+export type FieldApi = {
+  get: (k: string) => string | null;
+  update: (patch: Record<string, string | string[] | number | null | undefined>) => void;
+};
+
+/** The filter controls, independent of where state lives (URL on /players, local state in the Builder). */
+export function FilterFields({ facets, get, update, omit = [] }: { facets: Facets; omit?: string[] } & FieldApi) {
+  const params = { get };
+  const list = (k: string) => (get(k) ?? "").split(",").filter(Boolean);
   const toggleIn = (k: string, v: string) => {
     const cur = list(k);
     update({ [k]: cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v] });
   };
-  const activeCount = [...params.keys()].filter((k) => !["sort", "dir", "page", "view", "q"].includes(k)).length;
 
-  const body = (
+  return (
     <>
+      {!omit.includes("pos") && (
       <Section title="Position" aside={list("pos").length ? <button className="text-xs text-ink-3 hover:text-ink" onClick={() => update({ pos: null })}>Clear</button> : null}>
         <div className="space-y-2">
           {Object.entries(POSITION_GROUPS).map(([group, poss]) => (
@@ -105,6 +110,7 @@ export function FilterPanel({ facets }: { facets: Facets }) {
           ))}
         </div>
       </Section>
+      )}
       <Section title="Overall">
         <RangeInputs key={`ovr-${params.get("ovrMin")}-${params.get("ovrMax")}`} label="Overall" min={40} max={100} lo={params.get("ovrMin")} hi={params.get("ovrMax")} onCommit={(a, b) => update({ ovrMin: a, ovrMax: b })} />
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -185,6 +191,13 @@ export function FilterPanel({ facets }: { facets: Facets }) {
       </Section>
     </>
   );
+}
+
+export function FilterPanel({ facets }: { facets: Facets }) {
+  const { params, update } = useQueryUpdate();
+  const [open, setOpen] = useState(false);
+  const activeCount = [...params.keys()].filter((k) => !["sort", "dir", "page", "view", "q"].includes(k)).length;
+  const body = <FilterFields facets={facets} get={(k) => params.get(k)} update={update} />;
 
   return (
     <>

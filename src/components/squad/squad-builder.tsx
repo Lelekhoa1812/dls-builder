@@ -1,8 +1,8 @@
 "use client";
 import { DndContext, PointerSensor, KeyboardSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { Check, Download, Link2, Loader2, Plus, RotateCcw, Save, Search, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Download, Link2, Loader2, Plus, RotateCcw, Save, Search, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FIT_LABEL, FORMATIONS, FORMATION_NAMES, slotFit, type Fit } from "@/lib/dls/formations";
 import { BENCH_SIZE, emptySquad, encodeSquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import { POSITIONS, ratingBand } from "@/lib/dls/stats";
@@ -11,11 +11,27 @@ import { cn } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
-import { usePlayerSearch } from "@/components/shell/command-search";
+import type { Facets } from "@/lib/server/players";
+import { FilterChips, FilterDialog, activeChips, type FilterParams } from "./picker-filters";
 import { PitchMarkings, pitchSurface } from "./pitch";
 
 type Target = { kind: "slot"; index: number } | { kind: "bench"; index: number };
 const DRAFT_KEY = "dls:squad-draft:v1";
+const DESKTOP = "(min-width: 1024px)";
+const PICKER_LIMIT = 30;
+
+/** True from the `lg` breakpoint, where the picker is a sidebar panel instead of a bottom sheet. Defaults to desktop on the server. */
+function useIsDesktop() {
+  return useSyncExternalStore(
+    (cb) => {
+      const m = window.matchMedia(DESKTOP);
+      m.addEventListener("change", cb);
+      return () => m.removeEventListener("change", cb);
+    },
+    () => window.matchMedia(DESKTOP).matches,
+    () => true,
+  );
+}
 
 const FIT_TONE: Record<Fit, string> = {
   natural: "bg-great",
@@ -168,19 +184,80 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     setSeenRole(role);
     setPosFilter(role);
   }
-  const { results, loading } = usePlayerSearch(q, q.trim().length >= 2 ? posFilter : undefined);
-  const [suggested, setSuggested] = useState<PlayerRow[]>([]);
+  const [fp, setFp] = useState<FilterParams>({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [facets, setFacets] = useState<Facets | null>(null);
+  const [list, setList] = useState<PlayerRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const isDesktop = useIsDesktop();
+  const sheetOpen = target !== null && !isDesktop;
+  const sheetRef = useRef<HTMLElement>(null);
+
+  const fupdate = useCallback((patch: Record<string, string | string[] | number | null | undefined>) => {
+    setFp((cur) => {
+      const n = { ...cur };
+      for (const [k, v] of Object.entries(patch)) {
+        if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) delete n[k];
+        else n[k] = Array.isArray(v) ? v.join(",") : String(v);
+      }
+      return n;
+    });
+  }, []);
+  const fieldApi = useMemo(() => ({ get: (k: string) => fp[k] ?? null, update: fupdate }), [fp, fupdate]);
+  const chips = useMemo(() => activeChips(fp), [fp]);
+  const resetFilters = () => setFp({});
+
   useEffect(() => {
-    if (q.trim().length >= 2) return;
-    const ctrl = new AbortController();
-    const p = new URLSearchParams({ limit: "20", ...(posFilter ? { pos: posFilter } : {}) });
-    fetch(`/api/players?${p}`, { signal: ctrl.signal })
+    if (!filtersOpen || facets) return;
+    fetch("/api/facets")
       .then((r) => r.json())
-      .then((d) => setSuggested(d.items ?? []))
+      .then(setFacets)
       .catch(() => {});
-    return () => ctrl.abort();
-  }, [posFilter, q]);
-  const list = q.trim().length >= 2 ? results : suggested;
+  }, [filtersOpen, facets]);
+
+  // One request per (search text, position chip, filters). Typing is debounced; chip and filter changes are not.
+  const listQuery = useMemo(() => {
+    const p = new URLSearchParams({ limit: String(PICKER_LIMIT) });
+    if (posFilter) p.set("pos", posFilter);
+    if (q.trim().length >= 2) p.set("q", q.trim());
+    for (const [k, v] of Object.entries(fp)) p.set(k, v);
+    return p.toString();
+  }, [posFilter, q, fp]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => {
+      setLoading(true);
+      fetch(`/api/players?${listQuery}`, { signal: ctrl.signal })
+        .then((r) => (r.ok ? r.json() : { items: [], total: 0 }))
+        .then((d) => {
+          setList(d.items ?? []);
+          setTotal(d.total ?? 0);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
+    }, q.trim().length >= 2 ? 160 : 0);
+    return () => {
+      clearTimeout(t);
+      ctrl.abort();
+    };
+  }, [listQuery, q]);
+
+  // Bottom sheet behaviour on small screens: lock page scroll, close on Escape, move focus into the sheet.
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    sheetRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && setTarget(null);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [sheetOpen]);
   const inSquad = useMemo(() => new Set([...squad.slots.filter(Boolean).map((p) => p!.id), ...squad.bench.map((p) => p.id)]), [squad]);
   const ratings = useMemo(() => squadRatings(squad), [squad]);
 
@@ -202,9 +279,10 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       }
       return next;
     });
-    // Advance to the next empty slot so building an XI is a quick run of clicks.
+    // Desktop: advance to the next empty slot so building an XI is a quick run of clicks.
+    // Mobile: close the sheet so the player lands on the pitch where the user can see it.
     setTarget((t) => {
-      if (!t || t.kind !== "slot") return null;
+      if (!t || t.kind !== "slot" || !isDesktop) return null;
       const nextEmpty = squad.slots.findIndex((x, i) => !x && i !== t.index);
       return nextEmpty >= 0 ? { kind: "slot", index: nextEmpty } : null;
     });
@@ -361,7 +439,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
               {(Object.keys(FIT_TONE) as Fit[]).map((f) => (
                 <span key={f} className="flex items-center gap-1.5"><span className={cn("size-2.5 rounded-full", FIT_TONE[f])} />{FIT_LABEL[f]}</span>
               ))}
-              <span>Drag players to swap. Select a slot, then pick from the list.</span>
+              <span>Drag players to swap. <span className="lg:hidden">Tap a slot to pick a player.</span><span className="max-lg:hidden">Select a slot, then pick from the list.</span></span>
             </p>
           </div>
 
@@ -404,14 +482,28 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
             )}
           </section>
 
-          <section className="rounded-xl border border-line bg-panel" aria-labelledby="pick-h">
-            <div className="border-b border-line p-4 pb-3">
+          {sheetOpen && <button type="button" aria-label="Close player picker" onClick={() => setTarget(null)} className="fixed inset-0 z-[60] bg-black/65 lg:hidden" />}
+          <section
+            ref={sheetRef}
+            tabIndex={-1}
+            role={sheetOpen ? "dialog" : undefined}
+            aria-modal={sheetOpen || undefined}
+            aria-labelledby="pick-h"
+            className={cn(
+              "flex flex-col border border-line bg-panel outline-none",
+              "fixed inset-x-0 bottom-0 z-[61] h-[86dvh] rounded-t-2xl shadow-[0_-16px_48px_rgba(0,0,0,0.55)]",
+              target === null && "max-lg:hidden",
+              "lg:static lg:z-auto lg:h-auto lg:rounded-xl lg:shadow-none",
+            )}
+          >
+            <div className="shrink-0 border-b border-line p-4 pb-3 max-lg:pt-2">
+              <span aria-hidden className="mx-auto mb-2 block h-1 w-9 rounded-full bg-line-strong lg:hidden" />
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h2 id="pick-h" className="font-display text-lg font-bold uppercase tracking-wide">
                   {target ? (target.kind === "slot" ? `Pick a ${slots[target.index].role}` : "Pick a substitute") : "Add players"}
                 </h2>
                 {target && (
-                  <button onClick={() => setTarget(null)} className="text-sm text-ink-3 hover:text-ink">Done</button>
+                  <button onClick={() => setTarget(null)} className="h-8 rounded-md px-2 text-sm text-ink-3 hover:text-ink">Done</button>
                 )}
               </div>
               {selectedPlayer && target && (
@@ -426,28 +518,51 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                   </button>
                 </div>
               )}
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search any player" aria-label="Search players to add" className="h-10 w-full rounded-lg border border-line bg-sunk pl-9 pr-3 text-[15px] outline-none placeholder:text-ink-3 focus:border-accent" />
+              <div className="flex gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
+                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search any player" aria-label="Search players to add" className="h-10 w-full rounded-lg border border-line bg-sunk pl-9 pr-3 text-[15px] outline-none placeholder:text-ink-3 focus:border-accent" />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFiltersOpen(true)}
+                  aria-haspopup="dialog"
+                  className={cn("flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold hover:border-line-strong", chips.length ? "border-accent text-accent" : "border-line text-ink-2")}
+                >
+                  <SlidersHorizontal className="size-4" /> Filters
+                  {chips.length > 0 && <span className="rounded bg-accent px-1.5 text-xs text-accent-ink">{chips.length}</span>}
+                </button>
               </div>
               <div className="mt-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
-                <button onClick={() => setPosFilter(undefined)} className={cn("h-7 shrink-0 rounded-md px-2 text-xs font-semibold", !posFilter ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>All</button>
+                <button onClick={() => setPosFilter(undefined)} className={cn("h-8 shrink-0 rounded-md px-2.5 text-xs font-semibold", !posFilter ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>All</button>
                 {POSITIONS.map((p) => (
-                  <button key={p} onClick={() => setPosFilter(p)} className={cn("h-7 shrink-0 rounded-md px-2 text-xs font-semibold", posFilter === p ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>{p}</button>
+                  <button key={p} onClick={() => setPosFilter(p)} className={cn("h-8 shrink-0 rounded-md px-2.5 text-xs font-semibold", posFilter === p ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>{p}</button>
                 ))}
               </div>
+              <FilterChips chips={chips} onRemove={(c) => fupdate(c.patch)} onReset={resetFilters} />
             </div>
-            <ul className="max-h-[440px] overflow-y-auto p-2" aria-busy={loading}>
+            <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 lg:max-h-[440px] lg:flex-none" aria-busy={loading}>
               {list.length === 0 && (
-                <li className="px-3 py-6 text-center text-sm text-ink-3">{loading ? "Searching…" : q.trim().length >= 2 ? `No ${posFilter ?? ""} players match “${q}”.` : "Loading top players…"}</li>
+                <li className="px-3 py-6 text-center text-sm text-ink-3">
+                  {loading ? (
+                    "Searching…"
+                  ) : (
+                    <>
+                      No {posFilter ?? ""} players match{q.trim().length >= 2 ? ` “${q.trim()}”` : " these filters"}.
+                      {chips.length > 0 && (
+                        <button type="button" onClick={resetFilters} className="mt-2 block w-full font-semibold text-accent hover:underline">Reset filters</button>
+                      )}
+                    </>
+                  )}
+                </li>
               )}
               {list.map((p) => {
                 const fit = role ? slotFit(role, p.pos, p.sec_pos) : null;
                 const taken = inSquad.has(p.id);
                 return (
                   <li key={p.id}>
-                    <button onClick={() => assign(p)} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-hover">
-                      <PlayerPhoto id={p.id} name={p.display_name} className="size-9 rounded-md bg-raised" />
+                    <button onClick={() => assign(p)} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-hover lg:py-1.5">
+                      <PlayerPhoto id={p.id} name={p.display_name} className="size-10 rounded-md bg-raised lg:size-9" />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate font-semibold">{p.display_name}</span>
@@ -462,6 +577,9 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                   </li>
                 );
               })}
+              {list.length > 0 && total > list.length && (
+                <li className="px-3 py-3 text-center text-xs text-ink-3">Top {list.length} of {total.toLocaleString("en-AU")}. Search or add filters to narrow down.</li>
+              )}
             </ul>
           </section>
 
@@ -495,8 +613,9 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
           </section>
         </aside>
       </div>
+      <FilterDialog open={filtersOpen} onClose={() => setFiltersOpen(false)} facets={facets} fieldApi={fieldApi} count={chips.length} total={total} loading={loading} onReset={resetFilters} />
       {toast && (
-        <div role="status" className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-sm font-medium shadow-card">
+        <div role="status" className="fixed bottom-5 left-1/2 z-[70] -translate-x-1/2 rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-sm font-medium shadow-card">
           {toast}
         </div>
       )}
