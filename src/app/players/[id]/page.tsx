@@ -1,0 +1,205 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ArrowLeftRight, ChevronRight, Shirt } from "lucide-react";
+import { getPlayer, getReviews, getSimilar, getVersionHistory } from "@/lib/server/players";
+import { CARD_TYPES, OUTFIELD_STATS, POSITION_NAMES, STAT_LABELS, cardTypeLabel, statValue, type StatKey } from "@/lib/dls/stats";
+import { age, cn, crestUrl, fmtOvr } from "@/lib/utils";
+import { Rating, StatBar } from "@/components/ui/rating";
+import { CardTypeBadge, Flag, PositionBadge } from "@/components/ui/badges";
+import { PlayerPhoto } from "@/components/ui/player-photo";
+import { PlayerCard } from "@/components/players/player-card";
+import { UpgradeLab } from "@/components/player/upgrade-lab";
+import { StatRadar } from "@/components/player/stat-radar";
+import { Reviews } from "@/components/player/reviews";
+import { OvrHistory } from "@/components/player/ovr-history";
+
+export const revalidate = 3600;
+
+async function load(idParam: string) {
+  const id = Number(idParam);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  return getPlayer(id);
+}
+
+export async function generateMetadata({ params }: PageProps<"/players/[id]">): Promise<Metadata> {
+  const p = await load((await params).id);
+  if (!p) return { title: "Player not found" };
+  return {
+    title: `${p.display_name} ${p.final_ovr} ${p.pos} (${p.year})`,
+    description: `${p.display_name}: ${p.final_ovr} rated ${POSITION_NAMES[p.pos] ?? p.pos} for ${p.team_name}. Stats, upgrade simulator, version history and reviews.`,
+  };
+}
+
+function Section({ id, title, children, aside }: { id?: string; title: string; children: React.ReactNode; aside?: React.ReactNode }) {
+  return (
+    <section id={id} className="scroll-mt-20">
+      <div className="mb-3 mt-10 flex items-end justify-between gap-3">
+        <h2 className="font-display text-2xl font-bold uppercase tracking-wide">{title}</h2>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export default async function PlayerPage({ params, searchParams }: PageProps<"/players/[id]">) {
+  const p = await load((await params).id);
+  if (!p) notFound();
+  const sp = await searchParams;
+  const [versions, similar, reviews] = await Promise.all([getVersionHistory(p.id), getSimilar(p), getReviews(p.id)]);
+  const gk = p.pos === "GK";
+  const stats = p.stats as Record<string, number>;
+  const cardKeys: StatKey[] = gk ? ["spe", "acc", "gkr", "str", "con", "pas", "gkh", "tac"] : [...OUTFIELD_STATS];
+  const display = Object.fromEntries(cardKeys.map((k) => [k, statValue(stats[k])])) as Record<StatKey, number>;
+  const tone = p.card_type === "normal" ? null : CARD_TYPES[p.card_type]?.tone;
+  const crest = crestUrl(p.team_id);
+  const facts: [string, React.ReactNode][] = [
+    ["Position", <span key="p" className="flex items-center gap-2"><PositionBadge pos={p.pos} />{POSITION_NAMES[p.pos]}{p.sec_pos ? <span className="text-ink-3"> · also {p.sec_pos}</span> : null}</span>],
+    ["Club", p.team_name ?? "–"],
+    ["Nation", <span key="n" className="flex items-center gap-2"><Flag code={p.flag_code} country={p.country} />{p.country}</span>],
+    ["Age", age(p.birth_year) ? `${age(p.birth_year)}${p.birth_day && p.birth_month ? ` (born ${p.birth_day}/${p.birth_month}/${p.birth_year})` : ""}` : "–"],
+    ["Height · weight", `${p.height ?? "–"} cm · ${p.weight ?? "–"} kg`],
+    ["Preferred foot", p.foot ?? "–"],
+    ["Card", `${cardTypeLabel(p.card_type)} · ${p.year}`],
+    ["Transfer market", p.on_market ? "Can be signed" : "Not on the market"],
+  ];
+  if (p.dynamic_level) facts.push(["Dynamic level", String(p.dynamic_level)]);
+  if (p.retired) facts.push(["Status", "Removed from the current game"]);
+
+  return (
+    <div className="mx-auto max-w-[1280px] px-4 py-6 lg:px-6">
+      <nav aria-label="Breadcrumb" className="mb-4 flex items-center gap-1 text-sm text-ink-3">
+        <Link href="/players" className="hover:text-ink">Players</Link>
+        <ChevronRight className="size-3.5" />
+        <span className="text-ink-2">{p.display_name}</span>
+      </nav>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_1fr]">
+        <div
+          className="relative overflow-hidden rounded-2xl border border-line"
+          style={{ background: tone ? `linear-gradient(155deg, ${tone} 0%, color-mix(in oklab, ${tone} 30%, var(--bg)) 75%)` : "linear-gradient(155deg, var(--raised), var(--bg-sunk))" }}
+        >
+          <PlayerPhoto id={p.id} name={p.display_name} priority className="absolute bottom-0 right-0 h-[88%] w-[72%] object-contain object-bottom" />
+          <div className="relative flex min-h-[340px] flex-col p-5">
+            <div className="flex items-start gap-3">
+              <div>
+                <p className={cn("font-display text-[88px] font-bold leading-[0.85] tabular", tone ? "text-white" : "text-ink")}>{p.final_ovr}</p>
+                <p className={cn("mt-1 text-sm font-semibold tabular", tone ? "text-white/80" : "text-ink-2")}>{fmtOvr(p.ovr_exact)} exact</p>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-col items-start gap-2">
+              <PositionBadge pos={p.pos} className={cn("h-7 min-w-12 text-lg", tone && "border-white/60 text-white")} />
+              <Flag code={p.flag_code} country={p.country} className="h-4 w-6" />
+              {crest && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={crest} alt={p.team_name ?? ""} className="size-8 object-contain" loading="lazy" />
+              )}
+            </div>
+            <div className="mt-auto max-w-[60%] pt-6">
+              <h1 className={cn("font-display text-4xl font-bold uppercase leading-none tracking-wide", tone && "text-white")}>{p.display_name}</h1>
+              <div className="mt-2"><CardTypeBadge type={p.card_type} /></div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-5">
+          <dl className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
+            {facts.map(([k, v]) => (
+              <div key={k} className="flex items-center justify-between gap-3 border-b border-line py-2.5 text-[15px]">
+                <dt className="text-ink-3">{k}</dt>
+                <dd className="text-right font-medium">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="flex flex-wrap gap-2">
+            <Link href={`/squad-builder?add=${p.id}`} className="flex h-10 items-center gap-2 rounded-lg bg-accent px-4 font-semibold text-accent-ink">
+              <Shirt className="size-4" /> Add to squad
+            </Link>
+            <Link href={`/compare?ids=${p.id}${similar[0] ? `,${similar[0].id}` : ""}`} className="flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 font-semibold hover:bg-hover">
+              <ArrowLeftRight className="size-4" /> Compare
+            </Link>
+            <a href="#upgrade" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Upgrade lab</a>
+            <a href="#reviews" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Reviews{reviews.count ? ` (${reviews.count})` : ""}</a>
+          </div>
+        </div>
+      </div>
+
+      <Section title="Attributes">
+        <div className="grid items-center gap-6 rounded-xl border border-line bg-panel p-5 md:grid-cols-[1fr_300px]">
+          <div className="grid gap-x-10 gap-y-3 sm:grid-cols-2">
+            {cardKeys.map((k) => (
+              <StatBar key={k} label={STAT_LABELS[k].short} value={display[k]} />
+            ))}
+            <p className="col-span-full mt-1 text-sm text-ink-3">
+              Stat total {p.total_stat ? (p.total_stat / 10).toFixed(1) : "–"}
+              {gk && <> · goalkeeper overall is driven almost entirely by reactions and handling</>}
+            </p>
+          </div>
+          <div className="flex justify-center">
+            <StatRadar keys={cardKeys} series={[{ values: display, color: "var(--accent)", label: p.display_name }]} />
+          </div>
+        </div>
+      </Section>
+
+      <Section id="upgrade" title="Upgrade lab" aside={<Link href={`/upgrade?p=${p.id}`} className="text-sm text-ink-3 hover:text-ink">Open full screen</Link>}>
+        <UpgradeLab pos={p.pos} stats={p.stats} cardType={p.card_type} initial={typeof sp.build === "string" ? sp.build : null} />
+      </Section>
+
+      {versions.length > 0 && (
+        <Section title="Across game versions">
+          <div className="overflow-hidden rounded-xl border border-line bg-panel">
+            {versions.length > 1 && (
+              <div className="border-b border-line px-4 pt-4">
+                <OvrHistory versions={versions} />
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="text-[12px] uppercase tracking-wider text-ink-3">
+                  <tr className="border-b border-line">
+                    <th scope="col" className="px-4 py-2 text-left font-semibold">Version</th>
+                    <th scope="col" className="px-2 py-2 font-semibold">OVR</th>
+                    <th scope="col" className="px-2 py-2 font-semibold">Pos</th>
+                    {cardKeys.map((k) => (
+                      <th key={k} scope="col" className="px-2 py-2 font-semibold">{STAT_LABELS[k].short}</th>
+                    ))}
+                    <th scope="col" className="px-4 py-2 text-left font-semibold">Club</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {versions.map((v) => (
+                    <tr key={v.version_key} className="border-b border-line last:border-b-0">
+                      <td className="px-4 py-2 font-medium">{v.label}</td>
+                      <td className="px-2 py-2 text-center">{v.final_ovr != null ? <Rating value={v.final_ovr} size="sm" /> : "–"}</td>
+                      <td className="px-2 py-2 text-center">{v.pos ? <PositionBadge pos={v.pos} /> : "–"}</td>
+                      {cardKeys.map((k) => {
+                        const val = v.stats ? statValue((v.stats as Record<string, number>)[k]) : null;
+                        return <td key={k} className="px-2 py-2 text-center tabular text-ink-2">{val != null ? Math.round(val) : "–"}</td>;
+                      })}
+                      <td className="px-4 py-2 text-ink-2">{v.team_name ?? "–"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Section>
+      )}
+
+      {similar.length > 0 && (
+        <Section title="Similar players" aside={<Link href={`/players?pos=${p.pos}&ovrMin=${p.final_ovr - 4}&ovrMax=${p.final_ovr + 2}`} className="text-sm text-ink-3 hover:text-ink">See more {p.pos}s</Link>}>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {similar.map((s) => (
+              <PlayerCard key={s.id} p={s} />
+            ))}
+          </div>
+        </Section>
+      )}
+
+      <Section id="reviews" title="Reviews">
+        <Reviews playerId={p.id} initial={reviews} />
+      </Section>
+    </div>
+  );
+}
