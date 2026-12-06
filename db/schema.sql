@@ -1,0 +1,157 @@
+-- DLS Builder schema (Neon Postgres). Idempotent: safe to re-run.
+create extension if not exists pg_trgm;
+create extension if not exists unaccent;
+
+create table if not exists game_versions (
+  key text primary key,
+  game text not null,
+  label text not null,
+  game_build text,
+  source text,
+  captured_at timestamptz,
+  note text
+);
+
+create table if not exists teams (
+  id integer primary key,
+  name text not null,
+  full_name text not null,
+  slug text not null unique,
+  kind text not null,            -- club | national
+  league text,
+  formation text,
+  rating smallint,
+  attack smallint,
+  midfield smallint,
+  defence smallint
+);
+
+create table if not exists players (
+  id bigint primary key,
+  name text not null,
+  fname text,
+  lname text,
+  display_name text not null,
+  pos text not null,
+  sec_pos text,
+  year text,
+  rating smallint not null,
+  final_ovr smallint not null,
+  ovr_exact numeric(6,3),        -- decimal OVR derived from the game's weighting
+  card_type text not null,
+  card_type_priority smallint,
+  pos_priority smallint,
+  team_name text,
+  team_id integer,
+  country text,
+  flag_code text,
+  height smallint,
+  weight smallint,
+  birth_year smallint,
+  birth_month smallint,
+  birth_day smallint,
+  foot text,
+  spe smallint, acc smallint, sta smallint, str smallint,
+  con smallint, pas smallint, sho smallint, tac smallint,
+  gkr smallint, gkh smallint, gkp smallint,
+  total_stat smallint,
+  stats jsonb not null,
+  on_market boolean,
+  jersey_number smallint,
+  boot smallint,
+  dynamic_level smallint,
+  has_photo boolean not null default false,
+  retired boolean not null default false,
+  hidden boolean not null default false,
+  game_version text,
+  squads text[],
+  search_text text not null,
+  synced_at timestamptz
+);
+create index if not exists players_rank_idx on players (final_ovr desc, total_stat desc, id);
+create index if not exists players_pos_idx on players (pos, final_ovr desc);
+create index if not exists players_card_idx on players (card_type, final_ovr desc);
+create index if not exists players_team_idx on players (team_name, final_ovr desc);
+create index if not exists players_country_idx on players (country, final_ovr desc);
+create index if not exists players_search_trgm on players using gin (search_text gin_trgm_ops);
+
+create table if not exists player_versions (
+  version_key text not null references game_versions(key),
+  player_id bigint not null,
+  name text,
+  pos text,
+  card_type text,
+  rating smallint,
+  final_ovr smallint,
+  stats jsonb,
+  team_name text,
+  primary key (player_id, version_key)
+);
+create index if not exists player_versions_version_idx on player_versions (version_key, final_ovr desc);
+
+create table if not exists player_version_changes (
+  player_id bigint not null,
+  from_key text not null,
+  to_key text not null,
+  direction text,
+  ovr_delta smallint,
+  stat_delta smallint,
+  primary key (player_id, from_key, to_key)
+);
+create index if not exists pvc_to_idx on player_version_changes (to_key, ovr_delta desc);
+
+create table if not exists player_version_new (
+  version_key text not null,
+  player_id bigint not null,
+  primary key (version_key, player_id)
+);
+
+create table if not exists seasons (
+  id integer primary key, name text, names jsonb, tiers smallint, start_date date,
+  logo_key text, color_top text, color_bottom text, text_color text, prizes jsonb, tier_length smallint,
+  synced_at timestamptz
+);
+create table if not exists events (
+  id integer primary key, name text, names jsonb, type_names jsonb, starts_at timestamptz, ends_at timestamptz,
+  logo_key text, team_ids integer[], data jsonb, source text, synced_at timestamptz
+);
+create table if not exists drafts (
+  id integer primary key, name text, names jsonb, type_names jsonb, starts_at timestamptz, ends_at timestamptz,
+  star_ids integer[], data jsonb, source text, synced_at timestamptz
+);
+create table if not exists classic_tours (
+  id text primary key, name text, starts_at timestamptz, ends_at timestamptz,
+  players jsonb, tiers jsonb, match_points jsonb, synced_at timestamptz
+);
+
+-- User-generated content -------------------------------------------------
+create table if not exists squads (
+  id text primary key,                 -- short share id
+  name text not null,
+  formation text not null,
+  payload jsonb not null,              -- { slots: [{ slot, playerId }], bench: [...] }
+  avg_ovr numeric(5,2),
+  views integer not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists squads_created_idx on squads (created_at desc);
+
+create table if not exists player_reviews (
+  id bigserial primary key,
+  player_id bigint not null references players(id) on delete cascade,
+  author text not null,
+  score smallint not null check (score between 1 and 10),
+  body text not null,
+  client_hash text not null,
+  created_at timestamptz not null default now(),
+  unique (player_id, client_hash)
+);
+create index if not exists player_reviews_player_idx on player_reviews (player_id, created_at desc);
+
+create table if not exists sync_runs (
+  id bigserial primary key,
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  counts jsonb,
+  source text
+);

@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+/*
+ * World: "Floodlit matchday". Night pitch under floodlights: green-black turf ground,
+ * chalk-line hairlines, kit-number lettering (Barlow Condensed), one floodlight-lime accent.
+ * Rating bands are the game's own colour language and carry meaning, never decoration.
+ */
+:root {
+  color-scheme: dark;
+  --bg: #090d0b;
+  --bg-sunk: #060908;
+  --panel: #0f1512;
+  --raised: #151d19;
+  --hover: #1b2520;
+  --line: rgb(214 255 228 / 0.08);
+  --line-strong: rgb(214 255 228 / 0.16);
+  --ink: #e8f0eb;
+  --ink-2: #a3b5aa;
+  --ink-3: #74877c;
+  --accent: #c9f23e;
+  --accent-ink: #0b1100;
+  --accent-soft: rgb(201 242 62 / 0.12);
+  --danger: #ff6b5e;
+  --elite: #38d9ea;
+  --great: #4fd67f;
+  --good: #f1d14b;
+  --fair: #f59b40;
+  --low: #ef5a50;
+  --pitch-a: #123a22;
+  --pitch-b: #154428;
+  --chalk: rgb(240 255 245 / 0.55);
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -12px rgb(0 0 0 / 0.6);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f0;
+  --bg-sunk: #e9ece5;
+  --panel: #ffffff;
+  --raised: #f7f9f4;
+  --hover: #eef2ea;
+  --line: rgb(14 30 20 / 0.09);
+  --line-strong: rgb(14 30 20 / 0.18);
+  --ink: #0e1611;
+  --ink-2: #44554a;
+  --ink-3: #66776c;
+  --accent: #3f6b00;
+  --accent-ink: #ffffff;
+  --accent-soft: rgb(63 107 0 / 0.1);
+  --elite: #0a8fa0;
+  --great: #1d8a47;
+  --good: #a98a00;
+  --fair: #c46a12;
+  --low: #c8352b;
+  --pitch-a: #2f7a45;
+  --pitch-b: #348350;
+  --chalk: rgb(255 255 255 / 0.7);
+  --shadow: 0 1px 2px rgb(14 30 20 / 0.06), 0 10px 24px -14px rgb(14 30 20 / 0.25);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sunk: var(--bg-sunk);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-elite: var(--elite);
+  --color-great: var(--great);
+  --color-good: var(--good);
+  --color-fair: var(--fair);
+  --color-low: var(--low);
+  --font-sans: var(--font-barlow), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-barlow-condensed), var(--font-barlow), sans-serif;
+  --shadow-card: var(--shadow);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html {
+  background: var(--bg);
+  color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+  scrollbar-color: var(--line-strong) transparent;
+}
+body {
+  background: var(--bg);
+  font-family: var(--font-sans);
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+input,
+textarea,
+select {
+  caret-color: var(--accent);
+}
+a {
+  text-underline-offset: 3px;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 99px;
+  border: 3px solid var(--bg);
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+@layer components {
+  .band-elite { color: var(--elite); }
+  .band-great { color: var(--great); }
+  .band-good { color: var(--good); }
+  .band-fair { color: var(--fair); }
+  .band-low { color: var(--low); }
+  .bg-band-elite { background: var(--elite); }
+  .bg-band-great { background: var(--great); }
+  .bg-band-good { background: var(--good); }
+  .bg-band-fair { background: var(--fair); }
+  .bg-band-low { background: var(--low); }
+}
+
+@keyframes shimmer {
+  from { background-position: -200% 0; }
+  to { background-position: 200% 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--raised) 0%, var(--hover) 50%, var(--raised) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

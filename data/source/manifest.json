@@ -1,0 +1,17 @@
+{
+  "extractedAt": "2026-12-06T06:26:39.627Z",
+  "source": "https://api.dls-hung1001.io.vn/rest/v1",
+  "counts": {
+    "players": 15483,
+    "player_versions": 91772,
+    "player_version_changes": 2701,
+    "player_version_new": 1096,
+    "game_versions": 15,
+    "seasons": 57,
+    "events": 17,
+    "drafts": 12,
+    "classic_tours": 10,
+    "special_offers": 1,
+    "decimal_stats_overview": 15
+  }
+}

@@ -1,0 +1,32 @@
+import { z } from "zod";
+import { query } from "@/lib/server/db";
+import { clientFingerprint, limit } from "@/lib/server/ratelimit";
+import { FORMATIONS } from "@/lib/dls/formations";
+
+const squadSchema = z.object({
+  name: z.string().trim().min(1).max(48),
+  formation: z.string().refine((f) => f in FORMATIONS, "Unknown formation"),
+  slots: z.array(z.number().int().positive().nullable()).length(11),
+  bench: z.array(z.number().int().positive()).max(12).default([]),
+  avgOvr: z.number().min(0).max(100).nullable().optional(),
+});
+
+const shortId = () => {
+  const a = "23456789abcdefghjkmnpqrstuvwxyz";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => a[b % a.length]).join("");
+};
+
+export async function POST(req: Request) {
+  const fp = await clientFingerprint(req);
+  const rl = await limit("squad", fp.ip, 20);
+  if (!rl.success) return Response.json({ error: "Too many saves. Try again in a minute." }, { status: 429 });
+  const parsed = squadSchema.safeParse(await req.json().catch(() => ({})));
+  if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? "Invalid squad" }, { status: 422 });
+  const s = parsed.data;
+  const id = shortId();
+  await query(`insert into squads (id, name, formation, payload, avg_ovr) values ($1, $2, $3, $4, $5)`, [
+    id, s.name, s.formation, JSON.stringify({ slots: s.slots, bench: s.bench }), s.avgOvr ?? null,
+  ]);
+  return Response.json({ id }, { status: 201 });
+}
