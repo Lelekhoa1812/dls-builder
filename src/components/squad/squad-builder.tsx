@@ -216,14 +216,18 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       .catch(() => {});
   }, [filtersOpen, facets]);
 
+  // A typed name searches every position: the auto-selected role must not hide a winger when someone types "Kvaratskhelia".
+  const searching = q.trim().length >= 2;
+  const effectivePos = searching ? undefined : posFilter;
+
   // One request per (search text, position chip, filters). Typing is debounced; chip and filter changes are not.
   const listQuery = useMemo(() => {
     const p = new URLSearchParams({ limit: String(PICKER_LIMIT) });
-    if (posFilter) p.set("pos", posFilter);
-    if (q.trim().length >= 2) p.set("q", q.trim());
+    if (effectivePos) p.set("pos", effectivePos);
+    if (searching) p.set("q", q.trim());
     for (const [k, v] of Object.entries(fp)) p.set(k, v);
     return p.toString();
-  }, [posFilter, q, fp]);
+  }, [effectivePos, searching, q, fp]);
   useEffect(() => {
     const ctrl = new AbortController();
     const t = setTimeout(() => {
@@ -534,9 +538,9 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                 </button>
               </div>
               <div className="mt-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
-                <button onClick={() => setPosFilter(undefined)} className={cn("h-8 shrink-0 rounded-md px-2.5 text-xs font-semibold", !posFilter ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>All</button>
+                <button onClick={() => setPosFilter(undefined)} className={cn("h-8 shrink-0 rounded-md px-2.5 text-xs font-semibold", !effectivePos ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>All</button>
                 {POSITIONS.map((p) => (
-                  <button key={p} onClick={() => setPosFilter(p)} className={cn("h-8 shrink-0 rounded-md px-2.5 text-xs font-semibold", posFilter === p ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>{p}</button>
+                  <button key={p} onClick={() => setPosFilter(p)} className={cn("h-8 shrink-0 rounded-md px-2.5 text-xs font-semibold", effectivePos === p ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>{p}</button>
                 ))}
               </div>
               <FilterChips chips={chips} onRemove={(c) => fupdate(c.patch)} onReset={resetFilters} />
@@ -548,7 +552,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                     "Searching…"
                   ) : (
                     <>
-                      No {posFilter ?? ""} players match{q.trim().length >= 2 ? ` “${q.trim()}”` : " these filters"}.
+                      No {effectivePos ?? ""} players match{searching ? ` “${q.trim()}”` : " these filters"}.
                       {chips.length > 0 && (
                         <button type="button" onClick={resetFilters} className="mt-2 block w-full font-semibold text-accent hover:underline">Reset filters</button>
                       )}
