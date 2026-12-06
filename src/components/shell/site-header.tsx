@@ -14,6 +14,7 @@ const NAV = [
   { href: "/clubs", label: "Clubs" },
   { href: "/nations", label: "Nations" },
   { href: "/versions", label: "Versions" },
+  { href: "/seasons", label: "Seasons" },
 ];
 
 export function SiteHeader() {
