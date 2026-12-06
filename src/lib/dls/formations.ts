@@ -28,6 +28,8 @@ export const FORMATIONS: Record<string, Slot[]> = {
   "3-4-2-1": [GK, ...back3(), { role: "LM", x: 12, y: 49 }, { role: "CM", x: 38, y: 46 }, { role: "CM", x: 62, y: 46 }, { role: "RM", x: 88, y: 49 }, { role: "AM", x: 34, y: 66 }, { role: "AM", x: 66, y: 66 }, { role: "CF", x: 50, y: 82 }],
   "5-3-2": [GK, ...back5(), { role: "CM", x: 28, y: 50 }, { role: "CM", x: 50, y: 46 }, { role: "CM", x: 72, y: 50 }, { role: "CF", x: 37, y: 79 }, { role: "CF", x: 63, y: 79 }],
   "5-4-1": [GK, ...back5(), { role: "LM", x: 14, y: 56 }, { role: "CM", x: 38, y: 50 }, { role: "CM", x: 62, y: 50 }, { role: "RM", x: 86, y: 56 }, { role: "CF", x: 50, y: 80 }],
+  "5-2-3": [GK, ...back5(), { role: "CM", x: 36, y: 48 }, { role: "CM", x: 64, y: 48 }, { role: "LW", x: 18, y: 75 }, { role: "CF", x: 50, y: 81 }, { role: "RW", x: 82, y: 75 }],
+  "3-3-3-1": [GK, ...back3(), { role: "CM", x: 28, y: 48 }, { role: "CM", x: 50, y: 44 }, { role: "CM", x: 72, y: 48 }, { role: "LW", x: 18, y: 66 }, { role: "AM", x: 50, y: 66 }, { role: "RW", x: 82, y: 66 }, { role: "CF", x: 50, y: 82 }],
 };
 export const FORMATION_NAMES = Object.keys(FORMATIONS);
 
