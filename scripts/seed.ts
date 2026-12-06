@@ -9,7 +9,7 @@ const url = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is not set");
 const sql = neon(url, { fullResults: false });
 
-const load = <T,>(name: string): T[] => JSON.parse(gunzipSync(readFileSync(`data/source/${name}.json.gz`)).toString());
+const load = <T = Record<string, unknown>,>(name: string): T[] => JSON.parse(gunzipSync(readFileSync(`data/source/${name}.json.gz`)).toString());
 const loadJson = <T,>(name: string): T => JSON.parse(readFileSync(`data/source/${name}.json`, "utf8"));
 
 const slugify = (s: string) =>
@@ -18,12 +18,17 @@ const ascii = (s: string) =>
   s.replace(/[øØ]/g, "o").replace(/[æÆ]/g, "ae").replace(/ß/g, "ss").replace(/[đĐ]/g, "d").replace(/[łŁ]/g, "l")
     .normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-async function upsert(table: string, rows: unknown[], conflict: string, batch = 800) {
+async function upsert(table: string, rows: Record<string, unknown>[], conflict: string, batch = 800) {
+  if (!rows.length) return;
+  const keys = new Set(conflict.split(",").map((c) => c.trim()));
+  const cols = Object.keys(rows[0]).filter((c) => !keys.has(c));
+  const onConflict = cols.length ? `do update set ${cols.map((c) => `${c} = excluded.${c}`).join(", ")}` : "do nothing";
   for (let i = 0; i < rows.length; i += batch) {
     const chunk = rows.slice(i, i + batch);
     await sql.query(
-      `insert into ${table} select * from jsonb_populate_recordset(null::${table}, $1::jsonb)
-       on conflict (${conflict}) do nothing`,
+      `insert into ${table} (${Object.keys(rows[0]).join(", ")})
+       select ${Object.keys(rows[0]).join(", ")} from jsonb_populate_recordset(null::${table}, $1::jsonb)
+       on conflict (${conflict}) ${onConflict}`,
       [JSON.stringify(chunk)],
     );
     process.stdout.write(`\r${table}: ${Math.min(i + batch, rows.length)}/${rows.length}`);
@@ -34,6 +39,24 @@ async function upsert(table: string, rows: unknown[], conflict: string, batch = 
 type RawPlayer = Record<string, any> & { id: number; stats: Stats; pos: string };
 type Team = { id: number; name: string; fullName: string; kind: string; league: string | null; formation: string; rating: number; attack: number; midfield: number; defence: number };
 
+/** Drops cached query results so fresh data shows immediately (L1 entries expire within 10 minutes). */
+async function flushCache() {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return;
+  const { Redis } = await import("@upstash/redis");
+  const redis = new Redis({ url, token });
+  let cursor = "0";
+  let n = 0;
+  do {
+    const [next, keys] = await redis.scan(cursor, { match: "dls:v*", count: 500 });
+    const data = keys.filter((k) => !k.startsWith("dls:rl:"));
+    if (data.length) n += await redis.del(...data);
+    cursor = String(next);
+  } while (cursor !== "0");
+  console.log(`flushed ${n} cache keys`);
+}
+
 async function main() {
   const schema = readFileSync("db/schema.sql", "utf8");
   for (const stmt of schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) {
@@ -43,7 +66,6 @@ async function main() {
 
   // Replace reference data wholesale (user tables are untouched).
   await sql.query("truncate player_versions, player_version_changes, player_version_new, seasons, events, drafts, classic_tours");
-  await sql.query("delete from players where id not in (select player_id from player_reviews)");
   await sql.query("delete from game_versions where key not in (select distinct version_key from player_versions)");
   await sql.query("truncate teams");
 
@@ -94,6 +116,7 @@ async function main() {
   const manifest = JSON.parse(readFileSync("data/source/manifest.json", "utf8"));
   await sql.query("insert into sync_runs (finished_at, counts, source) values (now(), $1, $2)", [JSON.stringify(manifest.counts), manifest.source]);
   await sql.query("analyze");
+  await flushCache();
   console.log("seed complete");
 }
 
