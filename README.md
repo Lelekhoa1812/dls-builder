@@ -1,36 +1,71 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DLS Builder
 
-## Getting Started
+A Dream League Soccer player database and squad builder. Production: https://dls-builder.vercel.app
 
-First, run the development server:
+- **Player database**: all 15,483 cards. You can filter by position, overall, card type, club, nation, height, age, foot, market availability and minimum per-stat values. Every filter lives in the URL, so any search can be shared.
+- **Player pages**: show the exact (decimal) overall, an attribute radar, rating history across game versions, similar players and community reviews.
+- **Upgrade lab**: simulates spending the 100 development points, using the game's per-stat costs.
+- **Squad builder**: 14 formations on a scaled pitch. You can drag and drop players, and each one shows how well they fit their position. Team ratings are split into ATT, MID, DEF and GK. The builder can fill a best XI automatically or prefill a club's squad. Squads can be shared with a saved link or a stateless link, or exported as a PNG.
+- **Compare**: up to four players side by side.
+- **Other pages**: clubs, nations and a game-version changelog (risers, fallers and new cards).
+
+## Stack
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| App | Next.js 16 (App Router, React 19), TypeScript, Tailwind v4 | Server components render data-heavy pages with little client JavaScript |
+| Database | Neon Postgres (`@neondatabase/serverless`, HTTP driver) | One round trip per query suits serverless functions. `pg_trgm` and indexes handle search |
+| Cache | In-memory L1 per instance, plus Upstash Redis L2 for expensive aggregates | See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#caching) |
+| Rate limiting | `@upstash/ratelimit` (sliding window) | Applied to review posts and squad saves |
+| Media | Neon Object Storage bucket `media` (public read), served through `/api/photo/[id]` and `/api/crest/[id]` | Photos and crests have their own copy. If an object is missing, the routes fall back to the CDN |
+| Hosting | Vercel, functions pinned to `cle1` (next to Neon us-east-2) | Pushing to `main` deploys automatically |
+
+## Local development
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+```bash
+pnpm dev
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+`.env` needs `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` and the `AWS_*` variables that `neon deploy` writes for object storage.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Data pipeline
 
-## Learn More
+```bash
+pnpm db:extract
+```
 
-To learn more about Next.js, take a look at the following resources:
+This pulls every public table into `data/source/*.json.gz`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+pnpm db:seed
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+This applies `db/schema.sql`, which is idempotent, and upserts everything. It never touches user tables (squads, reviews).
 
-## Deploy on Vercel
+```bash
+pnpm media:mirror
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+This copies crests and player photos into the Neon bucket. It can be resumed if interrupted.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the source was reverse-engineered, the rating model and the caching design.
+
+## Quality gates
+
+```bash
+pnpm lint
+```
+
+```bash
+pnpm typecheck
+```
+
+```bash
+pnpm build
+```
+
+`GET /api/health` checks Postgres, Redis and object storage end to end.
