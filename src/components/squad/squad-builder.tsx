@@ -30,7 +30,7 @@ function PitchPlayer({ p, role, selected }: { p: PlayerRow; role: string; select
     <span className="flex w-[78px] flex-col items-center sm:w-[92px]">
       <span className={cn("relative rounded-full ring-2 transition-shadow", selected ? "ring-accent" : "ring-white/70")}>
         <PlayerPhoto id={p.id} name={p.display_name} className="size-12 rounded-full bg-black/30 sm:size-14" />
-        <span className={cn("absolute -right-2 -top-1 grid h-5 min-w-6 place-items-center rounded px-1 font-display text-[13px] font-bold text-[#071008] tabular", `bg-band-${ratingBand(p.final_ovr)}`)}>{p.final_ovr}</span>
+        <span className={cn("absolute -right-2 -top-1 grid h-5 min-w-6 place-items-center rounded px-1 font-display text-[13px] font-bold text-[#071008] tabular", `chip-${ratingBand(p.final_ovr)}`)}>{p.final_ovr}</span>
         <span title={FIT_LABEL[fit]} className={cn("absolute -bottom-0.5 -left-0.5 size-3 rounded-full ring-2 ring-[var(--pitch-a)]", FIT_TONE[fit])} />
       </span>
       <span className="mt-1 max-w-full truncate rounded bg-black/55 px-1.5 py-px text-[11px] font-semibold text-white sm:text-xs">{p.display_name}</span>

@@ -4,6 +4,7 @@ import { CARD_TYPES, ratingBand, statValue } from "@/lib/dls/stats";
 import { cn, fmtOvr } from "@/lib/utils";
 import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
+import { FavouriteButton } from "@/components/favourites/favourite-button";
 
 const CARD_STATS = [
   ["SPE", "spe", "spe"], ["ACC", "acc", "acc"], ["STA", "sta", "gkr"], ["STR", "str", "str"],
@@ -22,6 +23,9 @@ export function PlayerCard({ p }: { p: PlayerRow }) {
     >
       <div className="relative h-36 overflow-hidden" style={{ background: tone ? `linear-gradient(160deg, ${tone} 0%, color-mix(in oklab, ${tone} 35%, var(--panel)) 100%)` : "var(--raised)" }}>
         <PlayerPhoto id={p.id} name={p.display_name} className="absolute bottom-0 right-1 h-[132px] w-[132px]" />
+        <div className="absolute right-2 top-2">
+          <FavouriteButton id={p.id} name={p.display_name} variant="icon" />
+        </div>
         <div className="absolute left-3 top-2.5 flex flex-col items-start gap-1">
           <span className={cn("font-display text-[44px] font-bold leading-none tabular", tone ? "text-white" : `band-${ratingBand(p.final_ovr)}`)}>{p.final_ovr}</span>
           <PositionBadge pos={p.pos} className={tone ? "border-white/50 text-white" : ""} />

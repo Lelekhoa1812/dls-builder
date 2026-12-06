@@ -13,6 +13,7 @@ import { UpgradeLab } from "@/components/player/upgrade-lab";
 import { StatRadar } from "@/components/player/stat-radar";
 import { Reviews } from "@/components/player/reviews";
 import { OvrHistory } from "@/components/player/ovr-history";
+import { FavouriteButton } from "@/components/favourites/favourite-button";
 
 
 async function load(idParam: string) {
@@ -118,6 +119,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
             <Link href={`/compare?ids=${p.id}${similar[0] ? `,${similar[0].id}` : ""}`} className="flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 font-semibold hover:bg-hover">
               <ArrowLeftRight className="size-4" /> Compare
             </Link>
+            <FavouriteButton id={p.id} name={p.display_name} />
             <a href="#upgrade" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Upgrade lab</a>
             <a href="#reviews" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Reviews{reviews.count ? ` (${reviews.count})` : ""}</a>
           </div>

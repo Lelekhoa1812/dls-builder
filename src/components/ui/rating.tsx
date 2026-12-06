@@ -14,7 +14,7 @@ export function Rating({ value, exact, size = "md", className }: { value: number
     <span
       className={cn(
         "inline-flex items-center justify-center rounded-md font-display font-bold leading-none tabular text-[#071008]",
-        `bg-band-${band}`,
+        `chip-${band}`,
         sizes[size],
         className,
       )}

@@ -132,6 +132,12 @@ a {
   .band-good { color: var(--good); }
   .band-fair { color: var(--fair); }
   .band-low { color: var(--low); }
+  /* Rating chips keep the game's bright band colours in both themes, so dark numerals stay legible. */
+  .chip-elite { background: #38d9ea; }
+  .chip-great { background: #4fd67f; }
+  .chip-good { background: #f1d14b; }
+  .chip-fair { background: #f59b40; }
+  .chip-low { background: #ef5a50; }
   .bg-band-elite { background: var(--elite); }
   .bg-band-great { background: var(--great); }
   .bg-band-good { background: var(--good); }

@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { CommandSearch } from "./command-search";
 import { ThemeToggle } from "./theme-toggle";
+import { Heart } from "lucide-react";
 
 const NAV = [
   { href: "/players", label: "Players" },
@@ -27,7 +28,7 @@ export function SiteHeader() {
           </svg>
           <span className="font-display text-xl font-bold uppercase tracking-wide">DLS Builder</span>
         </Link>
-        <nav className="hidden items-center gap-0.5 lg:flex" aria-label="Main">
+        <nav className="hidden items-center gap-0.5 xl:flex" aria-label="Main">
           {NAV.map((n) => {
             const on = path === n.href || path.startsWith(`${n.href}/`);
             return (
@@ -36,7 +37,7 @@ export function SiteHeader() {
                 href={n.href}
                 aria-current={on ? "page" : undefined}
                 className={cn(
-                  "rounded-lg px-3 py-1.5 text-[15px] font-medium transition-colors",
+                  "whitespace-nowrap rounded-lg px-3 py-1.5 text-[15px] font-medium transition-colors",
                   on ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-hover hover:text-ink",
                 )}
               >
@@ -47,10 +48,13 @@ export function SiteHeader() {
         </nav>
         <div className="ml-auto flex flex-1 items-center justify-end gap-2">
           <CommandSearch />
+          <Link href="/favourites" aria-label="Favourites" className="grid size-9 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+            <Heart className="size-[18px]" />
+          </Link>
           <ThemeToggle />
         </div>
       </div>
-      <nav className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1.5 [scrollbar-width:none] lg:hidden" aria-label="Main">
+      <nav className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1.5 [scrollbar-width:none] xl:hidden" aria-label="Main">
         {NAV.map((n) => {
           const on = path === n.href || path.startsWith(`${n.href}/`);
           return (
