@@ -11,7 +11,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     query<{ slug: string }>("select slug from teams"),
     query<{ key: string }>("select key from game_versions"),
   ]);
-  const statics = ["", "/players", "/squad-builder", "/upgrade", "/compare", "/clubs", "/nations", "/versions", "/seasons", "/glossary"];
+  const statics = ["", "/players", "/squad-builder", "/upgrade", "/compare", "/clubs", "/nations", "/versions", "/seasons", "/glossary", "/community"];
   return [
     ...statics.map((p) => ({ url: `${base}${p}`, changeFrequency: "daily" as const, priority: p === "" ? 1 : 0.8 })),
     ...teams.map((t) => ({ url: `${base}/clubs/${t.slug}`, changeFrequency: "weekly" as const, priority: 0.5 })),

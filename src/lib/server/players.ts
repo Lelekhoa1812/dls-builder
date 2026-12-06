@@ -145,8 +145,8 @@ export async function getSimilar(p: PlayerRow): Promise<PlayerRow[]> {
 
 export async function getReviews(id: number): Promise<{ items: Review[]; avg: number | null; count: number }> {
   const [items, agg] = await Promise.all([
-    query<Review>(`select id, author, score, body, created_at from player_reviews where player_id = $1 order by created_at desc limit 50`, [id]),
-    query<{ avg: string | null; n: number }>(`select avg(score)::numeric(4,2) as avg, count(*)::int as n from player_reviews where player_id = $1`, [id]),
+    query<Review>(`select id, author, score, body, created_at from player_reviews where player_id = $1 and status = 'visible' order by created_at desc limit 50`, [id]),
+    query<{ avg: string | null; n: number }>(`select avg(score)::numeric(4,2) as avg, count(*)::int as n from player_reviews where player_id = $1 and status = 'visible'`, [id]),
   ]);
   return { items, avg: agg[0]?.avg ? Number(agg[0].avg) : null, count: agg[0]?.n ?? 0 };
 }

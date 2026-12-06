@@ -36,6 +36,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <nav aria-label="Footer" className="flex flex-wrap gap-x-4 gap-y-1">
                 <a href="/glossary" className="hover:text-ink">Glossary</a>
                 <a href="/seasons" className="hover:text-ink">Seasons &amp; events</a>
+                <a href="/community" className="hover:text-ink">Community</a>
                 <a href="/favourites" className="hover:text-ink">Favourites</a>
                 <a href="https://github.com/Lelekhoa1812/dls-builder" className="hover:text-ink">Source</a>
               </nav>

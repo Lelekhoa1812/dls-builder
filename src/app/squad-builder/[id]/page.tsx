@@ -11,7 +11,7 @@ async function load(id: string) {
 
 export async function generateMetadata({ params }: PageProps<"/squad-builder/[id]">): Promise<Metadata> {
   const s = await load((await params).id);
-  return s ? { title: `${s.name} (${s.formation})`, description: `A ${s.formation} Dream League Soccer squad. Open it to remix.` } : { title: "Squad not found" };
+  return s ? { title: `${s.name} (${s.formation})`, description: `A ${s.formation} Dream League Soccer squad. Open it to remix.`, openGraph: { title: `${s.name} (${s.formation})` } } : { title: "Squad not found" };
 }
 
 export default async function SavedSquadPage({ params }: PageProps<"/squad-builder/[id]">) {

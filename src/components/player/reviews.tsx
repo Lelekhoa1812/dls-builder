@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Review } from "@/lib/dls/types";
 import { cn } from "@/lib/utils";
 
@@ -12,15 +12,28 @@ export function Reviews({ playerId, initial }: { playerId: number; initial: { it
   const [body, setBody] = useState("");
   const [state, setState] = useState<{ kind: "idle" | "saving" | "done" | "error"; msg?: string }>({ kind: "idle" });
 
+  const [me, setMe] = useState<string | null>(null);
+  const [reported, setReported] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((d) => setMe(d.user?.username ?? null))
+      .catch(() => {});
+  }, []);
+  const report = async (id: number) => {
+    setReported((s) => new Set(s).add(id));
+    await fetch(`/api/reviews/${id}/report`, { method: "POST" }).catch(() => {});
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setState({ kind: "saving" });
-    const res = await fetch(`/api/players/${playerId}/reviews`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ author, score, body }) }).catch(() => null);
+    const res = await fetch(`/api/players/${playerId}/reviews`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ author: me ?? author, score, body }) }).catch(() => null);
     const json = res ? await res.json().catch(() => ({})) : {};
     if (!res || !res.ok) return setState({ kind: "error", msg: json.error ?? "Couldn't save your review. Check your connection and try again." });
     setData({ items: json.items, avg: json.avg, count: json.count });
     setBody("");
-    setState({ kind: "done", msg: "Review posted. Posting again replaces your earlier review." });
+    setState({ kind: "done", msg: json.held ? "Thanks. Reviews with links are checked by a moderator before they appear." : "Review posted. Posting again replaces your earlier review." });
   };
 
   return (
@@ -37,6 +50,9 @@ export function Reviews({ playerId, initial }: { playerId: number; initial: { it
                 <span className="grid h-7 min-w-7 place-items-center rounded-md bg-accent-soft px-1.5 font-display text-base font-bold text-accent tabular">{r.score}</span>
                 <span className="font-semibold">{r.author}</span>
                 <span className="ml-auto text-xs text-ink-3">{dateFmt.format(new Date(r.created_at))}</span>
+                <button type="button" onClick={() => report(r.id)} disabled={reported.has(r.id)} className="text-xs text-ink-3 underline-offset-2 hover:text-ink hover:underline disabled:no-underline" aria-label={`Report review by ${r.author}`}>
+                  {reported.has(r.id) ? "Reported" : "Report"}
+                </button>
               </div>
               <p className="whitespace-pre-line text-[15px] leading-relaxed text-ink-2">{r.body}</p>
             </li>
@@ -56,8 +72,8 @@ export function Reviews({ playerId, initial }: { playerId: number; initial: { it
           </div>
         </fieldset>
         <label className="block text-sm text-ink-2">
-          Display name
-          <input required minLength={2} maxLength={32} value={author} onChange={(e) => setAuthor(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-line bg-sunk px-3 text-ink outline-none focus:border-accent" />
+          Display name{me ? " (your account)" : ""}
+          <input required minLength={2} maxLength={32} value={me ?? author} readOnly={!!me} onChange={(e) => setAuthor(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-line bg-sunk px-3 text-ink outline-none focus:border-accent" />
         </label>
         <label className="block text-sm text-ink-2">
           How does he play?

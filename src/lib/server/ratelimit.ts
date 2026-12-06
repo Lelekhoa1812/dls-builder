@@ -16,8 +16,12 @@ export async function limit(bucket: string, id: string, perMinute: number) {
 }
 
 export async function clientFingerprint(req: Request) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "local";
-  const ua = req.headers.get("user-agent") ?? "";
+  return fingerprintFromHeaders(req.headers);
+}
+
+export async function fingerprintFromHeaders(h: Headers) {
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "local";
+  const ua = h.get("user-agent") ?? "";
   const data = new TextEncoder().encode(`${ip}|${ua}|${process.env.FINGERPRINT_SALT ?? "dls"}`);
   const hash = await crypto.subtle.digest("SHA-256", data);
   return { ip, hash: Buffer.from(hash).toString("hex").slice(0, 32) };

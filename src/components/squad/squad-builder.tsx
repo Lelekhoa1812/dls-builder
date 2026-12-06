@@ -124,6 +124,8 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   const [busy, setBusy] = useState<null | "autofill" | "save" | "png">(null);
   const [toast, setToast] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(savedId ? null : null);
+  const [me, setMe] = useState<string | null>(null);
+  const [publish, setPublish] = useState(false);
   const pitchRef = useRef<HTMLDivElement>(null);
   const hydrated = useRef(false);
   const slots = FORMATIONS[squad.formation];
@@ -142,6 +144,12 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     }
     hydrated.current = true;
   }, [initial]);
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((d) => setMe(d.user?.username ?? null))
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     if (!hydrated.current) return;
     try {
@@ -253,14 +261,14 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       const r = await fetch("/api/squads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: squad.name || "My XI", formation: squad.formation, slots: squad.slots.map((p) => p?.id ?? null), bench: squad.bench.map((p) => p.id), avgOvr: ratings.overall }),
+        body: JSON.stringify({ name: squad.name || "My XI", formation: squad.formation, slots: squad.slots.map((p) => p?.id ?? null), bench: squad.bench.map((p) => p.id), avgOvr: ratings.overall, isPublic: publish }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error);
       const url = `${window.location.origin}/squad-builder/${d.id}`;
       setShareUrl(url);
       await navigator.clipboard.writeText(url).catch(() => {});
-      flash("Saved. Share link copied to your clipboard.");
+      flash(publish ? "Saved and published to Community. Link copied." : "Saved. Share link copied to your clipboard.");
     } catch (e) {
       flash((e as Error).message || "Couldn't save the squad.");
     } finally {
@@ -474,6 +482,14 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
               <p className="break-all rounded-lg bg-raised px-3 py-2 text-sm">
                 <a href={shareUrl} className="text-accent underline">{shareUrl}</a>
               </p>
+            )}
+            {me ? (
+              <label className="flex items-start gap-2 text-sm text-ink-2">
+                <input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} className="mt-0.5 size-4 accent-[var(--accent)]" />
+                <span>Also publish to Community as <b className="text-ink">{me}</b> (needs all 11 slots filled)</span>
+              </label>
+            ) : (
+              <p className="text-xs text-ink-3"><a href="/account" className="text-accent underline">Sign in</a> to keep squads in your account and publish them to Community. It is optional.</p>
             )}
             <p className="text-xs text-ink-3">Your draft is kept on this device automatically. Saving creates a permanent link anyone can open and remix.</p>
           </section>

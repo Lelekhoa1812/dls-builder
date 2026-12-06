@@ -4,13 +4,14 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { CommandSearch } from "./command-search";
 import { ThemeToggle } from "./theme-toggle";
-import { Heart } from "lucide-react";
+import { Heart, User } from "lucide-react";
 
 const NAV = [
   { href: "/players", label: "Players" },
   { href: "/squad-builder", label: "Builder" },
   { href: "/upgrade", label: "Upgrade" },
   { href: "/compare", label: "Compare" },
+  { href: "/community", label: "Community" },
   { href: "/clubs", label: "Clubs" },
   { href: "/nations", label: "Nations" },
   { href: "/versions", label: "Versions" },
@@ -56,6 +57,9 @@ export function SiteHeader() {
           <CommandSearch />
           <Link href="/favourites" aria-label="Favourites" className="grid size-9 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink">
             <Heart className="size-[18px]" />
+          </Link>
+          <Link href="/account" aria-label="Account" className="grid size-9 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+            <User className="size-[18px]" />
           </Link>
           <ThemeToggle />
         </div>

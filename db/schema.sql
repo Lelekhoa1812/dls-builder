@@ -155,3 +155,46 @@ create table if not exists sync_runs (
   counts jsonb,
   source text
 );
+
+-- Accounts (username + password; optional) --------------------------------
+create table if not exists users (
+  id bigserial primary key,
+  username text not null,
+  username_lc text generated always as (lower(username)) stored,
+  password_hash text not null,
+  created_at timestamptz not null default now(),
+  unique (username_lc)
+);
+create table if not exists sessions (
+  token_hash text primary key,
+  user_id bigint not null references users(id) on delete cascade,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists sessions_user_idx on sessions (user_id);
+
+-- Community squads --------------------------------------------------------
+alter table squads add column if not exists user_id bigint references users(id) on delete set null;
+alter table squads add column if not exists is_public boolean not null default false;
+alter table squads add column if not exists likes integer not null default 0;
+alter table squads add column if not exists published_at timestamptz;
+create index if not exists squads_public_idx on squads (likes desc, published_at desc) where is_public;
+create index if not exists squads_user_idx on squads (user_id, created_at desc);
+create table if not exists squad_votes (
+  squad_id text not null references squads(id) on delete cascade,
+  voter text not null,
+  created_at timestamptz not null default now(),
+  primary key (squad_id, voter)
+);
+
+-- Review moderation -------------------------------------------------------
+alter table player_reviews add column if not exists status text not null default 'visible';
+alter table player_reviews add column if not exists user_id bigint references users(id) on delete set null;
+create index if not exists player_reviews_status_idx on player_reviews (status, created_at desc);
+create table if not exists review_reports (
+  review_id bigint not null references player_reviews(id) on delete cascade,
+  reporter text not null,
+  reason text,
+  created_at timestamptz not null default now(),
+  primary key (review_id, reporter)
+);
