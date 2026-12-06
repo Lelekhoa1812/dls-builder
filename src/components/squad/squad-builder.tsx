@@ -264,6 +264,13 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   }, [sheetOpen]);
   const inSquad = useMemo(() => new Set([...squad.slots.filter(Boolean).map((p) => p!.id), ...squad.bench.map((p) => p.id)]), [squad]);
   const ratings = useMemo(() => squadRatings(squad), [squad]);
+  // With a slot selected, cards that fit that slot come first (natural, secondary, adapted, then out of position).
+  // OVR order from the API is kept within each group, so a name search still shows the best card first.
+  const ranked = useMemo(() => {
+    if (!role) return list;
+    const rank: Record<Fit, number> = { natural: 0, secondary: 1, adapted: 2, out: 3 };
+    return list.map((p) => ({ p, r: rank[slotFit(role, p.pos, p.sec_pos)] })).sort((a, b) => a.r - b.r).map((x) => x.p);
+  }, [list, role]);
 
   const assign = (p: PlayerRow) => {
     setSquad((s) => {
@@ -573,7 +580,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                   )}
                 </li>
               )}
-              {list.map((p) => {
+              {ranked.map((p) => {
                 const fit = role ? slotFit(role, p.pos, p.sec_pos) : null;
                 const taken = inSquad.has(p.id);
                 return (
@@ -588,6 +595,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                         <span className="flex items-center gap-1.5 text-xs text-ink-3"><Flag code={p.flag_code} country={p.country} /><span className="truncate">{p.team_name}</span></span>
                       </span>
                       {fit && fit !== "natural" && <span title={FIT_LABEL[fit]} className={cn("size-2 rounded-full", FIT_TONE[fit])} />}
+                      {fit === "out" && <span className="shrink-0 text-[11px] font-semibold text-danger">Out of pos</span>}
                       <PositionBadge pos={p.pos} />
                       <Rating value={p.final_ovr} size="sm" />
                     </button>
