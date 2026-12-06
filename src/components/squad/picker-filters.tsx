@@ -30,6 +30,7 @@ export function activeChips(fp: FilterParams): Chip[] {
   if (fp.special === "0") out.push({ id: "special", label: "Standard only", patch: { special: null } });
   if (fp.foot) out.push({ id: "foot", label: `${fp.foot} foot`, patch: { foot: null } });
   if (fp.market === "1") out.push({ id: "market", label: "On transfer market", patch: { market: null } });
+  if (fp.market === "0") out.push({ id: "market", label: "Off transfer market", patch: { market: null } });
   if (fp.retired === "1") out.push({ id: "retired", label: "Incl. removed cards", patch: { retired: null } });
   for (const [k, v] of Object.entries(fp)) {
     if (k.startsWith("min_")) out.push({ id: k, label: `${STAT_LABELS[k.slice(4) as keyof typeof STAT_LABELS]?.short ?? k.slice(4)} ≥ ${v}`, patch: { [k]: null } });

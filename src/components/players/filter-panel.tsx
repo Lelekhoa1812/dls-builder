@@ -186,6 +186,7 @@ export function FilterFields({ facets, get, update, omit = [] }: { facets: Facet
       <Section title="Availability">
         <div className="flex flex-wrap gap-1.5">
           <Toggle on={params.get("market") === "1"} onClick={() => update({ market: params.get("market") === "1" ? null : "1" })} title="Can be signed from the transfer market">On transfer market</Toggle>
+          <Toggle on={params.get("market") === "0"} onClick={() => update({ market: params.get("market") === "0" ? null : "0" })} title="No longer on the transfer market">Off transfer market</Toggle>
           <Toggle on={params.get("retired") === "1"} onClick={() => update({ retired: params.get("retired") === "1" ? null : "1" })} title="Include cards removed from the current game">Include removed cards</Toggle>
         </div>
       </Section>
