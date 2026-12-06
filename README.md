@@ -7,6 +7,10 @@ A Dream League Soccer player database and squad builder. Production: https://dls
 - **Upgrade**: simulates spending the 100 development points, using the game's per-stat costs.
 - **Builder**: 14 formations on a scaled pitch. You can drag and drop players, and each one shows how well they fit their position. Team ratings are split into ATT, MID, DEF and GK. The builder can fill a best XI automatically or prefill a club's squad. Squads can be shared with a saved link or a stateless link, or exported as a PNG.
 - **Compare**: up to four players side by side.
+- **Community**: signed-in players can publish a full XI, and anyone can like squads. Saved squads get an Open Graph preview card.
+- **Accounts**: optional username and password (scrypt hashes, hashed session tokens in an httpOnly cookie). Without an account the squad draft and favourites stay in the browser's localStorage, and guests can still save squads as share links.
+- **Moderation**: reviews with links or contact details are held for review, obvious junk is rejected, and three distinct reports hide a review. Moderators work from `/admin/reviews`.
+- **Favourites**: a device-local shortlist with a feed of rating changes between game versions.
 - **Other pages**: clubs, nations and a game-version changelog (risers, fallers and new cards).
 
 ## Stack
@@ -30,7 +34,7 @@ pnpm install
 pnpm dev
 ```
 
-`.env` needs `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` and the `AWS_*` variables that `neon deploy` writes for object storage.
+`.env` needs `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` and the `AWS_*` variables that `neon deploy` writes for object storage. Set `ADMIN_USERNAMES` (comma-separated usernames) to give accounts access to `/admin/reviews`. Apply schema changes with `pnpm db:migrate`.
 
 ## Data pipeline
 

@@ -228,3 +228,20 @@ export async function getVersionDetail(key: string): Promise<VersionDetail | nul
     };
   }, "shared");
 }
+
+export type PlayerChange = { id: number; versionKey: string; label: string; ovrDelta: number; statDelta: number | null; ovrNow: number | null };
+
+/** Most recent OVR movements for a set of players (e.g. a favourites list), newest version first. */
+export async function getChangesForPlayers(ids: number[]): Promise<PlayerChange[]> {
+  if (!ids.length) return [];
+  const rows = await query<{ id: number | string; to_key: string; label: string; ovr_delta: number; stat_delta: number | null; ovr_now: number | null }>(
+    `select c.player_id::int as id, c.to_key, g.label, c.ovr_delta, c.stat_delta,
+            (select v.final_ovr from player_versions v where v.player_id = c.player_id and v.version_key = c.to_key) as ovr_now
+     from player_version_changes c join game_versions g on g.key = c.to_key
+     where c.player_id = any($1::bigint[]) and c.ovr_delta <> 0
+     order by substring(c.to_key from 4 for 4) desc, substring(c.to_key from 2 for 2) desc, abs(c.ovr_delta) desc
+     limit 40`,
+    [ids],
+  );
+  return rows.map((r) => ({ id: Number(r.id), versionKey: r.to_key, label: r.label, ovrDelta: r.ovr_delta, statDelta: r.stat_delta, ovrNow: r.ovr_now }));
+}

@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Barlow, Barlow_Condensed } from "next/font/google";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import { SiteHeader } from "@/components/shell/site-header";
 import { themeScript } from "@/components/shell/theme-toggle";
 import "./globals.css";
@@ -28,8 +30,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="flex min-h-full flex-col">
         <NuqsAdapter>
+          <a href="#main" className="sr-only z-50 rounded-lg bg-accent px-4 py-2 font-semibold text-accent-ink focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Skip to content</a>
           <SiteHeader />
-          <main className="flex-1">{children}</main>
+          <main id="main" tabIndex={-1} className="flex-1 outline-none">{children}</main>
           <footer className="border-t border-line">
             <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-6 text-sm text-ink-3 lg:px-6">
               <p>Fan-made tool. Not affiliated with First Touch Games. Card data mirrored from public community sources.</p>
@@ -43,6 +46,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </div>
           </footer>
         </NuqsAdapter>
+      <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );
