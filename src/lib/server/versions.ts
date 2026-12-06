@@ -106,7 +106,7 @@ export async function listVersions(): Promise<VersionSummary[]> {
       upgrades: r.upgrades,
       downgrades: r.downgrades,
     }));
-  });
+  }, "shared");
 }
 
 /** One version's metadata, or null for an unknown or malformed key. */
@@ -226,5 +226,5 @@ export async function getVersionDetail(key: string): Promise<VersionDetail | nul
         hasPhoto: r.has_photo,
       })),
     };
-  });
+  }, "shared");
 }

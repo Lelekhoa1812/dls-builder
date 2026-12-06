@@ -73,7 +73,7 @@ export async function getNations(): Promise<NationSummary[]> {
       best: r.best == null ? null : Number(r.best),
       top11: r.top11 == null ? null : Number(r.top11),
     }));
-  });
+  }, "shared");
 }
 
 /** Roster for one nation, matched on the players.country name. */

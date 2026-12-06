@@ -140,7 +140,7 @@ export async function getSimilar(p: PlayerRow): Promise<PlayerRow[]> {
       .sort((a, b) => a.score - b.score)
       .slice(0, 8)
       .map((x) => x.c);
-  });
+  }, "shared");
 }
 
 export async function getReviews(id: number): Promise<{ items: Review[]; avg: number | null; count: number }> {
@@ -169,7 +169,7 @@ export async function getFacets(): Promise<Facets> {
       query<{ finished_at: string }>(`select finished_at from sync_runs order by id desc limit 1`),
     ]);
     return { cardTypes: cards, teams, countries, total: total[0]?.n ?? 0, lastSync: sync[0]?.finished_at ?? null };
-  });
+  }, "shared");
 }
 
 export async function getTeams(): Promise<(Team & { players: number; best: number | null })[]> {
@@ -179,6 +179,7 @@ export async function getTeams(): Promise<(Team & { players: number; best: numbe
        from teams t left join players p on p.team_name = t.name and not p.hidden and not p.retired
        group by t.id order by t.kind, t.league nulls last, t.rating desc nulls last`,
     ),
+    "shared",
   );
 }
 
@@ -205,5 +206,6 @@ export async function getTopByGroup(n = 5): Promise<{ group: string; pos: string
         ),
       })),
     ),
+    "shared",
   );
 }

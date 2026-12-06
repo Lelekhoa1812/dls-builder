@@ -44,7 +44,7 @@ export async function autofill(o: AutofillOptions): Promise<{ slots: (PlayerRow 
     }
     const bench = pool.filter((p) => !used.has(p.id)).slice(0, 7);
     return { slots: result, bench };
-  });
+  }, "shared");
 }
 
 export async function getSavedSquad(id: string) {

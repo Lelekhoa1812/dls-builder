@@ -1,6 +1,7 @@
 import "server-only";
 import { Redis } from "@upstash/redis";
 import { unstable_rethrow } from "next/navigation";
+import { after } from "next/server";
 
 const DATA_VERSION = process.env.DATA_VERSION ?? "v2";
 let redis: Redis | null | undefined;
@@ -13,30 +14,63 @@ export function getRedis(): Redis | null {
   return redis;
 }
 
+/* L1: per-instance memory. Warm serverless instances answer repeat reads in microseconds. */
+const L1_MAX = 500;
+const l1 = new Map<string, { v: unknown; exp: number }>();
+function l1Get<T>(k: string): T | undefined {
+  const hit = l1.get(k);
+  if (!hit) return undefined;
+  if (hit.exp < Date.now()) {
+    l1.delete(k);
+    return undefined;
+  }
+  l1.delete(k); // refresh LRU position
+  l1.set(k, hit);
+  return hit.v as T;
+}
+function l1Set(k: string, v: unknown, ttlSeconds: number) {
+  if (l1.size >= L1_MAX) l1.delete(l1.keys().next().value as string);
+  l1.set(k, { v, exp: Date.now() + Math.min(ttlSeconds, 600) * 1000 });
+}
+
+/** Runs after the response is sent when inside a request; inline otherwise (scripts, build). */
+function background(task: () => Promise<unknown>) {
+  try {
+    after(task);
+  } catch {
+    void task().catch(() => {});
+  }
+}
+
+export type CacheTier = "memory" | "shared";
+
 /**
- * Read-through cache. Redis failures never break a request: we fall back to the loader.
- * Keys are namespaced by DATA_VERSION so a re-seed can invalidate everything at once.
+ * Read-through cache.
+ * - "memory": L1 only. For cheap, indexed queries where a Redis round trip would cost more than Postgres.
+ * - "shared": L1 then Upstash Redis. For expensive aggregates worth sharing across instances.
+ * Cache failures never break a request: we fall back to the loader.
  */
-export async function cached<T>(key: string, ttlSeconds: number, loader: () => Promise<T>): Promise<T> {
-  const r = getRedis();
+export async function cached<T>(key: string, ttlSeconds: number, loader: () => Promise<T>, tier: CacheTier = "memory"): Promise<T> {
   const k = `dls:${DATA_VERSION}:${key}`;
+  const local = l1Get<T>(k);
+  if (local !== undefined) return local;
+
+  const r = tier === "shared" ? getRedis() : null;
   if (r) {
     try {
       const hit = await r.get<T>(k);
-      if (hit !== null && hit !== undefined) return hit;
+      if (hit !== null && hit !== undefined) {
+        l1Set(k, hit, ttlSeconds);
+        return hit;
+      }
     } catch (e) {
-      unstable_rethrow(e); // let Next.js see dynamic-rendering signals
+      unstable_rethrow(e);
       console.warn("[cache] read failed", (e as Error).message);
     }
   }
+
   const value = await loader();
-  if (r) {
-    try {
-      await r.set(k, value, { ex: ttlSeconds });
-    } catch (e) {
-      unstable_rethrow(e);
-      console.warn("[cache] write failed", (e as Error).message);
-    }
-  }
+  l1Set(k, value, ttlSeconds);
+  if (r) background(() => r.set(k, value, { ex: ttlSeconds }).catch((e) => console.warn("[cache] write failed", (e as Error).message)));
   return value;
 }
