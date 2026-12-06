@@ -8,6 +8,7 @@ import { PlayersTable } from "@/components/players/players-table";
 import { PlayerCard } from "@/components/players/player-card";
 import { PlayersList } from "@/components/players/players-list";
 import { Pagination } from "@/components/players/pagination";
+import { PersistPlayerFilters } from "@/components/players/persist-filters";
 
 export const metadata: Metadata = {
   title: "Player database",
@@ -36,6 +37,9 @@ export default async function PlayersPage({ searchParams }: PageProps<"/players"
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 lg:px-6">
+      <Suspense>
+        <PersistPlayerFilters />
+      </Suspense>
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-4xl font-bold uppercase tracking-wide">Player database</h1>

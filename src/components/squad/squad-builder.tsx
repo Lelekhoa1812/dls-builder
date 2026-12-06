@@ -16,7 +16,9 @@ import { FilterChips, FilterDialog, activeChips, type FilterParams } from "./pic
 import { PitchMarkings, pitchSurface } from "./pitch";
 
 type Target = { kind: "slot"; index: number } | { kind: "bench"; index: number };
+// Unsaved lineups: one draft for the builder, and one per saved squad so editing one never overwrites another.
 const DRAFT_KEY = "dls:squad-draft:v1";
+const PICKER_KEY = "dls:picker-filters:v1";
 const DESKTOP = "(min-width: 1024px)";
 const PICKER_LIMIT = 30;
 
@@ -145,23 +147,23 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   const [me, setMe] = useState<string | null>(null);
   const [publish, setPublish] = useState(false);
   const pitchRef = useRef<HTMLDivElement>(null);
-  const hydrated = useRef(false);
+  // Saving waits until the restored draft is applied, so the empty first render can never overwrite it.
+  const [draftReady, setDraftReady] = useState(false);
   const slots = FORMATIONS[squad.formation];
+  const draftKey = savedId ? `${DRAFT_KEY}:${savedId}` : DRAFT_KEY;
 
-  // Restore a local draft only when nothing was passed in.
+  // Restore this record's unsaved lineup (if any) after mount, so refreshing or coming back keeps the changes.
   useEffect(() => {
-    if (!initial) {
-      try {
-        const raw = localStorage.getItem(DRAFT_KEY);
-        if (raw) {
-          const d = JSON.parse(raw) as SquadState;
-          // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring the draft must follow hydration
-          if (d && d.formation in FORMATIONS && Array.isArray(d.slots) && d.slots.length === 11) setSquad(d);
-        }
-      } catch {}
-    }
-    hydrated.current = true;
-  }, [initial]);
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (raw) {
+        const d = JSON.parse(raw) as SquadState;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring the draft must follow hydration
+        if (d && d.formation in FORMATIONS && Array.isArray(d.slots) && d.slots.length === 11) setSquad(d);
+      }
+    } catch {}
+    setDraftReady(true);
+  }, [draftKey]);
   useEffect(() => {
     fetch("/api/auth/me")
       .then((r) => r.json())
@@ -169,11 +171,11 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       .catch(() => {});
   }, []);
   useEffect(() => {
-    if (!hydrated.current) return;
+    if (!draftReady) return;
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(squad));
+      localStorage.setItem(draftKey, JSON.stringify(squad));
     } catch {}
-  }, [squad]);
+  }, [squad, draftKey, draftReady]);
 
   const flash = (msg: string) => {
     setToast(msg);
@@ -187,6 +189,26 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     setPosFilter(role);
   }
   const [fp, setFp] = useState<FilterParams>({});
+  const [pickerReady, setPickerReady] = useState(false);
+  // Keep the picker's filters and typed search on this device, so leaving the builder and coming back keeps them.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(PICKER_KEY);
+      if (raw) {
+        const d = JSON.parse(raw) as { fp?: FilterParams; q?: string };
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring the filters must follow hydration
+        if (d.fp && typeof d.fp === "object") setFp(d.fp);
+        if (typeof d.q === "string") setQ(d.q);
+      }
+    } catch {}
+    setPickerReady(true);
+  }, []);
+  useEffect(() => {
+    if (!pickerReady) return;
+    try {
+      localStorage.setItem(PICKER_KEY, JSON.stringify({ fp, q }));
+    } catch {}
+  }, [fp, q, pickerReady]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [facets, setFacets] = useState<Facets | null>(null);
   const [list, setList] = useState<PlayerRow[]>([]);

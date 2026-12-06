@@ -1,6 +1,7 @@
 "use client";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useTransition } from "react";
+import { rememberPlayerQuery } from "./persist-filters";
 
 /** Writes filter state into the URL (shareable, back-button friendly) and tracks pending navigation. */
 export function useQueryUpdate() {
@@ -17,6 +18,7 @@ export function useQueryUpdate() {
       }
       if (opts.resetPage !== false) next.delete("page");
       const qs = next.toString();
+      rememberPlayerQuery(qs);
       start(() => router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false }));
     },
     [params, pathname, router],
