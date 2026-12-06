@@ -34,6 +34,9 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Cards shown per position group. Bigger nations have 900+ cards; the rest live in the player database. */
+const GROUP_LIMIT = 20;
+
 function RosterGroup({ id, title, players, country }: { id: string; title: string; players: PlayerRow[]; country: string }) {
   return (
     <section aria-labelledby={id} className="space-y-2">
@@ -44,12 +47,22 @@ function RosterGroup({ id, title, players, country }: { id: string; title: strin
       {players.length === 0 ? (
         <div className="rounded-xl border border-dashed border-line-strong bg-panel px-6 py-8 text-center text-ink-2">No {title.toLowerCase()} for {country}.</div>
       ) : (
-        <ResponsivePlayers
-          items={players}
-          sort="ovr"
-          dir="desc"
-          sortHref={(k, d) => `/players?country=${encodeURIComponent(country)}&sort=${encodeURIComponent(k)}&dir=${d}`}
-        />
+        <>
+          <ResponsivePlayers
+            items={players.slice(0, GROUP_LIMIT)}
+            sort="ovr"
+            dir="desc"
+            sortHref={(k, d) => `/players?country=${encodeURIComponent(country)}&sort=${encodeURIComponent(k)}&dir=${d}`}
+          />
+          {players.length > GROUP_LIMIT && (
+            <p className="text-sm text-ink-2">
+              Top {GROUP_LIMIT} of {players.length} by overall.{" "}
+              <Link href={`/players?country=${encodeURIComponent(country)}`} className="font-semibold text-ink underline underline-offset-2 hover:text-accent">
+                See every {country} card
+              </Link>
+            </p>
+          )}
+        </>
       )}
     </section>
   );
