@@ -3,7 +3,6 @@ import Link from "next/link";
 import { listVersions, type VersionSummary } from "@/lib/server/versions";
 import { nf } from "@/lib/utils";
 
-export const revalidate = 3600;
 
 export const metadata: Metadata = {
   title: "Game versions",

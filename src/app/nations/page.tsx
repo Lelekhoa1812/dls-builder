@@ -6,7 +6,6 @@ import { cn, slugify } from "@/lib/utils";
 import { Flag } from "@/components/ui/badges";
 import { Rating } from "@/components/ui/rating";
 
-export const revalidate = 3600;
 
 export const metadata: Metadata = {
   title: "Nations",

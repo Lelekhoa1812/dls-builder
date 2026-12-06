@@ -25,7 +25,10 @@ export default async function PlayersPage({ searchParams }: PageProps<"/players"
   const withParams = (patch: Record<string, string | null>) => {
     const u = new URLSearchParams();
     for (const [k, v] of Object.entries(sp)) if (typeof v === "string") u.set(k, v);
-    for (const [k, v] of Object.entries(patch)) (v == null ? u.delete(k) : u.set(k, v));
+    for (const [k, v] of Object.entries(patch)) {
+      if (v == null) u.delete(k);
+      else u.set(k, v);
+    }
     const qs = u.toString();
     return qs ? `/players?${qs}` : "/players";
   };

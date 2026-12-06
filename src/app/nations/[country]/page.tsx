@@ -10,7 +10,6 @@ import { Rating } from "@/components/ui/rating";
 import { PlayersTable } from "@/components/players/players-table";
 import { ratingBand } from "@/lib/dls/stats";
 
-export const revalidate = 3600;
 
 async function findNation(slug: string) {
   return (await getNations()).find((n) => slugify(n.country) === slug) ?? null;

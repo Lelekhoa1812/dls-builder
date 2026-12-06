@@ -14,7 +14,6 @@ import {
 } from "@/lib/server/versions";
 import { cn, nf } from "@/lib/utils";
 
-export const revalidate = 3600;
 
 type Props = PageProps<"/versions/[key]">;
 

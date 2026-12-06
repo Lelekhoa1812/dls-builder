@@ -9,7 +9,6 @@ import { crestUrl, cn } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { PlayersTable } from "@/components/players/players-table";
 
-export const revalidate = 3600;
 
 export async function generateMetadata({ params }: PageProps<"/clubs/[slug]">): Promise<Metadata> {
   const { slug } = await params;

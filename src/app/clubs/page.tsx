@@ -6,7 +6,6 @@ import { ratingBand } from "@/lib/dls/stats";
 import { crestUrl, cn } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 
-export const revalidate = 3600;
 
 export const metadata: Metadata = {
   title: "Clubs",

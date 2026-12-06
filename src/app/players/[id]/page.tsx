@@ -14,7 +14,6 @@ import { StatRadar } from "@/components/player/stat-radar";
 import { Reviews } from "@/components/player/reviews";
 import { OvrHistory } from "@/components/player/ovr-history";
 
-export const revalidate = 3600;
 
 async function load(idParam: string) {
   const id = Number(idParam);
@@ -143,7 +142,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
       </Section>
 
       <Section id="upgrade" title="Upgrade lab" aside={<Link href={`/upgrade?p=${p.id}`} className="text-sm text-ink-3 hover:text-ink">Open full screen</Link>}>
-        <UpgradeLab pos={p.pos} stats={p.stats} cardType={p.card_type} initial={typeof sp.build === "string" ? sp.build : null} />
+        <UpgradeLab key={p.id} pos={p.pos} stats={p.stats} cardType={p.card_type} initial={typeof sp.build === "string" ? sp.build : null} />
       </Section>
 
       {versions.length > 0 && (

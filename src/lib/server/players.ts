@@ -185,3 +185,25 @@ export async function getTeams(): Promise<(Team & { players: number; best: numbe
 export async function getTeamBySlug(slug: string): Promise<Team | null> {
   return cached(`team:${slug}`, 6 * 3600, async () => (await query<Team>(`select * from teams where slug = $1`, [slug]))[0] ?? null);
 }
+
+const GROUP_POS: Record<string, string[]> = {
+  Goalkeepers: ["GK"],
+  Defenders: ["CB", "LB", "RB", "LWB", "RWB"],
+  Midfielders: ["DM", "CM", "AM", "LM", "RM"],
+  Attackers: ["LW", "RW", "SS", "CF"],
+};
+
+export async function getTopByGroup(n = 5): Promise<{ group: string; pos: string; players: PlayerRow[] }[]> {
+  return cached(`top-by-group:${n}`, 3600, () =>
+    Promise.all(
+      Object.entries(GROUP_POS).map(async ([group, pos]) => ({
+        group,
+        pos: pos.join(","),
+        players: await query<PlayerRow>(
+          `select ${LIST_COLUMNS} from players where not hidden and not retired and pos = any($1) order by ovr_exact desc, total_stat desc limit ${n}`,
+          [pos],
+        ),
+      })),
+    ),
+  );
+}

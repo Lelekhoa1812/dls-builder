@@ -12,8 +12,13 @@ const SORT_OPTIONS: [string, string][] = [
 
 export function ResultsToolbar({ total, filters }: { total: number; filters: React.ReactNode }) {
   const { params, update, pending } = useQueryUpdate();
-  const [q, setQ] = useState(params.get("q") ?? "");
-  useEffect(() => setQ(params.get("q") ?? ""), [params]);
+  const urlQ = params.get("q") ?? "";
+  const [q, setQ] = useState(urlQ);
+  const [seenUrlQ, setSeenUrlQ] = useState(urlQ);
+  if (urlQ !== seenUrlQ) {
+    setSeenUrlQ(urlQ);
+    setQ(urlQ);
+  }
   useEffect(() => {
     const t = setTimeout(() => {
       if ((params.get("q") ?? "") !== q.trim()) update({ q: q.trim() || null });

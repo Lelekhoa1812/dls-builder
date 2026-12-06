@@ -135,6 +135,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
         const raw = localStorage.getItem(DRAFT_KEY);
         if (raw) {
           const d = JSON.parse(raw) as SquadState;
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring the draft must follow hydration
           if (d && d.formation in FORMATIONS && Array.isArray(d.slots) && d.slots.length === 11) setSquad(d);
         }
       } catch {}
@@ -154,7 +155,11 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   };
 
   const role = target?.kind === "slot" ? slots[target.index]?.role : undefined;
-  useEffect(() => setPosFilter(role), [role]);
+  const [seenRole, setSeenRole] = useState(role);
+  if (role !== seenRole) {
+    setSeenRole(role);
+    setPosFilter(role);
+  }
   const { results, loading } = usePlayerSearch(q, q.trim().length >= 2 ? posFilter : undefined);
   const [suggested, setSuggested] = useState<PlayerRow[]>([]);
   useEffect(() => {

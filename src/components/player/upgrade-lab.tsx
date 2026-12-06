@@ -1,6 +1,6 @@
 "use client";
 import { Check, Link2, Minus, Plus, RotateCcw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { DEV_COEFFICIENTS, DEV_POINTS_TOTAL, STAT_LABELS, ratingBand, upgradeableStats, type StatKey, type Stats } from "@/lib/dls/stats";
 import { buildOvr, decodeBuild, efficiencyOrder, encodeBuild, fillStats, pointsSpent, potentialOvr, setStat, toDisplay } from "@/lib/dls/upgrade";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,6 @@ export function UpgradeLab({ pos, stats, cardType, initial }: { pos: string; sta
   const locked = cardType !== "normal";
   const [cur, setCur] = useState(() => (initial && !locked ? decodeBuild(initial, keys) : null) ?? base);
   const [copied, setCopied] = useState(false);
-  useEffect(() => setCur(base), [base]);
 
   const spent = pointsSpent(base, cur);
   const left = Math.max(0, DEV_POINTS_TOTAL - spent);

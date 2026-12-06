@@ -13,13 +13,10 @@ export function usePlayerSearch(query: string, pos?: string) {
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 2) {
-      setResults([]);
-      return;
-    }
+    if (q.length < 2) return;
     const ctrl = new AbortController();
-    setLoading(true);
     const t = setTimeout(() => {
+      setLoading(true);
       fetch(`/api/search?q=${encodeURIComponent(q)}${pos ? `&pos=${pos}` : ""}`, { signal: ctrl.signal })
         .then((r) => (r.ok ? r.json() : { items: [] }))
         .then((d) => setResults(d.items ?? []))
@@ -31,7 +28,8 @@ export function usePlayerSearch(query: string, pos?: string) {
       ctrl.abort();
     };
   }, [query, pos]);
-  return { results, loading };
+  const active = query.trim().length >= 2;
+  return { results: active ? results : [], loading: active && loading };
 }
 
 export function CommandSearch() {
@@ -67,7 +65,6 @@ export function CommandSearch() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, show, hide]);
-  useEffect(() => setActive(0), [results]);
 
   const go = (p: PlayerRow) => {
     hide();
@@ -96,7 +93,10 @@ export function CommandSearch() {
           <input
             autoFocus
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setActive(0);
+            }}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();

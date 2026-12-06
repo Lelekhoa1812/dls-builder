@@ -1,6 +1,6 @@
 "use client";
 import { RotateCcw, SlidersHorizontal, X, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { POSITION_GROUPS, cardTypeLabel, STAT_LABELS } from "@/lib/dls/stats";
 import type { Facets } from "@/lib/server/players";
 import { cn, nf } from "@/lib/utils";
@@ -23,8 +23,6 @@ function Section({ title, children, aside }: { title: string; children: React.Re
 function RangeInputs({ label, min, max, lo, hi, onCommit }: { label: string; min: number; max: number; lo?: string | null; hi?: string | null; onCommit: (lo: string, hi: string) => void }) {
   const [a, setA] = useState(lo ?? "");
   const [b, setB] = useState(hi ?? "");
-  useEffect(() => setA(lo ?? ""), [lo]);
-  useEffect(() => setB(hi ?? ""), [hi]);
   const commit = () => onCommit(a, b);
   const cls = "h-9 w-full rounded-lg border border-line bg-sunk px-2.5 text-sm tabular outline-none transition-colors placeholder:text-ink-3 hover:border-line-strong focus:border-accent";
   return (
@@ -108,7 +106,7 @@ export function FilterPanel({ facets }: { facets: Facets }) {
         </div>
       </Section>
       <Section title="Overall">
-        <RangeInputs label="Overall" min={40} max={100} lo={params.get("ovrMin")} hi={params.get("ovrMax")} onCommit={(a, b) => update({ ovrMin: a, ovrMax: b })} />
+        <RangeInputs key={`ovr-${params.get("ovrMin")}-${params.get("ovrMax")}`} label="Overall" min={40} max={100} lo={params.get("ovrMin")} hi={params.get("ovrMax")} onCommit={(a, b) => update({ ovrMin: a, ovrMax: b })} />
         <div className="mt-2 flex flex-wrap gap-1.5">
           {[
             ["90+", 90],
@@ -145,11 +143,11 @@ export function FilterPanel({ facets }: { facets: Facets }) {
         <div className="space-y-3">
           <div>
             <p className="mb-1.5 text-xs text-ink-3">Height (cm)</p>
-            <RangeInputs label="Height" min={150} max={210} lo={params.get("heightMin")} hi={params.get("heightMax")} onCommit={(a, b) => update({ heightMin: a, heightMax: b })} />
+            <RangeInputs key={`h-${params.get("heightMin")}-${params.get("heightMax")}`} label="Height" min={150} max={210} lo={params.get("heightMin")} hi={params.get("heightMax")} onCommit={(a, b) => update({ heightMin: a, heightMax: b })} />
           </div>
           <div>
             <p className="mb-1.5 text-xs text-ink-3">Age</p>
-            <RangeInputs label="Age" min={16} max={45} lo={params.get("ageMin")} hi={params.get("ageMax")} onCommit={(a, b) => update({ ageMin: a, ageMax: b })} />
+            <RangeInputs key={`a-${params.get("ageMin")}-${params.get("ageMax")}`} label="Age" min={16} max={45} lo={params.get("ageMin")} hi={params.get("ageMax")} onCommit={(a, b) => update({ ageMin: a, ageMax: b })} />
           </div>
           <div className="flex flex-wrap gap-1.5">
             {["Left", "Right", "Both"].map((f) => (

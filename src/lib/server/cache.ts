@@ -1,5 +1,6 @@
 import "server-only";
 import { Redis } from "@upstash/redis";
+import { unstable_rethrow } from "next/navigation";
 
 const DATA_VERSION = process.env.DATA_VERSION ?? "v2";
 let redis: Redis | null | undefined;
@@ -24,12 +25,18 @@ export async function cached<T>(key: string, ttlSeconds: number, loader: () => P
       const hit = await r.get<T>(k);
       if (hit !== null && hit !== undefined) return hit;
     } catch (e) {
+      unstable_rethrow(e); // let Next.js see dynamic-rendering signals
       console.warn("[cache] read failed", (e as Error).message);
     }
   }
   const value = await loader();
   if (r) {
-    r.set(k, value, { ex: ttlSeconds }).catch((e) => console.warn("[cache] write failed", (e as Error).message));
+    try {
+      await r.set(k, value, { ex: ttlSeconds });
+    } catch (e) {
+      unstable_rethrow(e);
+      console.warn("[cache] write failed", (e as Error).message);
+    }
   }
   return value;
 }

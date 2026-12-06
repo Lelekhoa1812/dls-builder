@@ -1,69 +1,149 @@
-import Image from "next/image";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { getFacets, getTopByGroup } from "@/lib/server/players";
+import { getVersionDetail, listVersions } from "@/lib/server/versions";
+import { cn, nf, fmtOvr } from "@/lib/utils";
+import { Rating } from "@/components/ui/rating";
+import { Flag, PositionBadge } from "@/components/ui/badges";
+import { PlayerPhoto } from "@/components/ui/player-photo";
+import { HomeSearch } from "./home-search";
 
-export default function Home() {
+
+const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year: "numeric" });
+
+export default async function Home() {
+  const [facets, top, versions] = await Promise.all([getFacets(), getTopByGroup(5), listVersions()]);
+  const latest = versions.find((v) => v.upgrades + v.downgrades > 0) ?? versions[0];
+  const detail = latest ? await getVersionDetail(latest.key) : null;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
+    <div className="mx-auto max-w-[1280px] px-4 lg:px-6">
+      <section className="grid gap-8 border-b border-line py-10 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:py-14">
+        <div>
+          <h1 className="max-w-[16ch] font-display text-5xl font-bold uppercase leading-[0.95] tracking-wide sm:text-6xl">
+            Every DLS card, rated to the decimal
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="mt-4 max-w-[60ch] text-lg text-ink-2">
+            {nf.format(facets.total)} Dream League Soccer cards with full stats, the game&apos;s own overall formula, upgrade simulation and a squad builder on a real pitch.
+            {latest && <> Current data: {latest.label}{facets.lastSync ? `, synced ${dateFmt.format(new Date(facets.lastSync))}` : ""}.</>}
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <div className="space-y-3">
+          <HomeSearch />
+          <nav className="grid grid-cols-1 gap-2 sm:grid-cols-3" aria-label="Start here">
+            {[
+              ["/players", "Player database", "Filter by any stat"],
+              ["/squad-builder", "Squad builder", "14 formations"],
+              ["/upgrade", "Upgrade lab", "Spend 100 points"],
+            ].map(([href, label, sub]) => (
+              <Link key={href} href={href} className="group flex items-center justify-between rounded-lg border border-line bg-panel px-3.5 py-3 transition-colors hover:border-line-strong">
+                <span>
+                  <span className="block font-semibold group-hover:text-accent">{label}</span>
+                  <span className="text-sm text-ink-3">{sub}</span>
+                </span>
+                <ArrowRight className="size-4 text-ink-3 transition-transform duration-200 ease-out-expo group-hover:translate-x-0.5 group-hover:text-accent" />
+              </Link>
+            ))}
+          </nav>
         </div>
-      </main>
+      </section>
+
+      <section className="py-10" aria-labelledby="best-h">
+        <div className="mb-4 flex items-end justify-between">
+          <h2 id="best-h" className="font-display text-3xl font-bold uppercase tracking-wide">Best in the game</h2>
+          <Link href="/players" className="text-sm text-ink-3 hover:text-ink">Full database</Link>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {top.map((g) => (
+            <div key={g.group} className="rounded-xl border border-line bg-panel">
+              <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+                <h3 className="font-semibold">{g.group}</h3>
+                <Link href={`/players?pos=${g.pos}`} className="text-xs text-ink-3 hover:text-ink">See all</Link>
+              </div>
+              <ol>
+                {g.players.map((p, i) => (
+                  <li key={p.id} className="border-b border-line last:border-b-0">
+                    <Link href={`/players/${p.id}`} className="flex items-center gap-3 px-3 py-2 hover:bg-hover">
+                      <span className="w-4 text-sm tabular text-ink-3">{i + 1}</span>
+                      <PlayerPhoto id={p.id} name={p.display_name} className="size-9 rounded-md bg-raised" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold">{p.display_name}</span>
+                        <span className="flex items-center gap-1.5 text-xs text-ink-3"><Flag code={p.flag_code} country={p.country} />{p.pos} · {fmtOvr(p.ovr_exact)}</span>
+                      </span>
+                      <Rating value={p.final_ovr} size="sm" />
+                    </Link>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {detail && (detail.upgrades.length > 0 || detail.downgrades.length > 0) && (
+        <section className="border-t border-line py-10" aria-labelledby="moves-h">
+          <div className="mb-4 flex items-end justify-between gap-3">
+            <div>
+              <h2 id="moves-h" className="font-display text-3xl font-bold uppercase tracking-wide">Who moved in {detail.version.label}</h2>
+              <p className="text-ink-2">{nf.format(detail.totals.upgrades)} cards went up and {nf.format(detail.totals.downgrades)} went down.</p>
+            </div>
+            <Link href={`/versions/${detail.version.key}`} className="shrink-0 text-sm text-ink-3 hover:text-ink">All changes</Link>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {(
+              [
+                ["Risers", detail.upgrades.slice(0, 6)],
+                ["Fallers", detail.downgrades.slice(0, 6)],
+              ] as const
+            ).map(([title, rows]) => (
+              <div key={title} className="rounded-xl border border-line bg-panel">
+                <h3 className="border-b border-line px-4 py-2.5 font-semibold">{title}</h3>
+                <ul>
+                  {rows.map((r) => (
+                    <li key={r.id} className="border-b border-line last:border-b-0">
+                      <Link href={`/players/${r.id}`} className="flex items-center gap-3 px-3 py-2 hover:bg-hover">
+                        <PlayerPhoto id={r.id} name={r.name} className="size-9 rounded-md bg-raised" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold">{r.name}</span>
+                          <span className="flex items-center gap-1.5 text-xs text-ink-3"><Flag code={r.flagCode} country={r.country} />{r.teamName}</span>
+                        </span>
+                        <PositionBadge pos={r.pos} />
+                        <span className={cn("w-10 text-right font-display text-xl font-bold tabular", r.ovrDelta > 0 ? "text-great" : "text-low")}>
+                          {r.ovrDelta > 0 ? "+" : "−"}
+                          {Math.abs(r.ovrDelta)}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {detail && detail.newCards.length > 0 && (
+        <section className="border-t border-line py-10" aria-labelledby="new-h">
+          <div className="mb-4 flex items-end justify-between">
+            <h2 id="new-h" className="font-display text-3xl font-bold uppercase tracking-wide">New cards</h2>
+            <Link href={`/versions/${detail.version.key}#new`} className="text-sm text-ink-3 hover:text-ink">All {nf.format(detail.totals.newCards)}</Link>
+          </div>
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+            {detail.newCards.slice(0, 8).map((c) => (
+              <li key={c.id}>
+                <Link href={`/players/${c.id}`} className="group block rounded-xl border border-line bg-panel p-2.5 text-center hover:border-line-strong">
+                  <PlayerPhoto id={c.id} name={c.name} className="mx-auto size-20 rounded-lg bg-raised" />
+                  <p className="mt-2 truncate text-sm font-semibold group-hover:text-accent">{c.name}</p>
+                  <div className="mt-1 flex items-center justify-center gap-1.5">
+                    <PositionBadge pos={c.pos} />
+                    <Rating value={c.finalOvr} size="sm" />
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }
