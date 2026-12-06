@@ -140,6 +140,8 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   const [busy, setBusy] = useState<null | "autofill" | "save" | "png">(null);
   const [toast, setToast] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(savedId ? null : null);
+  // The saved record this squad belongs to. Save overwrites it (for its owner) instead of creating another.
+  const [recordId, setRecordId] = useState<string | undefined>(savedId);
   const [me, setMe] = useState<string | null>(null);
   const [publish, setPublish] = useState(false);
   const pitchRef = useRef<HTMLDivElement>(null);
@@ -361,15 +363,16 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       const r = await fetch("/api/squads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: squad.name || "My XI", formation: squad.formation, slots: squad.slots.map((p) => p?.id ?? null), bench: squad.bench.map((p) => p.id), avgOvr: ratings.overall, isPublic: publish }),
+        body: JSON.stringify({ name: squad.name || "My XI", formation: squad.formation, slots: squad.slots.map((p) => p?.id ?? null), bench: squad.bench.map((p) => p.id), avgOvr: ratings.overall, isPublic: publish, replaceId: recordId }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error);
       const url = `${window.location.origin}/squad-builder/${d.id}`;
+      setRecordId(d.id);
       setShareUrl(url);
       setBusy(null);
       const copied = await copyLink(url);
-      const base = publish ? "Saved and published to Community" : "Saved";
+      const base = d.updated ? "Saved changes to your squad" : publish ? "Saved and published to Community" : "Saved";
       flash(copied ? `${base}. Share link copied to your clipboard.` : `${base}. Couldn't copy automatically; use the share link below.`);
     } catch (e) {
       flash((e as Error).message || "Couldn't save the squad.");
@@ -430,7 +433,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
             <button onClick={autofill} disabled={busy !== null} className="flex h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover disabled:opacity-60">
               {busy === "autofill" ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Best XI
             </button>
-            <button onClick={() => { setSquad((s) => ({ ...emptySquad(s.formation), name: s.name })); setTarget(null); }} className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-ink-3 hover:text-ink">
+            <button onClick={() => { setSquad((s) => ({ ...emptySquad(s.formation), name: s.name })); setTarget(null); setRecordId(undefined); }} className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-ink-3 hover:text-ink">
               <RotateCcw className="size-4" /> Clear
             </button>
           </div>

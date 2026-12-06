@@ -198,3 +198,10 @@ create table if not exists review_reports (
   created_at timestamptz not null default now(),
   primary key (review_id, reporter)
 );
+
+-- Latest change first: saving over a squad or publishing it bumps updated_at.
+alter table squads add column if not exists updated_at timestamptz;
+update squads set updated_at = created_at where updated_at is null;
+alter table squads alter column updated_at set default now();
+alter table squads alter column updated_at set not null;
+create index if not exists squads_updated_idx on squads (updated_at desc);

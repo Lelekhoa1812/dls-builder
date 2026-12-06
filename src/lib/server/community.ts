@@ -42,7 +42,7 @@ export async function listPublicSquads(o: { sort: "top" | "new"; formation?: str
   const params: unknown[] = [];
   const where = ["s.is_public"];
   if (o.formation) where.push(`s.formation = $${params.push(o.formation)}`);
-  const order = o.sort === "new" ? "s.published_at desc" : "s.likes desc, s.avg_ovr desc nulls last, s.published_at desc";
+  const order = o.sort === "new" ? "s.updated_at desc" : "s.likes desc, s.avg_ovr desc nulls last, s.published_at desc";
   const rows = await query<Raw & { total: number }>(
     `select ${SELECT}, count(*) over ()::int as total
      from squads s left join users u on u.id = s.user_id
@@ -56,7 +56,7 @@ export async function listPublicSquads(o: { sort: "top" | "new"; formation?: str
 export async function listUserSquads(userId: number) {
   const rows = await query<Raw>(
     `select ${SELECT} from squads s left join users u on u.id = s.user_id
-     where s.user_id = $1 order by s.created_at desc limit 100`,
+     where s.user_id = $1 order by s.updated_at desc limit 100`,
     [userId],
   );
   return rows.map((r) => ({ ...map(r), isPublic: !!r.is_public }));

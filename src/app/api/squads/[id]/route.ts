@@ -30,6 +30,7 @@ export async function PATCH(req: Request, ctx: RouteContext<"/api/squads/[id]">)
   const rows = await query<{ id: string; is_public: boolean }>(
     `update squads set
        name = coalesce($3, name),
+       updated_at = now(),
        is_public = coalesce($4, is_public),
        published_at = case when $4 is true and not is_public then now() when $4 is false then null else published_at end
      where id = $1 and user_id = $2
