@@ -11,7 +11,7 @@ const SESSION_DAYS = 30;
 const N = 16384;
 
 export const credentialsSchema = z.object({
-  username: z.string().trim().regex(/^[A-Za-z0-9_]{3,20}$/, "Username: 3–20 letters, numbers or underscores"),
+  username: z.string().trim().regex(/^[A-Za-z0-9_.@+-]{3,64}$/, "Username: 3–64 letters, numbers or _ . @ + -"),
   password: z.string().min(8, "Password needs at least 8 characters").max(128),
 });
 

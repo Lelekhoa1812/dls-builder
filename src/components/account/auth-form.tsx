@@ -38,8 +38,8 @@ export function AuthForm() {
         ))}
       </div>
       <label className="block text-sm text-ink-2">
-        Username
-        <input required value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={20} pattern="[A-Za-z0-9_]{3,20}" title="3–20 letters, numbers or underscores" className={input} />
+        Username or email
+        <input required value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={64} pattern="[A-Za-z0-9_.@+\-]{3,64}" title="3–64 letters, numbers or _ . @ + -" className={input} />
       </label>
       <label className="block text-sm text-ink-2">
         Password
