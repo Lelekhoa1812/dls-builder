@@ -337,6 +337,17 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     }
   }, [squad.formation]);
 
+  /** Clipboard can hang indefinitely in some browsers/tabs; never let it block the UI. */
+  const copyLink = async (text: string): Promise<boolean> => {
+    try {
+      return await Promise.race([
+        navigator.clipboard.writeText(text).then(() => true, () => false),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500)),
+      ]);
+    } catch {
+      return false;
+    }
+  };
   const save = async () => {
     setBusy("save");
     try {
@@ -349,8 +360,10 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       if (!r.ok) throw new Error(d.error);
       const url = `${window.location.origin}/squad-builder/${d.id}`;
       setShareUrl(url);
-      await navigator.clipboard.writeText(url).catch(() => {});
-      flash(publish ? "Saved and published to Community. Link copied." : "Saved. Share link copied to your clipboard.");
+      setBusy(null);
+      const copied = await copyLink(url);
+      const base = publish ? "Saved and published to Community" : "Saved";
+      flash(copied ? `${base}. Share link copied to your clipboard.` : `${base}. Couldn't copy automatically; use the share link below.`);
     } catch (e) {
       flash((e as Error).message || "Couldn't save the squad.");
     } finally {
@@ -359,8 +372,8 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   };
   const copyQuickLink = async () => {
     const url = `${window.location.origin}/squad-builder?s=${encodeSquad(squad)}`;
-    await navigator.clipboard.writeText(url).catch(() => {});
-    flash("Link copied. It rebuilds this exact XI.");
+    const copied = await copyLink(url);
+    flash(copied ? "Link copied. It rebuilds this exact XI." : "Couldn't copy automatically. Try again.");
   };
   const exportPng = async () => {
     if (!pitchRef.current) return;
