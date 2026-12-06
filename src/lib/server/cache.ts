@@ -1,7 +1,7 @@
 import "server-only";
 import { Redis } from "@upstash/redis";
 
-const DATA_VERSION = process.env.DATA_VERSION ?? "v1";
+const DATA_VERSION = process.env.DATA_VERSION ?? "v2";
 let redis: Redis | null | undefined;
 
 export function getRedis(): Redis | null {

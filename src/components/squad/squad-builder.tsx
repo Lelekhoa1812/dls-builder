@@ -1,0 +1,484 @@
+"use client";
+import { DndContext, PointerSensor, KeyboardSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { Check, Download, Link2, Loader2, Plus, RotateCcw, Save, Search, Sparkles, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FIT_LABEL, FORMATIONS, FORMATION_NAMES, slotFit, type Fit } from "@/lib/dls/formations";
+import { BENCH_SIZE, emptySquad, encodeSquad, squadRatings, type SquadState } from "@/lib/dls/squad";
+import { POSITIONS, ratingBand } from "@/lib/dls/stats";
+import type { PlayerRow } from "@/lib/dls/types";
+import { cn } from "@/lib/utils";
+import { Rating } from "@/components/ui/rating";
+import { Flag, PositionBadge } from "@/components/ui/badges";
+import { PlayerPhoto } from "@/components/ui/player-photo";
+import { usePlayerSearch } from "@/components/shell/command-search";
+import { PitchMarkings, pitchSurface } from "./pitch";
+
+type Target = { kind: "slot"; index: number } | { kind: "bench"; index: number };
+const DRAFT_KEY = "dls:squad-draft:v1";
+
+const FIT_TONE: Record<Fit, string> = {
+  natural: "bg-great",
+  secondary: "bg-elite",
+  adapted: "bg-good",
+  out: "bg-low",
+};
+
+function PitchPlayer({ p, role, selected }: { p: PlayerRow; role: string; selected: boolean }) {
+  const fit = slotFit(role, p.pos, p.sec_pos);
+  return (
+    <span className="flex w-[78px] flex-col items-center sm:w-[92px]">
+      <span className={cn("relative rounded-full ring-2 transition-shadow", selected ? "ring-accent" : "ring-white/70")}>
+        <PlayerPhoto id={p.id} name={p.display_name} className="size-12 rounded-full bg-black/30 sm:size-14" />
+        <span className={cn("absolute -right-2 -top-1 grid h-5 min-w-6 place-items-center rounded px-1 font-display text-[13px] font-bold text-[#071008] tabular", `bg-band-${ratingBand(p.final_ovr)}`)}>{p.final_ovr}</span>
+        <span title={FIT_LABEL[fit]} className={cn("absolute -bottom-0.5 -left-0.5 size-3 rounded-full ring-2 ring-[var(--pitch-a)]", FIT_TONE[fit])} />
+      </span>
+      <span className="mt-1 max-w-full truncate rounded bg-black/55 px-1.5 py-px text-[11px] font-semibold text-white sm:text-xs">{p.display_name}</span>
+      <span className="text-[10px] font-bold tracking-wider text-white/75">{role}</span>
+    </span>
+  );
+}
+
+function SlotNode({ id, x, y, role, player, selected, onSelect }: { id: string; x: number; y: number; role: string; player: PlayerRow | null; selected: boolean; onSelect: () => void }) {
+  const { setNodeRef: dropRef, isOver } = useDroppable({ id });
+  const { attributes, listeners, setNodeRef: dragRef, transform, isDragging } = useDraggable({ id, disabled: !player });
+  return (
+    <div ref={dropRef} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${100 - y}%`, zIndex: isDragging ? 30 : selected ? 20 : 10 }}>
+      <button
+        ref={dragRef}
+        type="button"
+        onClick={onSelect}
+        {...attributes}
+        {...listeners}
+        aria-label={player ? `${role}: ${player.display_name}, ${player.final_ovr}. Select to replace or drag to swap.` : `Empty ${role} slot. Select to pick a player.`}
+        className={cn("touch-none rounded-xl outline-offset-4", isOver && "scale-105")}
+        style={transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined}
+      >
+        {player ? (
+          <PitchPlayer p={player} role={role} selected={selected} />
+        ) : (
+          <span className="flex w-[78px] flex-col items-center sm:w-[92px]">
+            <span className={cn("grid size-12 place-items-center rounded-full border-2 border-dashed bg-black/20 text-white/80 transition-colors sm:size-14", selected ? "border-accent text-accent" : "border-white/50", isOver && "border-accent")}>
+              <Plus className="size-5" />
+            </span>
+            <span className="mt-1 rounded bg-black/45 px-1.5 text-[11px] font-bold tracking-wider text-white">{role}</span>
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
+
+function BenchNode({ id, player, selected, onSelect, onRemove }: { id: string; player: PlayerRow | null; selected: boolean; onSelect: () => void; onRemove?: () => void }) {
+  const { setNodeRef: dropRef, isOver } = useDroppable({ id });
+  const { attributes, listeners, setNodeRef: dragRef, transform, isDragging } = useDraggable({ id, disabled: !player });
+  return (
+    <li ref={dropRef} className={cn("relative rounded-lg border bg-raised transition-colors", selected ? "border-accent" : isOver ? "border-line-strong" : "border-line")} style={{ zIndex: isDragging ? 30 : undefined }}>
+      <button
+        ref={dragRef}
+        type="button"
+        onClick={onSelect}
+        {...attributes}
+        {...listeners}
+        className="flex w-full touch-none items-center gap-2 p-1.5 text-left"
+        style={transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined}
+      >
+        {player ? (
+          <>
+            <PlayerPhoto id={player.id} name={player.display_name} className="size-8 rounded-md bg-panel" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-semibold">{player.display_name}</span>
+              <span className="text-[11px] text-ink-3">{player.pos}</span>
+            </span>
+            <Rating value={player.final_ovr} size="sm" />
+          </>
+        ) : (
+          <span className="flex h-8 items-center gap-2 px-1 text-sm text-ink-3">
+            <Plus className="size-4" /> Substitute
+          </span>
+        )}
+      </button>
+      {player && onRemove && (
+        <button type="button" onClick={onRemove} aria-label={`Remove ${player.display_name} from bench`} className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-panel text-ink-3 ring-1 ring-line hover:text-danger">
+          <X className="size-3" />
+        </button>
+      )}
+    </li>
+  );
+}
+
+function RatingTile({ label, value }: { label: string; value: number | null }) {
+  return (
+    <div className="rounded-lg border border-line bg-raised px-2 py-2 text-center">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">{label}</p>
+      <p className={cn("font-display text-2xl font-bold tabular", value != null && `band-${ratingBand(Math.floor(value))}`)}>{value != null ? value.toFixed(1) : "–"}</p>
+    </div>
+  );
+}
+
+export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null; savedId?: string }) {
+  const [squad, setSquad] = useState<SquadState>(() => initial ?? emptySquad());
+  const [target, setTarget] = useState<Target | null>(null);
+  const [q, setQ] = useState("");
+  const [posFilter, setPosFilter] = useState<string | undefined>();
+  const [busy, setBusy] = useState<null | "autofill" | "save" | "png">(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [shareUrl, setShareUrl] = useState<string | null>(savedId ? null : null);
+  const pitchRef = useRef<HTMLDivElement>(null);
+  const hydrated = useRef(false);
+  const slots = FORMATIONS[squad.formation];
+
+  // Restore a local draft only when nothing was passed in.
+  useEffect(() => {
+    if (!initial) {
+      try {
+        const raw = localStorage.getItem(DRAFT_KEY);
+        if (raw) {
+          const d = JSON.parse(raw) as SquadState;
+          if (d && d.formation in FORMATIONS && Array.isArray(d.slots) && d.slots.length === 11) setSquad(d);
+        }
+      } catch {}
+    }
+    hydrated.current = true;
+  }, [initial]);
+  useEffect(() => {
+    if (!hydrated.current) return;
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(squad));
+    } catch {}
+  }, [squad]);
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2200);
+  };
+
+  const role = target?.kind === "slot" ? slots[target.index]?.role : undefined;
+  useEffect(() => setPosFilter(role), [role]);
+  const { results, loading } = usePlayerSearch(q, q.trim().length >= 2 ? posFilter : undefined);
+  const [suggested, setSuggested] = useState<PlayerRow[]>([]);
+  useEffect(() => {
+    if (q.trim().length >= 2) return;
+    const ctrl = new AbortController();
+    const p = new URLSearchParams({ limit: "20", ...(posFilter ? { pos: posFilter } : {}) });
+    fetch(`/api/players?${p}`, { signal: ctrl.signal })
+      .then((r) => r.json())
+      .then((d) => setSuggested(d.items ?? []))
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [posFilter, q]);
+  const list = q.trim().length >= 2 ? results : suggested;
+  const inSquad = useMemo(() => new Set([...squad.slots.filter(Boolean).map((p) => p!.id), ...squad.bench.map((p) => p.id)]), [squad]);
+  const ratings = useMemo(() => squadRatings(squad), [squad]);
+
+  const assign = (p: PlayerRow) => {
+    setSquad((s) => {
+      const next: SquadState = { ...s, slots: s.slots.map((x) => (x?.id === p.id ? null : x)), bench: s.bench.filter((x) => x.id !== p.id) };
+      let t = target;
+      if (!t) {
+        const free = next.slots.findIndex((x, i) => !x && slotFit(FORMATIONS[s.formation][i].role, p.pos, p.sec_pos) !== "out");
+        const anyFree = next.slots.findIndex((x) => !x);
+        t = free >= 0 ? { kind: "slot", index: free } : anyFree >= 0 ? { kind: "slot", index: anyFree } : { kind: "bench", index: next.bench.length };
+      }
+      if (t.kind === "slot") next.slots[t.index] = p;
+      else if (next.bench.length < BENCH_SIZE || t.index < next.bench.length) {
+        const b = [...next.bench];
+        if (t.index < b.length) b[t.index] = p;
+        else b.push(p);
+        next.bench = b;
+      }
+      return next;
+    });
+    // Advance to the next empty slot so building an XI is a quick run of clicks.
+    setTarget((t) => {
+      if (!t || t.kind !== "slot") return null;
+      const nextEmpty = squad.slots.findIndex((x, i) => !x && i !== t.index);
+      return nextEmpty >= 0 ? { kind: "slot", index: nextEmpty } : null;
+    });
+    setQ("");
+  };
+
+  const removeAt = (t: Target) =>
+    setSquad((s) => (t.kind === "slot" ? { ...s, slots: s.slots.map((x, i) => (i === t.index ? null : x)) } : { ...s, bench: s.bench.filter((_, i) => i !== t.index) }));
+
+  const parse = (id: string): Target => {
+    const [kind, i] = id.split(":");
+    return { kind: kind as Target["kind"], index: Number(i) };
+  };
+  const onDragEnd = (e: DragEndEvent) => {
+    if (!e.over || e.over.id === e.active.id) return;
+    const a = parse(String(e.active.id));
+    const b = parse(String(e.over.id));
+    setSquad((s) => {
+      const slotsN = [...s.slots];
+      const bench = [...s.bench];
+      const get = (t: Target) => (t.kind === "slot" ? slotsN[t.index] : bench[t.index] ?? null);
+      const set = (t: Target, p: PlayerRow | null) => {
+        if (t.kind === "slot") slotsN[t.index] = p;
+        else if (p) bench[t.index] = p;
+        else bench.splice(t.index, 1, undefined as unknown as PlayerRow);
+      };
+      const pa = get(a);
+      const pb = get(b);
+      set(b, pa);
+      set(a, pb);
+      return { ...s, slots: slotsN, bench: bench.filter(Boolean).slice(0, BENCH_SIZE) };
+    });
+  };
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
+
+  const autofill = useCallback(async () => {
+    setBusy("autofill");
+    try {
+      const r = await fetch(`/api/squads/autofill?formation=${encodeURIComponent(squad.formation)}`);
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error);
+      setSquad((s) => ({ ...s, slots: d.slots, bench: d.bench.slice(0, BENCH_SIZE) }));
+      flash("Filled with the highest-rated standard cards for each role");
+    } catch {
+      flash("Couldn't auto-fill right now. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  }, [squad.formation]);
+
+  const save = async () => {
+    setBusy("save");
+    try {
+      const r = await fetch("/api/squads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: squad.name || "My XI", formation: squad.formation, slots: squad.slots.map((p) => p?.id ?? null), bench: squad.bench.map((p) => p.id), avgOvr: ratings.overall }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error);
+      const url = `${window.location.origin}/squad-builder/${d.id}`;
+      setShareUrl(url);
+      await navigator.clipboard.writeText(url).catch(() => {});
+      flash("Saved. Share link copied to your clipboard.");
+    } catch (e) {
+      flash((e as Error).message || "Couldn't save the squad.");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const copyQuickLink = async () => {
+    const url = `${window.location.origin}/squad-builder?s=${encodeSquad(squad)}`;
+    await navigator.clipboard.writeText(url).catch(() => {});
+    flash("Link copied. It rebuilds this exact XI.");
+  };
+  const exportPng = async () => {
+    if (!pitchRef.current) return;
+    setBusy("png");
+    try {
+      const { toPng } = await import("html-to-image");
+      const dataUrl = await toPng(pitchRef.current, { pixelRatio: 2, cacheBust: false });
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      a.download = `${(squad.name || "squad").replace(/[^\w-]+/g, "-")}-${squad.formation}.png`;
+      a.click();
+    } catch {
+      flash("Export failed. A player photo may still be loading; try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const selectedPlayer = target ? (target.kind === "slot" ? squad.slots[target.index] : squad.bench[target.index]) : null;
+
+  return (
+    <DndContext id="squad-dnd" sensors={sensors} onDragEnd={onDragEnd}>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="min-w-0 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={squad.name}
+              onChange={(e) => setSquad((s) => ({ ...s, name: e.target.value.slice(0, 48) }))}
+              aria-label="Squad name"
+              className="h-10 min-w-0 flex-1 basis-48 rounded-lg border border-line bg-panel px-3 font-display text-xl font-bold uppercase tracking-wide outline-none focus:border-accent"
+            />
+            <label className="flex h-10 items-center gap-2 rounded-lg border border-line bg-panel pl-3 text-sm text-ink-3">
+              Formation
+              <select
+                value={squad.formation}
+                onChange={(e) => {
+                  setSquad((s) => ({ ...s, formation: e.target.value }));
+                  setTarget(null);
+                }}
+                className="h-full rounded-r-lg bg-transparent pr-2 font-semibold text-ink outline-none"
+              >
+                {FORMATION_NAMES.map((f) => (
+                  <option key={f} value={f} className="bg-panel">{f}</option>
+                ))}
+              </select>
+            </label>
+            <button onClick={autofill} disabled={busy !== null} className="flex h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover disabled:opacity-60">
+              {busy === "autofill" ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Best XI
+            </button>
+            <button onClick={() => { setSquad((s) => ({ ...emptySquad(s.formation), name: s.name })); setTarget(null); }} className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-ink-3 hover:text-ink">
+              <RotateCcw className="size-4" /> Clear
+            </button>
+          </div>
+
+          <div className="mx-auto w-full" style={{ maxWidth: "min(680px, max(320px, calc((100dvh - 190px) * 0.708)))" }}>
+            <div ref={pitchRef} className="relative overflow-hidden rounded-2xl border border-line shadow-card" style={pitchSurface}>
+              <div className="relative aspect-[68/96] w-full">
+                <PitchMarkings />
+                {slots.map((s, i) => (
+                  <SlotNode
+                    key={`${squad.formation}-${i}`}
+                    id={`slot:${i}`}
+                    x={s.x}
+                    y={s.y}
+                    role={s.role}
+                    player={squad.slots[i]}
+                    selected={target?.kind === "slot" && target.index === i}
+                    onSelect={() => setTarget((t) => (t?.kind === "slot" && t.index === i ? null : { kind: "slot", index: i }))}
+                  />
+                ))}
+                <div className="absolute left-3 top-3 rounded-lg bg-black/55 px-2.5 py-1.5 text-white">
+                  <p className="font-display text-lg font-bold uppercase leading-tight">{squad.name || "My XI"}</p>
+                  <p className="text-xs text-white/75">
+                    {squad.formation} · {ratings.overall != null ? `${ratings.overall.toFixed(1)} avg` : "pick your XI"}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
+              {(Object.keys(FIT_TONE) as Fit[]).map((f) => (
+                <span key={f} className="flex items-center gap-1.5"><span className={cn("size-2.5 rounded-full", FIT_TONE[f])} />{FIT_LABEL[f]}</span>
+              ))}
+              <span>Drag players to swap. Select a slot, then pick from the list.</span>
+            </p>
+          </div>
+
+          <section aria-labelledby="bench-h">
+            <h2 id="bench-h" className="mb-2 font-display text-lg font-bold uppercase tracking-wide">Bench <span className="text-ink-3">{squad.bench.length}/{BENCH_SIZE}</span></h2>
+            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+              {Array.from({ length: BENCH_SIZE }, (_, i) => (
+                <BenchNode
+                  key={i}
+                  id={`bench:${i}`}
+                  player={squad.bench[i] ?? null}
+                  selected={target?.kind === "bench" && target.index === i}
+                  onSelect={() => setTarget({ kind: "bench", index: Math.min(i, squad.bench.length) })}
+                  onRemove={() => removeAt({ kind: "bench", index: i })}
+                />
+              ))}
+            </ul>
+          </section>
+        </div>
+
+        <aside className="space-y-4 lg:sticky lg:top-[72px] lg:max-h-[calc(100dvh-88px)] lg:overflow-y-auto">
+          <section className="rounded-xl border border-line bg-panel p-4" aria-labelledby="ratings-h">
+            <h2 id="ratings-h" className="sr-only">Squad ratings</h2>
+            <div className="grid grid-cols-5 gap-1.5">
+              <RatingTile label="OVR" value={ratings.overall} />
+              <RatingTile label="ATT" value={ratings.att} />
+              <RatingTile label="MID" value={ratings.mid} />
+              <RatingTile label="DEF" value={ratings.def} />
+              <RatingTile label="GK" value={ratings.gk} />
+            </div>
+            <dl className="mt-3 grid grid-cols-3 gap-2 text-center text-sm">
+              <div><dt className="text-ink-3">Avg age</dt><dd className="font-semibold tabular">{ratings.age?.toFixed(1) ?? "–"}</dd></div>
+              <div><dt className="text-ink-3">Avg height</dt><dd className="font-semibold tabular">{ratings.height ? `${ratings.height.toFixed(0)} cm` : "–"}</dd></div>
+              <div><dt className="text-ink-3">Avg pace</dt><dd className="font-semibold tabular">{ratings.pace?.toFixed(1) ?? "–"}</dd></div>
+            </dl>
+            {ratings.fit.out > 0 && (
+              <p className="mt-3 rounded-lg bg-low/10 px-3 py-2 text-sm text-low">
+                {ratings.fit.out} {ratings.fit.out === 1 ? "player is" : "players are"} out of position and will play below their rating.
+              </p>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-line bg-panel" aria-labelledby="pick-h">
+            <div className="border-b border-line p-4 pb-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 id="pick-h" className="font-display text-lg font-bold uppercase tracking-wide">
+                  {target ? (target.kind === "slot" ? `Pick a ${slots[target.index].role}` : "Pick a substitute") : "Add players"}
+                </h2>
+                {target && (
+                  <button onClick={() => setTarget(null)} className="text-sm text-ink-3 hover:text-ink">Done</button>
+                )}
+              </div>
+              {selectedPlayer && target && (
+                <div className="mb-3 flex items-center gap-2 rounded-lg bg-raised p-2">
+                  <PlayerPhoto id={selectedPlayer.id} name={selectedPlayer.display_name} className="size-9 rounded-md" />
+                  <span className="min-w-0 flex-1">
+                    <Link href={`/players/${selectedPlayer.id}`} className="block truncate font-semibold hover:text-accent">{selectedPlayer.display_name}</Link>
+                    <span className="text-xs text-ink-3">{target.kind === "slot" ? FIT_LABEL[slotFit(slots[target.index].role, selectedPlayer.pos, selectedPlayer.sec_pos)] : "On the bench"}</span>
+                  </span>
+                  <button onClick={() => removeAt(target)} className="flex h-8 items-center gap-1 rounded-md px-2 text-sm text-ink-3 hover:bg-hover hover:text-danger">
+                    <Trash2 className="size-4" /> Remove
+                  </button>
+                </div>
+              )}
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search any player" aria-label="Search players to add" className="h-10 w-full rounded-lg border border-line bg-sunk pl-9 pr-3 text-[15px] outline-none placeholder:text-ink-3 focus:border-accent" />
+              </div>
+              <div className="mt-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
+                <button onClick={() => setPosFilter(undefined)} className={cn("h-7 shrink-0 rounded-md px-2 text-xs font-semibold", !posFilter ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>All</button>
+                {POSITIONS.map((p) => (
+                  <button key={p} onClick={() => setPosFilter(p)} className={cn("h-7 shrink-0 rounded-md px-2 text-xs font-semibold", posFilter === p ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>{p}</button>
+                ))}
+              </div>
+            </div>
+            <ul className="max-h-[440px] overflow-y-auto p-2" aria-busy={loading}>
+              {list.length === 0 && (
+                <li className="px-3 py-6 text-center text-sm text-ink-3">{loading ? "Searching…" : q.trim().length >= 2 ? `No ${posFilter ?? ""} players match “${q}”.` : "Loading top players…"}</li>
+              )}
+              {list.map((p) => {
+                const fit = role ? slotFit(role, p.pos, p.sec_pos) : null;
+                const taken = inSquad.has(p.id);
+                return (
+                  <li key={p.id}>
+                    <button onClick={() => assign(p)} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-hover">
+                      <PlayerPhoto id={p.id} name={p.display_name} className="size-9 rounded-md bg-raised" />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-semibold">{p.display_name}</span>
+                          {taken && <Check className="size-3.5 shrink-0 text-accent" aria-label="Already in squad" />}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-xs text-ink-3"><Flag code={p.flag_code} country={p.country} /><span className="truncate">{p.team_name}</span></span>
+                      </span>
+                      {fit && fit !== "natural" && <span title={FIT_LABEL[fit]} className={cn("size-2 rounded-full", FIT_TONE[fit])} />}
+                      <PositionBadge pos={p.pos} />
+                      <Rating value={p.final_ovr} size="sm" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section className="space-y-2 rounded-xl border border-line bg-panel p-4" aria-labelledby="share-h">
+            <h2 id="share-h" className="font-display text-lg font-bold uppercase tracking-wide">Share</h2>
+            <div className="grid grid-cols-3 gap-2">
+              <button onClick={save} disabled={busy !== null || ratings.filled === 0} className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-accent text-sm font-semibold text-accent-ink disabled:opacity-50">
+                {busy === "save" ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save
+              </button>
+              <button onClick={copyQuickLink} disabled={ratings.filled === 0} className="flex h-10 items-center justify-center gap-1.5 rounded-lg border border-line-strong text-sm font-semibold hover:bg-hover disabled:opacity-50">
+                <Link2 className="size-4" /> Link
+              </button>
+              <button onClick={exportPng} disabled={busy !== null || ratings.filled === 0} className="flex h-10 items-center justify-center gap-1.5 rounded-lg border border-line-strong text-sm font-semibold hover:bg-hover disabled:opacity-50">
+                {busy === "png" ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} PNG
+              </button>
+            </div>
+            {shareUrl && (
+              <p className="break-all rounded-lg bg-raised px-3 py-2 text-sm">
+                <a href={shareUrl} className="text-accent underline">{shareUrl}</a>
+              </p>
+            )}
+            <p className="text-xs text-ink-3">Your draft is kept on this device automatically. Saving creates a permanent link anyone can open and remix.</p>
+          </section>
+        </aside>
+      </div>
+      {toast && (
+        <div role="status" className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-sm font-medium shadow-card">
+          {toast}
+        </div>
+      )}
+    </DndContext>
+  );
+}

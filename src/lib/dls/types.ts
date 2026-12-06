@@ -56,7 +56,7 @@ export type Team = {
   name: string;
   full_name: string;
   slug: string;
-  kind: "club" | "national";
+  kind: "club" | "national" | "allstar";
   league: string | null;
   formation: string | null;
   rating: number | null;

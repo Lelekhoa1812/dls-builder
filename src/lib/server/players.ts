@@ -4,7 +4,7 @@ import { cached } from "./cache";
 import { filtersKey, type PlayerFilters } from "@/lib/dls/filters";
 import type { PlayerDetail, PlayerRow, Review, Team, VersionSnapshot } from "@/lib/dls/types";
 
-export const LIST_COLUMNS = `id, display_name, name, fname, lname, pos, sec_pos, year, final_ovr, ovr_exact, card_type,
+export const LIST_COLUMNS = `id::int as id, display_name, name, fname, lname, pos, sec_pos, year, final_ovr, ovr_exact, card_type,
   team_name, team_id, country, flag_code, height, weight, birth_year, foot, stats, total_stat, on_market,
   dynamic_level, has_photo, retired`;
 
