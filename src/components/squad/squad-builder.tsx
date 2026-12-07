@@ -92,7 +92,7 @@ function BenchNode({ id, player, selected, onSelect, onRemove }: { id: string; p
   const { setNodeRef: dropRef, isOver } = useDroppable({ id });
   const { attributes, listeners, setNodeRef: dragRef, transform, isDragging } = useDraggable({ id, disabled: !player });
   return (
-    <li ref={dropRef} className={cn("relative rounded-lg border bg-raised transition-colors", selected ? "border-accent" : isOver ? "border-line-strong" : "border-line")} style={{ zIndex: isDragging ? 30 : undefined }}>
+    <li ref={dropRef} className={cn("relative w-40 shrink-0 snap-start rounded-lg border bg-raised transition-colors lg:w-auto lg:min-w-0", selected ? "border-accent" : isOver ? "border-line-strong" : "border-line")} style={{ zIndex: isDragging ? 30 : undefined }}>
       <button
         ref={dragRef}
         type="button"
@@ -487,7 +487,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
 
           <section aria-labelledby="bench-h">
             <h2 id="bench-h" className="mb-2 font-display text-lg font-bold uppercase tracking-wide">Bench <span className="text-ink-3">{squad.bench.length}/{BENCH_SIZE}</span></h2>
-            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+            <ul className="flex snap-x gap-2 overflow-x-auto pb-1 lg:grid lg:grid-cols-8 lg:overflow-visible">
               {Array.from({ length: BENCH_SIZE }, (_, i) => (
                 <BenchNode
                   key={i}
