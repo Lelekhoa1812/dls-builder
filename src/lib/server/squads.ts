@@ -2,7 +2,7 @@ import "server-only";
 import { query } from "./db";
 import { cached } from "./cache";
 import { LIST_COLUMNS } from "./players";
-import { FORMATIONS, slotFit } from "@/lib/dls/formations";
+import { FORMATIONS, normalizeFormation, slotFit } from "@/lib/dls/formations";
 import { BENCH_SIZE } from "@/lib/dls/squad";
 import type { PlayerRow } from "@/lib/dls/types";
 
@@ -53,5 +53,9 @@ export async function getSavedSquad(id: string) {
     `select id, name, formation, payload, created_at, views from squads where id = $1`,
     [id],
   );
-  return rows[0] ?? null;
+  const row = rows[0];
+  if (!row) return null;
+  // Squads saved before a formation was renamed still hold the old name; map them onto the current layout.
+  const normalized = normalizeFormation(row.formation, row.payload.slots);
+  return { ...row, formation: normalized.formation, payload: { ...row.payload, slots: normalized.slots as (number | null)[] } };
 }

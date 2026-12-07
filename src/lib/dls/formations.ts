@@ -45,6 +45,27 @@ export const FORMATIONS: Record<string, Slot[]> = {
 };
 export const FORMATION_NAMES = Object.keys(FORMATIONS);
 
+/**
+ * Formations renamed after squads were saved. `slotMap[oldIndex]` is the slot the player moves to
+ * in the new layout, so saved squads keep each player in the same role.
+ */
+const RENAMED_FORMATIONS: Record<string, { to: string; slotMap: number[] }> = {
+  // Old 3-3-3-1 slots: GK, 3 CB, 3 CM, LW, AM, RW, CF. New 3-3-1-3 slots: GK, 3 CB, 3 CM, AM, LW, CF, RW.
+  "3-3-3-1": { to: "3-3-1-3", slotMap: [0, 1, 2, 3, 4, 5, 6, 8, 7, 10, 9] },
+};
+
+/** Maps a stored formation name and its slot array onto a formation that still exists. */
+export function normalizeFormation<T>(formation: string, slots: T[]): { formation: string; slots: (T | null)[] } {
+  const renamed = RENAMED_FORMATIONS[formation];
+  if (!renamed) return { formation, slots };
+  const moved: (T | null)[] = Array(11).fill(null);
+  slots.forEach((s, i) => {
+    const to = renamed.slotMap[i];
+    if (to !== undefined) moved[to] = s;
+  });
+  return { formation: renamed.to, slots: moved };
+}
+
 /** The in-game formation screen: eight tabs, each listing its formations in the game's order. */
 export const FORMATION_TABS: { key: string; names: string[] }[] = [
   { key: "4-4-2", names: ["4-4-2", "4-1-2-1-2", "4-3-1-2", "4-2-2-2", "4-4-1-1", "4-1-3-2"] },

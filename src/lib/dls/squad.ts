@@ -1,4 +1,4 @@
-import { FORMATIONS, positionGroup, slotFit, type Fit } from "./formations";
+import { FORMATIONS, normalizeFormation, positionGroup, slotFit, type Fit } from "./formations";
 import type { PlayerRow } from "./types";
 import { age } from "@/lib/utils";
 
@@ -37,13 +37,14 @@ export function encodeSquad(s: SquadState) {
 }
 export function decodeSquadIds(code: string | null | undefined) {
   if (!code) return null;
-  const [formation, ids = "", bench = "", name = ""] = code.split("~");
-  if (!(formation in FORMATIONS)) return null;
+  const [rawFormation, ids = "", bench = "", name = ""] = code.split("~");
   const slots = ids.split(".").slice(0, 11).map((x) => (x ? parseInt(x, 36) : null));
   while (slots.length < 11) slots.push(null);
+  const normalized = normalizeFormation(rawFormation, slots.map((n) => (n && Number.isFinite(n) ? n : null)));
+  if (!(normalized.formation in FORMATIONS)) return null;
   return {
-    formation,
-    slots: slots.map((n) => (n && Number.isFinite(n) ? n : null)),
+    formation: normalized.formation,
+    slots: normalized.slots,
     bench: bench.split(".").filter(Boolean).map((x) => parseInt(x, 36)).filter(Number.isFinite).slice(0, BENCH_SIZE),
     name: (() => {
       try {
