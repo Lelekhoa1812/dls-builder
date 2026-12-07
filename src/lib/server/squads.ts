@@ -3,6 +3,7 @@ import { query } from "./db";
 import { cached } from "./cache";
 import { LIST_COLUMNS } from "./players";
 import { FORMATIONS, slotFit } from "@/lib/dls/formations";
+import { BENCH_SIZE } from "@/lib/dls/squad";
 import type { PlayerRow } from "@/lib/dls/types";
 
 export type AutofillOptions = { formation: string; team?: string; country?: string; maxOvr?: number; includeSpecial?: boolean };
@@ -42,7 +43,7 @@ export async function autofill(o: AutofillOptions): Promise<{ slots: (PlayerRow 
         }
       }
     }
-    const bench = pool.filter((p) => !used.has(p.id)).slice(0, 7);
+    const bench = pool.filter((p) => !used.has(p.id)).slice(0, BENCH_SIZE);
     return { slots: result, bench };
   }, "shared");
 }

@@ -3,7 +3,7 @@ import type { PlayerRow } from "./types";
 import { age } from "@/lib/utils";
 
 export type SquadState = { name: string; formation: string; slots: (PlayerRow | null)[]; bench: PlayerRow[] };
-export const BENCH_SIZE = 7;
+export const BENCH_SIZE = 8;
 export const emptySquad = (formation = "4-3-3"): SquadState => ({ name: "My XI", formation, slots: Array(11).fill(null), bench: [] });
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
