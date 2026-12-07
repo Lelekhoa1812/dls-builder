@@ -3,7 +3,7 @@ import { DndContext, PointerSensor, KeyboardSensor, useDraggable, useDroppable, 
 import { Check, Download, Link2, Loader2, Plus, RotateCcw, Save, Search, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { FIT_LABEL, FORMATIONS, FORMATION_NAMES, slotFit, type Fit } from "@/lib/dls/formations";
+import { FIT_LABEL, FORMATIONS, slotFit, type Fit } from "@/lib/dls/formations";
 import { BENCH_SIZE, emptySquad, encodeSquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import { POSITIONS, ratingBand } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
@@ -14,6 +14,7 @@ import { PlayerPhoto } from "@/components/ui/player-photo";
 import type { Facets } from "@/lib/server/players";
 import { FilterChips, FilterDialog, activeChips, type FilterParams } from "./picker-filters";
 import { PitchMarkings, pitchSurface } from "./pitch";
+import { FormationPicker } from "./formation-picker";
 
 type Target = { kind: "slot"; index: number } | { kind: "bench"; index: number };
 // Unsaved lineups: one draft for the builder, and one per saved squad so editing one never overwrites another.
@@ -437,21 +438,13 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
               aria-label="Squad name"
               className="h-10 min-w-0 flex-1 basis-48 rounded-lg border border-line bg-panel px-3 font-display text-xl font-bold uppercase tracking-wide outline-none focus:border-accent"
             />
-            <label className="flex h-10 items-center gap-2 rounded-lg border border-line bg-panel pl-3 text-sm text-ink-3">
-              Formation
-              <select
-                value={squad.formation}
-                onChange={(e) => {
-                  setSquad((s) => ({ ...s, formation: e.target.value }));
-                  setTarget(null);
-                }}
-                className="h-full rounded-r-lg bg-transparent pr-2 font-semibold text-ink outline-none"
-              >
-                {FORMATION_NAMES.map((f) => (
-                  <option key={f} value={f} className="bg-panel">{f}</option>
-                ))}
-              </select>
-            </label>
+            <FormationPicker
+              value={squad.formation}
+              onChange={(f) => {
+                setSquad((s) => ({ ...s, formation: f }));
+                setTarget(null);
+              }}
+            />
             <button onClick={autofill} disabled={busy !== null} className="flex h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover disabled:opacity-60">
               {busy === "autofill" ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Best XI
             </button>

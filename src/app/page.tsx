@@ -7,6 +7,7 @@ import { Rating } from "@/components/ui/rating";
 import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
 import { HomeSearch } from "./home-search";
+import { FORMATION_NAMES } from "@/lib/dls/formations";
 
 
 const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year: "numeric" });
@@ -33,7 +34,7 @@ export default async function Home() {
           <nav className="grid grid-cols-1 gap-2 sm:grid-cols-3" aria-label="Start here">
             {[
               ["/players", "Player database", "Filter by any stat"],
-              ["/squad-builder", "Builder", "14 formations"],
+              ["/squad-builder", "Builder", `${FORMATION_NAMES.length} formations`],
               ["/upgrade", "Upgrade", "Spend 100 points"],
             ].map(([href, label, sub]) => (
               <Link key={href} href={href} className="group flex items-center justify-between rounded-lg border border-line bg-panel px-3.5 py-3 transition-colors hover:border-line-strong">

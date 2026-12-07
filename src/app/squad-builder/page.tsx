@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { SquadBuilder } from "@/components/squad/squad-builder";
 import { decodeSquadIds, type SquadState } from "@/lib/dls/squad";
-import { FORMATIONS, slotFit } from "@/lib/dls/formations";
+import { FORMATIONS, FORMATION_NAMES, slotFit } from "@/lib/dls/formations";
 import { getPlayer, getPlayersByIds, getTeamBySlug } from "@/lib/server/players";
 import { autofill } from "@/lib/server/squads";
 
 export const metadata: Metadata = {
   title: "Builder",
-  description: "Build your Dream League Soccer XI on a real pitch: 14 formations, positional fit, team ratings, shareable links and PNG export.",
+  description: `Build your Dream League Soccer XI on a real pitch: ${FORMATION_NAMES.length} formations, positional fit, team ratings, shareable links and PNG export.`,
 };
 
 async function resolveInitial(sp: Record<string, string | string[] | undefined>): Promise<SquadState | null> {

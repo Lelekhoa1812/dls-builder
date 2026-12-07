@@ -40,9 +40,22 @@ export const FORMATIONS: Record<string, Slot[]> = {
   "5-2-2-1": [GK, ...back5(), { role: "CM", x: 36, y: 48 }, { role: "CM", x: 64, y: 48 }, { role: "AM", x: 34, y: 66 }, { role: "AM", x: 66, y: 66 }, { role: "CF", x: 50, y: 82 }],
   "5-1-2-1-1": [GK, ...back5(), { role: "DM", x: 50, y: 42 }, { role: "CM", x: 36, y: 54 }, { role: "CM", x: 64, y: 54 }, { role: "AM", x: 50, y: 66 }, { role: "CF", x: 50, y: 82 }],
   "5-2-3": [GK, ...back5(), { role: "CM", x: 36, y: 48 }, { role: "CM", x: 64, y: 48 }, { role: "LW", x: 18, y: 75 }, { role: "CF", x: 50, y: 81 }, { role: "RW", x: 82, y: 75 }],
-  "3-3-3-1": [GK, ...back3(), { role: "CM", x: 28, y: 48 }, { role: "CM", x: 50, y: 44 }, { role: "CM", x: 72, y: 48 }, { role: "LW", x: 18, y: 66 }, { role: "AM", x: 50, y: 66 }, { role: "RW", x: 82, y: 66 }, { role: "CF", x: 50, y: 82 }],
+  "3-3-1-3": [GK, ...back3(), { role: "CM", x: 28, y: 48 }, { role: "CM", x: 50, y: 44 }, { role: "CM", x: 72, y: 48 }, { role: "AM", x: 50, y: 66 }, { role: "LW", x: 18, y: 83 }, { role: "CF", x: 50, y: 84 }, { role: "RW", x: 82, y: 83 }],
+  "3-1-2-1-3": [GK, ...back3(), { role: "DM", x: 50, y: 42 }, { role: "CM", x: 36, y: 54 }, { role: "CM", x: 64, y: 54 }, { role: "AM", x: 50, y: 66 }, { role: "LW", x: 18, y: 83 }, { role: "CF", x: 50, y: 84 }, { role: "RW", x: 82, y: 83 }],
 };
 export const FORMATION_NAMES = Object.keys(FORMATIONS);
+
+/** The in-game formation screen: eight tabs, each listing its formations in the game's order. */
+export const FORMATION_TABS: { key: string; names: string[] }[] = [
+  { key: "4-4-2", names: ["4-4-2", "4-1-2-1-2", "4-3-1-2", "4-2-2-2", "4-4-1-1", "4-1-3-2"] },
+  { key: "4-5-1", names: ["4-5-1", "4-1-4-1", "4-2-3-1", "4-3-2-1"] },
+  { key: "4-3-3", names: ["4-3-3", "4-1-2-3", "4-2-1-3"] },
+  { key: "5-3-2", names: ["5-3-2", "5-2-1-2"] },
+  { key: "5-2-3", names: ["5-2-3", "5-2-2-1"] },
+  { key: "5-4-1", names: ["5-4-1", "5-1-2-1-1"] },
+  { key: "3-5-2", names: ["3-5-2", "3-2-3-2", "3-1-4-2", "3-4-1-2", "3-5-1-1"] },
+  { key: "3-4-3", names: ["3-4-3", "3-4-2-1", "3-1-2-1-3", "3-3-1-3"] },
+];
 
 const GROUP: Record<string, "GK" | "DEF" | "MID" | "ATT"> = {
   GK: "GK", CB: "DEF", LB: "DEF", RB: "DEF", LWB: "DEF", RWB: "DEF",
