@@ -1,6 +1,6 @@
 # DLS Builder
 
-A Dream League Soccer player database and squad builder. Production: https://dls-builder.vercel.app
+A Dream League Soccer player database and squad builder. Production: https://dls-builder-xi.vercel.app
 
 - **Player database**: all 15,483 cards. You can filter by position, overall, card type, club, nation, height, age, foot, market availability and minimum per-stat values. Every filter lives in the URL, so any search can be shared.
 - **Player pages**: show the exact (decimal) overall, an attribute radar, rating history across game versions, similar players and community reviews.

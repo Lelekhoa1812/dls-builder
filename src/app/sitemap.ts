@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 import { query } from "@/lib/server/db";
 
-const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://dls-builder.vercel.app";
+const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://dls-builder-xi.vercel.app";
 
 export const dynamic = "force-dynamic";
 
