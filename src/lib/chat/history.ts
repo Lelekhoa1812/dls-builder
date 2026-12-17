@@ -107,6 +107,12 @@ export function looksUnfinished(text: string): boolean {
   if (!t) return false;
   return /:$|(\.\.\.|…)$/.test(t) || /\b(let me|let's|i'll now|i will now|now i'll|next i'll|next, i'll|i need to (check|verify|find|search|look))\b[^.!?:]*[.!?:]?$/i.test(t);
 }
+/** True when no tool is mid-flight, so the run can be stopped without leaving a call with no result. */
+export function safeToSteer(messages: UIMessage[]): boolean {
+  const last = messages.at(-1);
+  if (!last || last.role !== "assistant") return true;
+  return !last.parts.some((p) => p.type.startsWith("tool-") && ["input-available", "input-streaming"].includes((p as { state?: string }).state ?? ""));
+}
 /** True when this user turn ended on an unfinished reply, after tools ran, and we have not nudged it yet. */
 export function unfinishedTurn(messages: UIMessage[]): boolean {
   let i = -1;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { UIMessage } from "ai";
 import { rankCandidates, resolveOne, type Candidate } from "../src/lib/chat/match";
-import { boundHistory, compactConversation, CONTINUE_TEXT, looksUnfinished, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
+import { safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, looksUnfinished, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
 import { trimToolResults } from "../src/lib/chat/context";
 import { assessFormation, describeFormation } from "../src/lib/chat/formation-info";
 import { INSTRUCTIONS } from "../src/lib/chat/prompt";
@@ -226,4 +226,12 @@ test("unfinishedTurn nudges once after tools ran and the reply stopped on a plan
   const nudged = [...planned, user(CONTINUE_TEXT), { id: "a2", role: "assistant", parts: [{ type: "text", text: "Let me check again:" }] } as unknown as UIMessage];
   assert.equal(unfinishedTurn(nudged), false);
   assert.equal(unfinishedTurn([user("Who is oldest?"), { id: "b", role: "assistant", parts: [{ type: "text", text: "Let me look:" }] } as unknown as UIMessage]), false);
+});
+
+test("safeToSteer waits while a tool call is in flight", () => {
+  const asst = (parts: unknown[]) => ({ id: "a", role: "assistant", parts }) as unknown as UIMessage;
+  assert.equal(safeToSteer([asst([{ type: "text", text: "Working" }])]), true);
+  assert.equal(safeToSteer([asst([{ type: "tool-build_squad", toolCallId: "t", state: "input-available", input: {} }])]), false);
+  assert.equal(safeToSteer([asst([{ type: "tool-build_squad", toolCallId: "t", state: "output-available", input: {}, output: {} }, { type: "text", text: "Done" }])]), true);
+  assert.equal(safeToSteer([]), true);
 });

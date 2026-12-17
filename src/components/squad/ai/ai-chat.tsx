@@ -4,7 +4,7 @@ import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIs
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
-import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, leakedToolCall, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, leakedToolCall, safeToSteer, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { MessageView } from "./message-view";
@@ -55,6 +55,9 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const running = useRef(0);
   const retried = useRef(0);
+  // A follow-up typed while the assistant works ("steer"): applied at the next safe point, then sent as its own turn.
+  const steerRef = useRef<string | null>(null);
+  const [steer, setSteer] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [away, setAway] = useState(false);
@@ -119,10 +122,10 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
     // A tool call written as plain text never ran: nudge the model once per user turn to make it properly.
     const last = messages[messages.length - 1];
     const turnId = messages.filter((m) => m.role === "user").length;
-    if (running.current === 0 && status === "ready" && leakedToolCall(last) && retried.current !== turnId) {
+    if (running.current === 0 && status === "ready" && !steerRef.current && leakedToolCall(last) && retried.current !== turnId) {
       retried.current = turnId;
       void sendMessage({ role: "user", parts: [{ type: "text", text: `${RETRY_MARK} Your last tool call was written as plain text and did not run. Make it again through the tool interface, using only real ids from earlier tool results (never invent ids).` }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
-    } else if (running.current === 0 && status === "ready" && unfinishedTurn(messages)) {
+    } else if (running.current === 0 && status === "ready" && !steerRef.current && unfinishedTurn(messages)) {
       // The reply announced a next step and stopped: prompt it once to finish in this turn.
       void sendMessage({ role: "user", parts: [{ type: "text", text: CONTINUE_TEXT }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
     }
@@ -150,10 +153,44 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
     return null;
   })();
 
+  const queueSteer = (t: string) => {
+    const next = steerRef.current ? `${steerRef.current}\n${t}` : t;
+    steerRef.current = next.slice(0, 2000);
+    setSteer(steerRef.current);
+    setInput("");
+    inputRef.current?.focus();
+  };
+  const cancelSteer = () => {
+    steerRef.current = null;
+    setSteer(null);
+    inputRef.current?.focus();
+  };
+
+  // Deliver a steer: stop the run once no tool is mid-flight, then send the follow-up as the next turn.
+  useEffect(() => {
+    const text = steerRef.current;
+    if (!text || pending) return;
+    if (status === "submitted" || status === "streaming") {
+      if (safeToSteer(messages)) stop();
+      return;
+    }
+    if ((status === "ready" || status === "error") && running.current === 0) {
+      steerRef.current = null;
+      setSteer(null);
+      clearError();
+      stick.current = true;
+      void sendMessage({ role: "user", parts: [{ type: "text", text: text.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
+    }
+  }, [messages, status, pending, stop, sendMessage, clearError]);
+
   const send = useCallback(
     (text: string) => {
       const t = text.trim();
-      if (!t || busy || pending) return;
+      if (!t || pending) return;
+      if (busy) {
+        queueSteer(t);
+        return;
+      }
       setInput("");
       stick.current = true;
       clearError();
@@ -265,6 +302,14 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
           <ArrowDown className="size-3.5" /> Latest
         </button>
       )}
+      {steer && (
+        <div role="status" className="mx-2.5 mb-2 flex items-start gap-2 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1.5 text-xs text-ink">
+          <span className="shrink-0 font-semibold text-accent">Steer</span>
+          <span className="min-w-0 flex-1 whitespace-pre-line text-ink-2 line-clamp-3">{steer}</span>
+          <span className="shrink-0 text-ink-3">applies after this step</span>
+          <button type="button" onClick={cancelSteer} aria-label="Cancel steer" className="grid size-5 shrink-0 place-items-center rounded text-ink-3 hover:bg-hover hover:text-ink"><X className="size-3.5" /></button>
+        </div>
+      )}
       {flash && <p role="status" className="mx-3 mb-2 rounded-md bg-sunk px-2.5 py-1.5 text-xs text-ink-2">{flash}</p>}
       {pending && <QuestionDock key={pending.toolCallId} questions={pending.questions} onDone={answer} />}
 
@@ -293,15 +338,22 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
                 send(input);
               }
             }}
-            placeholder={pending ? "Answer above, or skip" : "Ask or tell me what to build"}
+            placeholder={pending ? "Answer above, or skip" : busy ? "Steer: tell it what to change" : "Ask or tell me what to build"}
             aria-label="Message the squad assistant"
             className="max-h-[120px] min-h-8 flex-1 resize-none bg-transparent py-1 text-[15px] outline-none focus:outline-none focus-visible:!outline-none placeholder:text-ink-3 disabled:opacity-60"
           />
-          {busy ? (
+          {busy && (
             <button type="button" onClick={() => stop()} aria-label="Stop" className="grid size-8 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>
-          ) : (
-            <button type="submit" disabled={!input.trim() || !!pending} aria-label="Send" className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink disabled:opacity-40"><ArrowUp className="size-4" /></button>
           )}
+          <button
+            type="submit"
+            disabled={!input.trim() || !!pending}
+            aria-label={busy ? "Steer the assistant" : "Send"}
+            title={busy ? "Steer: change course after the current step (Enter)" : "Send (Enter)"}
+            className={cn("grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink disabled:opacity-40", busy && "bg-raised text-ink ring-1 ring-accent/60 hover:bg-hover")}
+          >
+            <ArrowUp className="size-4" />
+          </button>
         </div>
         <p className="mt-1.5 px-1 text-[11px] text-ink-3">AI can be wrong. Check the pitch; every change can be undone.</p>
       </form>
