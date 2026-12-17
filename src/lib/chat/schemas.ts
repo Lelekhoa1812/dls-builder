@@ -12,7 +12,13 @@ const num = (min: number, max: number) => z.coerce.number().min(min).max(max);
 /** Models sometimes send one value where a list is expected; accept both. */
 const GROUPS: Record<string, string[]> = { MID: ["DM", "CM", "AM", "LM", "RM"], MIDFIELDER: ["DM", "CM", "AM", "LM", "RM"], DEF: ["CB", "LB", "RB", "LWB", "RWB"], DEFENDER: ["CB", "LB", "RB", "LWB", "RWB"], FWD: ["LW", "RW", "CF", "SS"], ATT: ["LW", "RW", "CF", "SS"], FORWARD: ["LW", "RW", "CF", "SS"], WINGER: ["LW", "RW"] };
 /** Expands group words (MID, DEF, FWD...) into their positions before validation. */
-const expandGroups = (v: unknown) => (Array.isArray(v) || typeof v === "string" ? ([] as unknown[]).concat(v).flatMap((x) => (typeof x === "string" && GROUPS[x.trim().toUpperCase()]) || [x]) : v);
+const expandGroups = (v: unknown) =>
+  Array.isArray(v) || typeof v === "string"
+    ? ([] as unknown[])
+        .concat(v)
+        .flatMap((x) => (typeof x === "string" ? x.split(/\s*[,;/|]\s*|\s+/).filter(Boolean) : [x]))
+        .flatMap((x) => (typeof x === "string" && GROUPS[x.trim().toUpperCase()]) || [x])
+    : v;
 const list = <T extends z.ZodType>(item: T) => z.union([z.array(item), item.transform((v) => [v] as z.infer<T>[])]);
 /** Some models send arrays/objects as JSON text ("[{...}]"); parse it before validating. */
 const jsonish = <T extends z.ZodType>(schema: T) =>
@@ -165,6 +171,10 @@ export const clientToolInputs = {
     bench: z.boolean().optional().describe("true = also empty the bench."),
   }),
   clearSquad: z.object({ keepName: z.boolean().optional() }),
+  swapSlot: z.object({
+    slot: z.coerce.number().int().min(0).max(10).describe("XI slot index 0-10 to change."),
+    playerId: z.coerce.number().int().positive().describe("Id of the player to put there (from a search or suggest_for_slot result)."),
+  }),
   undoChange: z.object({ steps: z.coerce.number().int().min(1).max(5).optional().describe("How many changes to undo (default 1).") }),
   autofillSquad: z.object({
     formation: formationName.optional(),

@@ -25,7 +25,7 @@ export function compactPlayer(p: PlayerRow, opts: { stats?: boolean; extra?: str
     pos: p.pos,
     ...(p.sec_pos ? { sec: p.sec_pos } : {}),
     ovr: p.final_ovr,
-    team: p.team_name,
+    team: p.team_name === "Free Agent" ? "no club (Free Agent card, NOT a market status)" : p.team_name,
     country: p.country,
     card: p.card_type,
     age: ageOf(p),
@@ -550,6 +550,10 @@ export const clientToolDefs = {
   remove_players: tool({
     description: "Remove players from the XI by slot index or by player id, and optionally empty the bench.",
     inputSchema: clientToolInputs.removePlayers,
+  }),
+  swap_slot: tool({
+    description: "Put ONE player into ONE XI slot (the previous occupant goes to the bench; if the player is already in the XI the two trade places). Use this for any single-player change (swap, upgrade, replace the weakest, fastest winger) instead of apply_lineup or build_squad. Returns the new squad and the overall change.",
+    inputSchema: clientToolInputs.swapSlot,
   }),
   undo_change: tool({
     description: "Undo the most recent squad change(s) made in the builder (by you or the user), restoring the previous lineup. Use when the user says undo, revert, go back or that was wrong.",

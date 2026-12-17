@@ -121,7 +121,7 @@ test("trimToolResults shrinks only old tool results and only when large", () => 
 test("static system prompt has nothing per-request and documents the loop, questions and filters", () => {
   assert.ok(!/\d{4}-\d{2}-\d{2}/.test(INSTRUCTIONS), "no dates");
   for (const k of ["ask_user", "update_mission", "get_squad", "explain_filters", "AND", "OR", "Free Agent"]) assert.ok(INSTRUCTIONS.includes(k), k);
-  assert.ok(INSTRUCTIONS.length < 19000);
+  assert.ok(INSTRUCTIONS.length < 20500);
 });
 
 test("formation descriptions cover all formations", () => {

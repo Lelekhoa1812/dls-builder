@@ -16,7 +16,7 @@ export type BuilderController = {
   undoLabel(): string | null;
 };
 
-export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "undo_change", "update_mission", "build_squad"] as const;
+export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "undo_change", "swap_slot", "update_mission", "build_squad"] as const;
 export type ClientToolName = (typeof CLIENT_TOOL_NAMES)[number];
 export const isClientTool = (n: string): n is ClientToolName => (CLIENT_TOOL_NAMES as readonly string[]).includes(n);
 
@@ -36,9 +36,9 @@ export function summarise(s: SquadState) {
     filled: rt.filled,
     slots: roles.map((r, i) => {
       const p = s.slots[i];
-      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"}, ${p.on_market ? "on market" : "not on market"}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
+      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"} (age ${p.birth_year ? new Date().getFullYear() - p.birth_year : "?"}), ${p.on_market ? "on market" : "not on market"}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
     }),
-    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"}, ${p.on_market ? "on market" : "not on market"})`),
+    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"} (age ${p.birth_year ? new Date().getFullYear() - p.birth_year : "?"}), ${p.on_market ? "on market" : "not on market"})`),
     ratings: { overall: r1(rt.overall), att: r1(rt.att), mid: r1(rt.mid), def: r1(rt.def), gk: r1(rt.gk) },
     outOfPosition: rt.fit.out,
   };
@@ -67,7 +67,20 @@ async function resolveStored(input: { team?: string[]; country?: string[]; card?
 const withoutPlayer = (s: SquadState, id: number): SquadState => ({ ...s, slots: s.slots.map((x) => (x?.id === id ? null : x)), bench: s.bench.filter((x) => x.id !== id) });
 
 /** Executes one builder tool in the browser. Returns the model-facing result; throws on failure. */
+/** Runs a builder tool and, when it changed the squad, adds the before/after overall so the model reports the real delta. */
 export async function runClientTool(name: ClientToolName, rawInput: unknown, c: BuilderController): Promise<unknown> {
+  const before = squadRatings(c.getSquad()).overall;
+  const out = await runClientToolInner(name, rawInput, c);
+  const o = out as { squad?: { ratings?: { overall?: number | null } }; change?: string } | null;
+  const after = o?.squad?.ratings?.overall;
+  if (o && typeof o === "object" && after != null && before != null && name !== "undo_change") {
+    const d = Math.round((after - before) * 10) / 10;
+    o.change = `overall ${r1(before)} -> ${after} (${d >= 0 ? "+" : ""}${d})`;
+  }
+  return out;
+}
+
+async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: BuilderController): Promise<unknown> {
   switch (name) {
     case "apply_lineup": {
       const input = clientToolInputs.applyLineup.parse(rawInput);
@@ -143,6 +156,29 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
       if (input.bench) s = { ...s, bench: [] };
       c.setSquad(s, "Removed players");
       return { ok: true, squad: summarise(s) };
+    }
+    case "swap_slot": {
+      const { slot, playerId } = clientToolInputs.swapSlot.parse(rawInput);
+      const cur = c.getSquad();
+      const p = (await fetchPlayers([playerId])).get(playerId);
+      if (!p) return { ok: false, error: `Player ${playerId} was not found. Use an id from a search result.` };
+      const displaced = cur.slots[slot];
+      const from = cur.slots.findIndex((x) => x?.id === playerId);
+      const slots = [...cur.slots];
+      let bench = cur.bench.filter((x) => x.id !== playerId);
+      const notes: string[] = [];
+      if (from >= 0) slots[from] = displaced; // already in the XI: the two players trade places
+      else if (displaced) {
+        if (bench.length < BENCH_SIZE) bench = [...bench, displaced];
+        else notes.push(`${displaced.display_name} left the squad (the bench is full)`);
+      }
+      slots[slot] = p;
+      const s = { ...cur, slots, bench };
+      const role = FORMATIONS[s.formation][slot].role;
+      const fit = slotFit(role, p.pos, p.sec_pos);
+      if (fit === "out") notes.push(`${p.display_name} (${p.pos}) is out of position at ${role}`);
+      c.setSquad(s, `Slot ${slot}: ${p.display_name}`);
+      return { ok: true, slot, role, placed: p.display_name, displaced: displaced?.display_name ?? null, fit, ...(notes.length ? { warnings: notes } : {}), squad: summarise(s) };
     }
     case "undo_change": {
       const { steps } = clientToolInputs.undoChange.parse(rawInput);

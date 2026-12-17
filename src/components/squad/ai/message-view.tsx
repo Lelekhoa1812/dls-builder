@@ -100,6 +100,7 @@ const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i
   apply_lineup: { run: "Updating your squad", done: () => "Updated your squad" },
   set_formation: { run: "Switching formation", done: (_o, i) => `Switched to ${i.formation}` },
   remove_players: { run: "Removing players", done: () => "Removed players" },
+  swap_slot: { run: "Swapping a player", done: (o) => o.ok === false ? "Could not swap" : `${String(o.placed ?? "Player")} → ${String(o.role ?? "slot")}` },
   undo_change: { run: "Undoing", done: (o) => o.ok === false ? "Nothing to undo" : `Undid ${(o.undone as string[] | undefined)?.join(", ") ?? "the last change"}` },
   clear_squad: { run: "Clearing the squad", done: () => "Cleared the squad" },
   autofill_squad: { run: "Filling the best XI", done: () => "Filled the best XI" },
@@ -108,7 +109,7 @@ const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i
   ask_user: { run: "Asking you", done: (o) => (o.skipped === true ? "Question skipped" : "You answered") },
   update_mission: { run: "Updating the plan", done: (_o, i) => `Plan: ${String(i.goal ?? "").slice(0, 60)}` },
 };
-const MUTATING = new Set(["build_squad", "apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "rename_squad"]);
+const MUTATING = new Set(["swap_slot", "undo_change", "build_squad", "apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "rename_squad"]);
 
 function PlayerList({ players, onAdd }: { players: Player[]; onAdd?: (id: number) => void }) {
   return (
@@ -232,7 +233,7 @@ function ToolGroup({ parts, onAdd, onUndo, canUndo, undoId }: { parts: ToolPartL
 }
 
 /** Some models leak a malformed tool call as plain text; never show that markup (also while it is still streaming). */
-const cleanText = (t: string) => t.replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, "").replace(/<\/?(arg_key|arg_value|tool_call)>/g, "").trim();
+const cleanText = (t: string) => t.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").replace(/<\/?think>/g, "").replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, "").replace(/<\/?(arg_key|arg_value|tool_call)>/g, "").trim();
 
 type Seg = { kind: "text"; text: string } | { kind: "tools"; parts: ToolPartLike[] };
 function segments(parts: UIMessage["parts"]): Seg[] {

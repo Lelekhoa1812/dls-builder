@@ -2,6 +2,7 @@ import { ToolLoopAgent, type ModelMessage, createAgentUIStreamResponse, isStepCo
 import { z } from "zod";
 import { INSTRUCTIONS } from "@/lib/chat/prompt";
 import { trimToolResults } from "@/lib/chat/context";
+import { RETRY_MARK, STATE_MARK } from "@/lib/chat/history";
 import { FREEROUTER_MODEL, chatConfigured, getChatModel } from "@/lib/chat/model";
 import { squadSnapshotSchema } from "@/lib/chat/schemas";
 import { clientToolDefs, createServerTools, hydrateSquad } from "@/lib/chat/server-tools";
@@ -45,9 +46,19 @@ export async function POST(req: Request) {
     return json("This conversation could not be read. Start a new chat to continue.", 400, "bad_history");
   }
 
+  // A leaked "<tool_call>" in an earlier reply teaches the model to repeat the mistake: scrub it (and think tags) from history.
+  const LEAK = /<think>[\s\S]*?(<\/think>|$)|<\/?think>|<tool_call>[\s\S]*?(<\/tool_call>|$)|<\/?(arg_key|arg_value|tool_call)>/g;
+  messages = messages.map((m) =>
+    m.role !== "assistant"
+      ? m
+      : { ...m, parts: m.parts.map((p) => (p.type === "text" && LEAK.test(p.text) ? { ...p, text: p.text.replace(LEAK, "").trim() || "(tool call)" } : p)) },
+  );
+
   const lastUserIdx = messages.map((m) => m.role).lastIndexOf("user");
   const lastUser = messages[lastUserIdx];
   if (!lastUser) return json("No message to answer.", 400, "bad_request");
+  // The client appends a hidden builder-state block to every user message; what the user actually typed excludes it.
+  const typed = lastUser.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(RETRY_MARK) ? p.text : "")).join(" ").trim();
   const userText = lastUser.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
   if (userText.length > MAX_TEXT) return json(`Messages are limited to ${MAX_TEXT} characters.`, 413, "too_long");
   const toolPartsThisTurn = messages.slice(lastUserIdx + 1).reduce((n, m) => n + m.parts.filter((p) => p.type.startsWith("tool-")).length, 0);
@@ -65,7 +76,9 @@ export async function POST(req: Request) {
       // Once a build landed this turn, searching again only burns steps: leave edit tools, questions and the summary.
       const built = builtThisTurn(messages);
       // A plain "I'm happy / thanks" should always close the mission: force that one call instead of hoping the model makes it.
-      if (stepNumber === 0 && isSatisfiedMessage(userText)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
+      if (stepNumber === 0 && lastIsUser(messages) && isSatisfiedMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
+      // "Remember ..." must be saved before the model can claim it was: force that single call first.
+      if (stepNumber === 0 && lastIsUser(messages) && isRememberMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       return {
         ...(trimmed ? { messages: trimmed } : {}),
         ...(wrapUp ? { toolChoice: "none" as const } : built ? { activeTools: POST_BUILD_TOOLS as never } : {}),
@@ -94,10 +107,21 @@ export async function POST(req: Request) {
   });
 }
 
+/** True only on the first request of a user turn: after the model's own tool calls the last message is no longer the user's. */
+const lastIsUser = (messages: ModelMessage[]) => messages.at(-1)?.role === "user";
+
+/** A standing preference the user wants kept ("remember...", "from now on...", "I never want..."). */
+function isRememberMessage(t: string) {
+  const x = t.trim();
+  // Only a pure statement: a mixed ask ("remember X, then show me Y") needs other tools, so leave that to the model.
+  if (x.length > 160 || /[?]|\b(then|and (tell|show|check|find|list|build|make)|also|please (find|show|build))\b/i.test(x)) return false;
+  return /\b(remember (that|i|to|my|this)?|from now on|going forward|keep in mind|i never want|i always want|never use|always use)\b/i.test(x);
+}
+
 /** Short, positive sign-offs with no new request in them. */
 function isSatisfiedMessage(t: string) {
   const x = t.trim();
-  if (x.length > 120 || /[?]|\b(but|however|change|more|also|instead|swap|add|remove|fix)\b/i.test(x)) return false;
+  if (x.length > 70 || /[?]|\b(but|however|change|more|also|instead|swap|add|remove|fix|check|tell|show|verify|list|find|build|make|now|then|again|please|can you|what|how|why|do it)\b/i.test(x)) return false;
   return /^\W*(perfect|great|awesome|excellent|brilliant|thanks|thank you|cheers|looks good|all good|that'?s (all|great|perfect)|i'?m (happy|satisfied|done)|i am (happy|satisfied|done)|happy with|done)\b/i.test(x);
 }
 
