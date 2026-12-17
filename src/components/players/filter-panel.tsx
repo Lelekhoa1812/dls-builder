@@ -80,6 +80,51 @@ function SearchableList({ items, selected, onToggle, placeholder, renderLabel }:
   );
 }
 
+const POS_MODES = [
+  { key: "canPlay", label: "Can play", hint: "Primary or secondary position is one of these." },
+  { key: "secPos", label: "2nd pos", hint: "Only the card's second listed position." },
+  { key: "adaptable", label: "Can adapt", hint: "A close neighbour position they can be retrained into (not their primary or secondary)." },
+] as const;
+
+/** Match players by their second position, by where they can play (primary or second), or where they can adapt. */
+function PositionMatch({ list, update }: { list: (k: string) => string[]; update: (patch: Record<string, string[] | null>) => void }) {
+  const [mode, setMode] = useState<(typeof POS_MODES)[number]["key"]>(() => POS_MODES.find((m) => list(m.key).length)?.key ?? "canPlay");
+  const cur = POS_MODES.find((m) => m.key === mode)!;
+  const sel = list(mode);
+  const any = POS_MODES.some((m) => list(m.key).length);
+  return (
+    <Section title="Position match" aside={any ? <button className="text-xs text-ink-3 hover:text-ink" onClick={() => update({ canPlay: null, secPos: null, adaptable: null })}>Clear</button> : null}>
+      <div role="tablist" aria-label="Position match type" className="mb-2 flex gap-1 rounded-lg bg-sunk p-0.5">
+        {POS_MODES.map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            role="tab"
+            aria-selected={mode === m.key}
+            onClick={() => setMode(m.key)}
+            className={cn("flex h-7 flex-1 items-center justify-center gap-1 rounded-md text-xs font-semibold transition-colors", mode === m.key ? "bg-panel text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
+          >
+            {m.label}
+            {list(m.key).length > 0 && <span className="rounded bg-accent px-1 text-[10px] text-accent-ink">{list(m.key).length}</span>}
+          </button>
+        ))}
+      </div>
+      <p className="mb-2 text-xs text-ink-3">{cur.hint}</p>
+      <div className="space-y-2">
+        {Object.entries(POSITION_GROUPS).map(([group, poss]) => (
+          <div key={group} className="flex flex-wrap gap-1.5">
+            {poss.map((p) => (
+              <Toggle key={p} on={sel.includes(p)} onClick={() => update({ [mode]: sel.includes(p) ? sel.filter((x) => x !== p) : [...sel, p] })}>
+                {p}
+              </Toggle>
+            ))}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 export type FieldApi = {
   get: (k: string) => string | null;
   update: (patch: Record<string, string | string[] | number | null | undefined>) => void;
@@ -111,6 +156,7 @@ export function FilterFields({ facets, get, update, omit = [] }: { facets: Facet
         </div>
       </Section>
       )}
+      <PositionMatch list={list} update={update as never} />
       <Section title="Overall">
         <RangeInputs key={`ovr-${params.get("ovrMin")}-${params.get("ovrMax")}`} label="Overall" min={40} max={100} lo={params.get("ovrMin")} hi={params.get("ovrMax")} onCommit={(a, b) => update({ ovrMin: a, ovrMax: b })} />
         <div className="mt-2 flex flex-wrap gap-1.5">
