@@ -120,7 +120,7 @@ function factsFromTool(p: AnyPart): string | null {
     }
     case "update_mission":
       return `mission set: ${clip(String(input.goal ?? ""), 120)} [${input.status}]`;
-    case "apply_lineup": case "set_formation": case "autofill_squad": case "remove_players": case "clear_squad": case "rename_squad": {
+    case "apply_lineup": case "set_formation": case "autofill_squad": case "remove_players": case "clear_squad": case "undo_change": case "rename_squad": {
       const sq = out.squad as { formation?: string; filled?: number; ratings?: { overall?: number } } | undefined;
       return `${name}${sq ? ` -> ${sq.formation}, ${sq.filled}/11 filled, OVR ${sq.ratings?.overall ?? "?"}` : ""}`;
     }

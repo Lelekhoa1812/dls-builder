@@ -165,6 +165,7 @@ export const clientToolInputs = {
     bench: z.boolean().optional().describe("true = also empty the bench."),
   }),
   clearSquad: z.object({ keepName: z.boolean().optional() }),
+  undoChange: z.object({ steps: z.coerce.number().int().min(1).max(5).optional().describe("How many changes to undo (default 1).") }),
   autofillSquad: z.object({
     formation: formationName.optional(),
     team: z.string().max(80).optional().describe("Exact stored team name (use lookup_names first)."),

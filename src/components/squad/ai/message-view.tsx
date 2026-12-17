@@ -100,6 +100,7 @@ const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i
   apply_lineup: { run: "Updating your squad", done: () => "Updated your squad" },
   set_formation: { run: "Switching formation", done: (_o, i) => `Switched to ${i.formation}` },
   remove_players: { run: "Removing players", done: () => "Removed players" },
+  undo_change: { run: "Undoing", done: (o) => o.ok === false ? "Nothing to undo" : `Undid ${(o.undone as string[] | undefined)?.join(", ") ?? "the last change"}` },
   clear_squad: { run: "Clearing the squad", done: () => "Cleared the squad" },
   autofill_squad: { run: "Filling the best XI", done: () => "Filled the best XI" },
   show_in_picker: { run: "Opening the picker", done: () => "Showed results in the picker" },

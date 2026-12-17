@@ -16,7 +16,7 @@ export type BuilderController = {
   undoLabel(): string | null;
 };
 
-export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "update_mission", "build_squad"] as const;
+export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "undo_change", "update_mission", "build_squad"] as const;
 export type ClientToolName = (typeof CLIENT_TOOL_NAMES)[number];
 export const isClientTool = (n: string): n is ClientToolName => (CLIENT_TOOL_NAMES as readonly string[]).includes(n);
 
@@ -143,6 +143,17 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
       if (input.bench) s = { ...s, bench: [] };
       c.setSquad(s, "Removed players");
       return { ok: true, squad: summarise(s) };
+    }
+    case "undo_change": {
+      const { steps } = clientToolInputs.undoChange.parse(rawInput);
+      const undone: string[] = [];
+      for (let k = 0; k < (steps ?? 1); k++) {
+        const label = c.undo();
+        if (!label) break;
+        undone.push(label);
+      }
+      if (!undone.length) return { ok: false, error: "Nothing to undo: no changes have been made in this builder session." };
+      return { ok: true, undone, squad: summarise(c.getSquad()) };
     }
     case "clear_squad": {
       clientToolInputs.clearSquad.parse(rawInput);

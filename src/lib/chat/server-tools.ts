@@ -551,6 +551,10 @@ export const clientToolDefs = {
     description: "Remove players from the XI by slot index or by player id, and optionally empty the bench.",
     inputSchema: clientToolInputs.removePlayers,
   }),
+  undo_change: tool({
+    description: "Undo the most recent squad change(s) made in the builder (by you or the user), restoring the previous lineup. Use when the user says undo, revert, go back or that was wrong.",
+    inputSchema: clientToolInputs.undoChange,
+  }),
   clear_squad: tool({
     description: "Empty the whole squad (XI and bench). Only when the user clearly asks to start over. The user can undo it.",
     inputSchema: clientToolInputs.clearSquad,
