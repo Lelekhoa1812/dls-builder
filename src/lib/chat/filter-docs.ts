@@ -15,6 +15,8 @@ export const FILTER_DOCS: Record<string, string> = {
   heightMax: "Inclusive upper bound on height in cm.",
   ageMin: "Inclusive lower bound on age. Age is the current calendar year minus birth year, so it can be off by one around birthdays. Players with no birth year never match an age filter.",
   ageMax: "Inclusive upper bound on age.",
+  birthYearMin: "Born in or after this calendar year (exact birth-year filter; prefer it over age for 'born in 1990').",
+  birthYearMax: "Born in or before this calendar year.",
   market: "Transfer market flag. true: only cards currently on the market (buyable). false: only cards not on it. Leave unset for both.",
   special: "Card class. true: special cards only (any card type other than 'normal'). false: normal/standard cards only. Leave unset for both. To pick one special type (e.g. Champion) use card instead.",
   retired: "Retired or removed cards are hidden unless this is true (then they are mixed in with current players).",

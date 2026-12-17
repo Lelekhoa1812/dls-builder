@@ -36,9 +36,9 @@ export function summarise(s: SquadState) {
     filled: rt.filled,
     slots: roles.map((r, i) => {
       const p = s.slots[i];
-      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
+      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"}, ${p.on_market ? "on market" : "not on market"}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
     }),
-    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country})`),
+    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"}, ${p.on_market ? "on market" : "not on market"})`),
     ratings: { overall: r1(rt.overall), att: r1(rt.att), mid: r1(rt.mid), def: r1(rt.def), gk: r1(rt.gk) },
     outOfPosition: rt.fit.out,
   };
@@ -181,7 +181,7 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
       if (vals(res.country).length) fp.country = vals(res.country).join(",");
       if (vals(res.card).length) fp.card = vals(res.card).join(",");
       const unresolved = [...(input.team ?? []).filter((_, i) => !res.team[i]?.value), ...(input.country ?? []).filter((_, i) => !res.country[i]?.value), ...(input.card ?? []).filter((_, i) => !res.card[i]?.value)];
-      for (const k of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "sort", "dir"] as const) if (input[k] !== undefined) fp[k] = String(input[k]);
+      for (const k of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "birthYearMin", "birthYearMax", "sort", "dir"] as const) if (input[k] !== undefined) fp[k] = String(input[k]);
       for (const k of ["market", "special", "retired"] as const) if (input[k] !== undefined) fp[k] = input[k] ? "1" : "0";
       for (const k of ["secPos", "canPlay", "adaptable"] as const) if (input[k]?.length) fp[k] = input[k]!.join(",");
       for (const [s, v] of Object.entries(input.minStats ?? {})) if (typeof v === "number" && v > 0) fp[`min_${s}`] = String(v);

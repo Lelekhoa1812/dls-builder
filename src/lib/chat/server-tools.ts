@@ -29,6 +29,8 @@ export function compactPlayer(p: PlayerRow, opts: { stats?: boolean; extra?: str
     country: p.country,
     card: p.card_type,
     age: ageOf(p),
+    born: p.birth_year,
+    market: !!p.on_market,
     height: p.height,
     foot: p.foot,
   };
@@ -87,7 +89,7 @@ function toFilters(f: FilterInput, resolved: Resolved, extra: { limit?: number; 
   if (t.length) set("team", t);
   if (c.length) set("country", c);
   if (k.length) set("card", k);
-  for (const key of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "sort", "dir"] as const) set(key, f[key]);
+  for (const key of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "birthYearMin", "birthYearMax", "sort", "dir"] as const) set(key, f[key]);
   for (const key of ["market", "special", "retired", "retiredOnly"] as const) if (f[key] !== undefined) raw[key] = f[key] ? "1" : "0";
   for (const [s, v] of Object.entries(f.minStats ?? {})) if (typeof v === "number" && v > 0) set(`min_${s}`, v);
   set("limit", extra.limit ?? 10);
@@ -108,6 +110,7 @@ function describeApplied(f: PlayerFilters): string[] {
   if (f.foot) out.push(`${f.foot} footed`);
   if (f.ovrMin != null || f.ovrMax != null) out.push(`OVR ${f.ovrMin ?? 0} to ${f.ovrMax ?? 100}`);
   if (f.heightMin != null || f.heightMax != null) out.push(`height ${f.heightMin ?? "any"} to ${f.heightMax ?? "any"} cm`);
+  if (f.birthYearMin != null || f.birthYearMax != null) out.push(f.birthYearMin === f.birthYearMax ? `born in ${f.birthYearMin}` : `born ${f.birthYearMin ?? "any"} to ${f.birthYearMax ?? "any"}`);
   if (f.ageMin != null || f.ageMax != null) out.push(`age ${f.ageMin ?? "any"} to ${f.ageMax ?? "any"}`);
   if (f.market !== undefined) out.push(f.market ? "on the transfer market" : "not on the transfer market");
   if (f.special !== undefined) out.push(f.special ? "special cards only" : "standard cards only");
@@ -138,6 +141,7 @@ async function relaxations(f: FilterInput, resolved: Resolved): Promise<{ drop: 
   if (f.ovrMin != null) add("ovrMin", { ovrMin: undefined });
   if (f.ovrMax != null) add("ovrMax", { ovrMax: undefined });
   if (f.heightMin != null || f.heightMax != null) add("height", { heightMin: undefined, heightMax: undefined });
+  if (f.birthYearMin != null || f.birthYearMax != null) add("birth year", { birthYearMin: undefined, birthYearMax: undefined });
   if (f.ageMin != null || f.ageMax != null) add("age", { ageMin: undefined, ageMax: undefined });
   if (f.market !== undefined) add("market", { market: undefined });
   if (f.special !== undefined) add("special", { special: undefined });

@@ -121,7 +121,7 @@ test("trimToolResults shrinks only old tool results and only when large", () => 
 test("static system prompt has nothing per-request and documents the loop, questions and filters", () => {
   assert.ok(!/\d{4}-\d{2}-\d{2}/.test(INSTRUCTIONS), "no dates");
   for (const k of ["ask_user", "update_mission", "get_squad", "explain_filters", "AND", "OR", "Free Agent"]) assert.ok(INSTRUCTIONS.includes(k), k);
-  assert.ok(INSTRUCTIONS.length < 18000);
+  assert.ok(INSTRUCTIONS.length < 19000);
 });
 
 test("formation descriptions cover all formations", () => {
@@ -150,7 +150,7 @@ test("tool input schemas accept loose model output", () => {
   assert.equal(ok.minStats?.spe, 85);
   assert.equal(ok.ovrMin, 80);
   assert.throws(() => searchPlayersInput.parse({ pos: ["XX"] }));
-  assert.throws(() => searchPlayersInput.parse({ limit: 500 }));
+  assert.equal(searchPlayersInput.parse({ limit: 500 }).limit, 25);
   clientToolInputs.askUser.parse({ questions: [{ id: "a", question: "Q?", options: [{ label: "A (Recommended)" }, { label: "B", description: "x" }] }] });
   assert.throws(() => clientToolInputs.askUser.parse({ questions: [{ id: "a", question: "Q?", options: [{ label: "only one" }] }] }));
   assert.throws(() => clientToolInputs.askUser.parse({ questions: [] }));
@@ -199,4 +199,13 @@ test("set_formation re-seats players, and auto picks a formation that fits them"
   assert.equal(squad.slots[0]!.pos, "GK");
   const bad = (await runClientTool("set_formation", { formation: "9-0-1" }, c as never)) as { ok: boolean };
   assert.equal(bad.ok, false);
+});
+
+test("model slips are repaired instead of failing the call", () => {
+  assert.equal(searchPlayersInput.parse({ limit: 50 }).limit, 25, "oversized limit is clamped");
+  assert.equal(searchPlayersInput.parse({ birthYearMin: 1990, birthYearMax: 1990 }).birthYearMin, 1990);
+  const five = Array.from({ length: 5 }, (_, i) => ({ label: `o${i}` }));
+  assert.equal(clientToolInputs.askUser.parse({ questions: [{ id: "f", question: "?", options: five }] }).questions[0].options.length, 4);
+  const cut = '[{"id":"a","question":"Which?","options":[{"label":"x"},{"label":"y"}]}';
+  assert.equal(clientToolInputs.askUser.parse({ questions: cut }).questions.length, 1, "missing final bracket is closed");
 });

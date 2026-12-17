@@ -36,6 +36,8 @@ export const playerFilterSchema = z.object({
   heightMax: int(140, 230),
   ageMin: int(14, 60),
   ageMax: int(14, 60),
+  birthYearMin: int(1950, 2015),
+  birthYearMax: int(1950, 2015),
   market: bool,
   retired: bool,
   retiredOnly: bool,

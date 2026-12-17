@@ -101,7 +101,7 @@ function isSatisfiedMessage(t: string) {
   return /^\W*(perfect|great|awesome|excellent|brilliant|thanks|thank you|cheers|looks good|all good|that'?s (all|great|perfect)|i'?m (happy|satisfied|done)|i am (happy|satisfied|done)|happy with|done)\b/i.test(x);
 }
 
-const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot"];
+const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "search_players", "find_players", "get_players", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot"];
 
 /** True when build_squad or autofill_squad succeeded since the user's last message. */
 function builtThisTurn(messages: ModelMessage[]) {

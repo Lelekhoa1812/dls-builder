@@ -20,6 +20,7 @@ export function activeChips(fp: FilterParams): Chip[] {
     ["ovr", "ovrMin", "ovrMax", "OVR", ""],
     ["height", "heightMin", "heightMax", "Height", " cm"],
     ["age", "ageMin", "ageMax", "Age", ""],
+    ["born", "birthYearMin", "birthYearMax", "Born", ""],
   ] as const) {
     if (fp[lo] || fp[hi]) out.push({ id: k, label: range(name, fp[lo], fp[hi], unit), patch: { [lo]: null, [hi]: null } });
   }

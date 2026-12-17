@@ -21,6 +21,17 @@ const jsonish = <T extends z.ZodType>(schema: T) =>
     try {
       return JSON.parse(v);
     } catch {
+      // Models sometimes drop the final bracket(s); close them and try once more.
+      const open = (v.match(/[[{]/g) ?? []).length - (v.match(/[\]}]/g) ?? []).length;
+      if (open > 0 && open <= 3) {
+        for (const tail of ["]", "}]", "]}", "}}]", "}]}"]) {
+          try {
+            return JSON.parse(v + tail);
+          } catch {
+            /* try the next */
+          }
+        }
+      }
       return v;
     }
   }, schema);
@@ -47,6 +58,8 @@ export const filterFields = {
   heightMax: num(140, 230).optional(),
   ageMin: num(14, 60).optional().describe("Age = current calendar year minus birth year."),
   ageMax: num(14, 60).optional(),
+  birthYearMin: num(1950, 2015).optional().describe("Born in or after this year. Use for \"born in 1990\" (birthYearMin 1990 AND birthYearMax 1990) instead of guessing ages; you do not know the current year."),
+  birthYearMax: num(1950, 2015).optional().describe("Born in or before this year."),
   market: z.boolean().optional().describe("Transfer-market flag. true = only cards currently on the market (buyable), false = only cards not on it. Omit = both."),
   special: z.boolean().optional().describe("Card class. true = special cards only (any card type except 'normal': champion, dream star, classic, team of the year...), false = normal/standard cards only. Omit = both. For one specific special card type use `card` instead."),
   retired: z.boolean().optional().describe("Retired/removed cards are hidden by default. Pass true to include them ALONGSIDE current players."),
@@ -62,7 +75,7 @@ export const filterFields = {
 
 export const searchPlayersInput = z.object({
   ...filterFields,
-  limit: num(1, 25).optional().describe("Rows to return, default 10, max 25."),
+  limit: z.preprocess((v) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Math.min(25, Math.max(1, Math.round(Number(v)))) : v), num(1, 25)).optional().describe("Rows to return, default 10, max 25 (larger values are clamped; use page for more)."),
   page: num(1, 400).optional(),
   withStats: z.boolean().optional().describe("Include the full 0-100 stat line for each row. Default false (saves tokens)."),
 });
@@ -172,10 +185,10 @@ export const clientToolInputs = {
           id: z.string().max(24).describe("Short key for this question, e.g. 'formation'."),
           header: z.string().max(14).optional().describe("Very short chip label, e.g. 'Formation'."),
           question: z.string().max(220),
-          options: z
+          options: z.preprocess((v) => (Array.isArray(v) ? v.slice(0, 4) : v), z
             .array(z.object({ label: z.string().max(48), description: z.string().max(140).optional() }))
             .min(2)
-            .max(4)
+            .max(4))
             .describe("2-4 distinct choices. Put your recommendation first and end its label with ' (Recommended)'. Do not add an 'Other' option: the UI always offers free text."),
           multiSelect: z.boolean().optional(),
         }),
