@@ -1,9 +1,9 @@
 // Multi-turn chat harness: drives the real /api/chat loop and runs the builder (client) tools locally against the real API, like useChat does.
-// Usage (dev server on :3100, or BASE=https://...):  TSX_TSCONFIG_PATH=tsconfig.json node --require ./tests/setup.cjs --import tsx scripts/chat-multiturn.mts s1|s2|s3
+// Usage (dev server on :3100, or BASE=https://...):  TSX_TSCONFIG_PATH=tsconfig.json node --require ./tests/setup.cjs --import tsx scripts/chat-multiturn.mts s1..s8
 import { runClientTool, snapshotSquad, isClientTool } from "../src/lib/chat/client-tools";
 import { summarise } from "../src/lib/chat/client-tools";
 import { loadMission, missionLine } from "../src/lib/chat/mission";
-import { STATE_MARK } from "../src/lib/chat/history";
+import { CONTINUE_TEXT, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
 import { emptySquad, squadRatings } from "../src/lib/dls/squad";
 const BASE = process.env.BASE || "http://localhost:3100";
 const realFetch = globalThis.fetch;
@@ -21,6 +21,7 @@ const ctl: any = {
   showInPicker: () => {},
   undo: () => { const u = undoStack.pop(); if (!u) return null; squad = u.s; return u.label; },
   undoLabel: () => undoStack.at(-1)?.label ?? null,
+  undoDepth: () => undoStack.length,
 };
 const msgs: any[] = [];
 let id = 0;
@@ -68,6 +69,8 @@ async function turn(user: string, answerAsk: (qs: any[]) => Record<string, strin
     const hadTools = parts.some((p) => p.type.startsWith("tool-"));
     const lastText = parts.filter((p) => p.type === "text").map((p) => p.text).join(" ");
     if (!hadTools && /<tool_call>|<arg_key>/.test(lastText) && retries < 2) { retries++; toolLog.push("(retry nudge)"); msgs.push({ id: `r${id++}`, role: "user", parts: [{ type: "text", text: "[retry] Your last tool call was written as plain text and did not run. Make it again through the tool interface, using only real ids from earlier tool results (never invent ids)." }] }); continue; }
+    // The reply announced a next step and stopped: nudge once (unfinishedTurn stops repeats) like the app does.
+    if (hadTools && !pending && unfinishedTurn(msgs)) { toolLog.push("(continue nudge)"); msgs.push({ id: `c${id++}`, role: "user", parts: [{ type: "text", text: CONTINUE_TEXT }, { type: "text", text: "" }] }); continue; }
     if (!hadTools || (!pending && !parts.some((p) => p.type.startsWith("tool-") && isClientTool(p.type.slice(5))))) { console.log(`ASSISTANT: ${lastText.replace(/\s+/g, " ").slice(0, 900)}\n  tools: ${toolLog.join(" > ")}\n  squad: ${ovr()}`); return; }
     if (round === 13) console.log("  (round cap)");
     void calledAsk;
@@ -96,6 +99,36 @@ const scenarios: Record<string, () => Promise<void>> = {
     await turn("Compare my squad's average height before and after if I swap CF for the tallest striker born 1995 or later on the market.");
     await turn("Do it.");
     await turn("Great. Check everything again against my original requirements and tell me if anything violates them.");
+  },
+  // s5: conflicting and shifting constraints, then a multi-step undo.
+  async s5() {
+    await turn("Build a 4-4-2 squad of players born in 1992 only, all on the market.");
+    await turn("Actually make the two strikers born in the 1990s too, and no Premier League players at all.");
+    await turn("Swap my left back for the highest-OVR left back under 25 from any club.");
+    await turn("Undo everything since the first build.");
+    await turn("What is the squad's overall now compared with before the swap?");
+  },
+  // s6: ambiguity, an uncommon formation, and a names-only request.
+  async s6() {
+    await turn("Make me a squad that beats my rival.");
+    await turn("Build a 3-5-2 with every player 185cm or taller, on the market, and nobody whose second position is a striker.");
+    await turn("Make the goalkeeper the tallest keeper on the market and rename the squad 'Tall Wall'.");
+    await turn("Show me only the bench.");
+    await turn("Remove the three oldest players and fill those slots with the best under-23s.");
+  },
+  // s7: external research feeding a constraint, then a follow-up that depends on it.
+  async s7() {
+    await turn("What big transfers has Real Madrid made recently? Search the web.");
+    await turn("Build an XI that only uses players from clubs that signed a new striker in the last year.");
+    await turn("Now drop anyone from a club you could not verify from the search results.");
+  },
+  // s8: remember / forget / contradiction handling.
+  async s8() {
+    await turn("Remember I only want a 4-2-3-1.");
+    await turn("Build the best squad from Brazilian players only.");
+    await turn("Forget the formation rule, go 3-4-3 instead.");
+    await turn("Also the goalkeeper must be Brazilian but I want no Brazilian players at all.");
+    await turn("What rules are active right now?");
   },
 };
 scenarios.s4 = async () => {

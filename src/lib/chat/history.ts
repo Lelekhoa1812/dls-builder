@@ -96,6 +96,30 @@ export const STATE_MARK = "[builder state]";
 export const SUMMARY_MARK = "[conversation summary]";
 /** Hidden nudge sent when a turn ended with tool-call markup written as plain text (the call never ran). */
 export const RETRY_MARK = "[retry]";
+/** Hidden nudge sent when a turn stopped with a plan instead of finishing it. */
+export const CONTINUE_MARK = "[continue]";
+export const CONTINUE_TEXT = `${CONTINUE_MARK} You stopped before finishing. If the request still needs changes, make them now with the tools, then give the final answer. If it is finished, reply with the final answer only and no tool calls.`;
+/** Messages the app sends to the model on its own, not typed by the user. */
+export const hiddenUserText = (t: string) => [STATE_MARK, SUMMARY_MARK, RETRY_MARK, CONTINUE_MARK].some((h) => t.startsWith(h));
+/** True when a reply ends on a step it announced but did not take ("Let me check the bench.", "Here is the summary:"). */
+export function looksUnfinished(text: string): boolean {
+  const t = text.replace(/\s+/g, " ").trim().slice(-240);
+  if (!t) return false;
+  return /:$|(\.\.\.|…)$/.test(t) || /\b(let me|let's|i'll now|i will now|now i'll|next i'll|next, i'll|i need to (check|verify|find|search|look))\b[^.!?:]*[.!?:]?$/i.test(t);
+}
+/** True when this user turn ended on an unfinished reply, after tools ran, and we have not nudged it yet. */
+export function unfinishedTurn(messages: UIMessage[]): boolean {
+  let i = -1;
+  messages.forEach((m, k) => {
+    if (m.role !== "user") return;
+    const head = m.parts.find((p) => p.type === "text") as { text: string } | undefined;
+    if (!head || !hiddenUserText(head.text)) i = k;
+  });
+  if (i < 0 || messages.slice(i + 1).some((m) => m.role === "user")) return false;
+  const last = messages.at(-1);
+  if (!last || last.role !== "assistant" || !toolCallsThisTurn(messages)) return false;
+  return looksUnfinished(last.parts.map((p) => (p.type === "text" ? (p as { text: string }).text : "")).join(" "));
+}
 /** True when the assistant's last text leaked tool-call markup instead of making a real call. */
 export const leakedToolCall = (m: UIMessage | undefined) => !!m && m.role === "assistant" && /<tool_call>|<arg_key>/.test(m.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).slice(-1)[0] ?? "");
 const COMPACT_ABOVE = 6500; // estimated tokens that trigger compaction
@@ -103,7 +127,7 @@ const KEEP_TURNS = 3; // most recent user turns stay verbatim
 const SUMMARY_CHARS = 2600;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const textOf = (m: UIMessage) => m.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(SUMMARY_MARK) && !p.text.startsWith(RETRY_MARK) ? p.text : "")).join(" ").trim();
+const textOf = (m: UIMessage) => m.parts.map((p) => (p.type === "text" && !hiddenUserText(p.text) ? p.text : "")).join(" ").trim();
 
 function factsFromTool(p: AnyPart): string | null {
   const name = String(p.type).replace(/^tool-/, "");

@@ -175,7 +175,7 @@ export const clientToolInputs = {
     slot: z.coerce.number().int().min(0).max(10).describe("XI slot index 0-10 to change."),
     playerId: z.coerce.number().int().positive().describe("Id of the player to put there (from a search or suggest_for_slot result)."),
   }),
-  undoChange: z.object({ steps: z.coerce.number().int().min(1).max(5).optional().describe("How many changes to undo (default 1).") }),
+  undoChange: z.object({ steps: z.coerce.number().int().min(1).max(20).optional().describe("How many changes to undo (default 1). To go back to an earlier point, pass the number of changes made since then.") }),
   autofillSquad: z.object({
     formation: formationName.optional(),
     team: z.string().max(80).optional().describe("Exact stored team name (use lookup_names first)."),
@@ -193,11 +193,12 @@ export const clientToolInputs = {
     questions: jsonish(z
       .array(
         z.object({
-          id: z.string().max(24).describe("Short key for this question, e.g. 'formation'."),
-          header: z.string().max(14).optional().describe("Very short chip label, e.g. 'Formation'."),
-          question: z.string().max(220),
+          // Over-long text is cut to size rather than failing the whole question card.
+          id: z.string().transform((s) => s.slice(0, 24)).describe("Short key for this question, e.g. 'formation'."),
+          header: z.string().transform((s) => s.slice(0, 14)).optional().describe("Very short chip label, e.g. 'Formation'."),
+          question: z.string().transform((s) => s.slice(0, 220)),
           options: z.preprocess((v) => (Array.isArray(v) ? v.slice(0, 4) : v), z
-            .array(z.object({ label: z.string().max(48), description: z.string().max(140).optional() }))
+            .array(z.object({ label: z.string().transform((s) => s.slice(0, 48)), description: z.string().transform((s) => s.slice(0, 140)).optional() }))
             .min(2)
             .max(4))
             .describe("2-4 distinct choices. Put your recommendation first and end its label with ' (Recommended)'. Do not add an 'Other' option: the UI always offers free text."),
@@ -209,7 +210,7 @@ export const clientToolInputs = {
   }),
   updateMission: z.object({
     goal: z.string().max(240).optional().describe("The user's overall objective in one sentence, e.g. 'Fast 4-3-3 of Premier League players, 85+ OVR, under 26'. Optional when only the status changes."),
-    criteria: z.array(z.string().max(120)).max(8).optional().describe("Concrete, checkable success criteria you will evaluate against. Optional when only the status changes."),
+    criteria: z.preprocess((v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.slice(0, 8) : v), z.array(z.string().transform((s) => s.slice(0, 120))).optional()).describe("Concrete, checkable success criteria you will evaluate against. Optional when only the status changes."),
     status: z.enum(["active", "needs_user", "satisfied"]).describe("active = still working; needs_user = waiting for the user's call; satisfied = the user confirmed they are happy."),
     notes: z.string().max(400).optional().describe("Decisions made, preferences learned, what to do next."),
   }),

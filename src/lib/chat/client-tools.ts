@@ -14,6 +14,7 @@ export type BuilderController = {
   showInPicker(opts: { fp: Record<string, string>; q?: string; pos?: string; slot?: number }): void;
   undo(): string | null;
   undoLabel(): string | null;
+  undoDepth(): number;
 };
 
 export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "undo_change", "swap_slot", "update_mission", "build_squad"] as const;
@@ -189,7 +190,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
         undone.push(label);
       }
       if (!undone.length) return { ok: false, error: "Nothing to undo: no changes have been made in this builder session." };
-      return { ok: true, undone, squad: summarise(c.getSquad()) };
+      return { ok: true, undone, remaining: c.undoDepth(), squad: summarise(c.getSquad()) };
     }
     case "clear_squad": {
       clientToolInputs.clearSquad.parse(rawInput);

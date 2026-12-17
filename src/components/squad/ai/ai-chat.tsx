@@ -4,7 +4,7 @@ import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIs
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
-import { RETRY_MARK, SEND_LIMIT, STATE_MARK, leakedToolCall, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, leakedToolCall, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { MessageView } from "./message-view";
@@ -122,6 +122,9 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
     if (running.current === 0 && status === "ready" && leakedToolCall(last) && retried.current !== turnId) {
       retried.current = turnId;
       void sendMessage({ role: "user", parts: [{ type: "text", text: `${RETRY_MARK} Your last tool call was written as plain text and did not run. Make it again through the tool interface, using only real ids from earlier tool results (never invent ids).` }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
+    } else if (running.current === 0 && status === "ready" && unfinishedTurn(messages)) {
+      // The reply announced a next step and stopped: prompt it once to finish in this turn.
+      void sendMessage({ role: "user", parts: [{ type: "text", text: CONTINUE_TEXT }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
     }
   }, [messages, status, hydrated, setMessages, sendMessage]);
 

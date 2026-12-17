@@ -3,7 +3,7 @@ import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { AlertTriangle, Check, ChevronRight, Loader2, Plus, Sparkles } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { RETRY_MARK, STATE_MARK, SUMMARY_MARK } from "@/lib/chat/history";
+import { CONTINUE_MARK, RETRY_MARK, STATE_MARK, SUMMARY_MARK } from "@/lib/chat/history";
 
 // ---- minimal, safe markdown (no HTML injection): headings, lists, tables, **bold**, `code` ----------------------------
 
@@ -257,7 +257,7 @@ const lastMutating = (parts: UIMessage["parts"]) => {
 
 export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo }: { message: UIMessage; isLast: boolean; streaming: boolean; onAdd: (id: number) => void; onUndo: () => void; canUndo: boolean }) {
   if (message.role === "user") {
-    if (message.parts.some((p) => p.type === "text" && p.text.startsWith(RETRY_MARK))) return null;
+    if (message.parts.some((p) => p.type === "text" && (p.text.startsWith(RETRY_MARK) || p.text.startsWith(CONTINUE_MARK)))) return null;
     const text = message.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(SUMMARY_MARK) ? p.text : "")).join("");
     const summarised = message.parts.some((p) => p.type === "text" && p.text.startsWith(SUMMARY_MARK));
     return (

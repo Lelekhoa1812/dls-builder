@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { UIMessage } from "ai";
 import { rankCandidates, resolveOne, type Candidate } from "../src/lib/chat/match";
-import { boundHistory, compactConversation, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK } from "../src/lib/chat/history";
+import { boundHistory, compactConversation, CONTINUE_TEXT, looksUnfinished, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
 import { trimToolResults } from "../src/lib/chat/context";
 import { assessFormation, describeFormation } from "../src/lib/chat/formation-info";
 import { INSTRUCTIONS } from "../src/lib/chat/prompt";
@@ -208,4 +208,22 @@ test("model slips are repaired instead of failing the call", () => {
   assert.equal(clientToolInputs.askUser.parse({ questions: [{ id: "f", question: "?", options: five }] }).questions[0].options.length, 4);
   const cut = '[{"id":"a","question":"Which?","options":[{"label":"x"},{"label":"y"}]}';
   assert.equal(clientToolInputs.askUser.parse({ questions: cut }).questions.length, 1, "missing final bracket is closed");
+});
+
+test("looksUnfinished catches announced-but-not-taken steps only", () => {
+  assert.equal(looksUnfinished("Let me verify the final squad:"), true);
+  assert.equal(looksUnfinished("Now I have the data. Let me check the bench."), true);
+  assert.equal(looksUnfinished("Here is the summary:"), true);
+  assert.equal(looksUnfinished("Done. Swapped Kostić for Nuno Mendes, OVR 76.5 -> 77.5."), false);
+  assert.equal(looksUnfinished(""), false);
+});
+
+test("unfinishedTurn nudges once after tools ran and the reply stopped on a plan", () => {
+  const user = (text: string) => ({ id: "u", role: "user", parts: [{ type: "text", text }] }) as unknown as UIMessage;
+  const tool = { type: "tool-swap_slot", toolCallId: "t", state: "output-available", input: {}, output: { ok: true } };
+  const planned = [user("Make the attack faster."), { id: "a", role: "assistant", parts: [tool, { type: "text", text: "Let me check the bench:" }] } as unknown as UIMessage];
+  assert.equal(unfinishedTurn(planned), true);
+  const nudged = [...planned, user(CONTINUE_TEXT), { id: "a2", role: "assistant", parts: [{ type: "text", text: "Let me check again:" }] } as unknown as UIMessage];
+  assert.equal(unfinishedTurn(nudged), false);
+  assert.equal(unfinishedTurn([user("Who is oldest?"), { id: "b", role: "assistant", parts: [{ type: "text", text: "Let me look:" }] } as unknown as UIMessage]), false);
 });

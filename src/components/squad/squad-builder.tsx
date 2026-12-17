@@ -257,6 +257,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
         return last.label;
       },
       undoLabel: () => undoStack.current[undoStack.current.length - 1]?.label ?? null,
+      undoDepth: () => undoStack.current.length,
     }),
     [],
   );

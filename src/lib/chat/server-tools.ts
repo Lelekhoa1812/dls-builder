@@ -308,7 +308,9 @@ export async function webSearch(query: string, numResults: number, recentDays?: 
   if (!key) return { error: "Web search is not configured on this server." };
   const base = (process.env.FREEROUTER_BASE_URL?.trim() || "https://free-router-mauve.vercel.app/v1").replace(/\/$/, "");
   let lastError = "no search provider answered";
-  for (const model of SEARCH_MODELS) {
+  // Each provider is tried with the date filter first, then without it: a narrow recent window often matches nothing.
+  const attempts = SEARCH_MODELS.flatMap((model) => (recentDays ? [{ model, dated: true }, { model, dated: false }] : [{ model, dated: false }]));
+  for (const { model, dated } of attempts) {
     try {
       const res = await fetch(`${base}/search`, {
         method: "POST",
@@ -318,7 +320,7 @@ export async function webSearch(query: string, numResults: number, recentDays?: 
           query: query.slice(0, 300),
           num_results: numResults,
           contents: "highlights",
-          ...(recentDays ? { start_published_date: new Date(Date.now() - recentDays * 864e5).toISOString().slice(0, 10) } : {}),
+          ...(dated && recentDays ? { start_published_date: new Date(Date.now() - recentDays * 864e5).toISOString().slice(0, 10) } : {}),
         }),
         signal: AbortSignal.timeout(30_000),
       });

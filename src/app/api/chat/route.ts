@@ -2,7 +2,7 @@ import { ToolLoopAgent, type ModelMessage, createAgentUIStreamResponse, isStepCo
 import { z } from "zod";
 import { INSTRUCTIONS } from "@/lib/chat/prompt";
 import { trimToolResults } from "@/lib/chat/context";
-import { RETRY_MARK, STATE_MARK } from "@/lib/chat/history";
+import { hiddenUserText } from "@/lib/chat/history";
 import { FREEROUTER_MODEL, chatConfigured, getChatModel } from "@/lib/chat/model";
 import { squadSnapshotSchema } from "@/lib/chat/schemas";
 import { clientToolDefs, createServerTools, hydrateSquad } from "@/lib/chat/server-tools";
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
   const lastUser = messages[lastUserIdx];
   if (!lastUser) return json("No message to answer.", 400, "bad_request");
   // The client appends a hidden builder-state block to every user message; what the user actually typed excludes it.
-  const typed = lastUser.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(RETRY_MARK) ? p.text : "")).join(" ").trim();
+  const typed = lastUser.parts.map((p) => (p.type === "text" && !hiddenUserText(p.text) ? p.text : "")).join(" ").trim();
   const userText = lastUser.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
   if (userText.length > MAX_TEXT) return json(`Messages are limited to ${MAX_TEXT} characters.`, 413, "too_long");
   const toolPartsThisTurn = messages.slice(lastUserIdx + 1).reduce((n, m) => n + m.parts.filter((p) => p.type.startsWith("tool-")).length, 0);
@@ -75,13 +75,19 @@ export async function POST(req: Request) {
       const wrapUp = isRepeating(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2 || Date.now() - startedAt > SOFT_DEADLINE_MS;
       // Once a build landed this turn, searching again only burns steps: leave edit tools, questions and the summary.
       const built = builtThisTurn(messages);
+      // ask_user once per request: after the answer, the model acts on it instead of asking again.
+      const asked = askedThisTurn(messages);
       // A plain "I'm happy / thanks" should always close the mission: force that one call instead of hoping the model makes it.
       if (stepNumber === 0 && lastIsUser(messages) && isSatisfiedMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       // "Remember ..." must be saved before the model can claim it was: force that single call first.
       if (stepNumber === 0 && lastIsUser(messages) && isRememberMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       return {
         ...(trimmed ? { messages: trimmed } : {}),
-        ...(wrapUp ? { toolChoice: "none" as const } : built ? { activeTools: POST_BUILD_TOOLS as never } : {}),
+        ...(wrapUp
+          ? { toolChoice: "none" as const }
+          : built || asked
+            ? { activeTools: (built ? POST_BUILD_TOOLS : Object.keys(tools)).filter((n) => !(asked && n === "ask_user")) as never }
+            : {}),
       };
     },
     tools,
@@ -107,6 +113,12 @@ export async function POST(req: Request) {
   });
 }
 
+/** True when the model already asked the user a question during this request. */
+function askedThisTurn(messages: ModelMessage[]) {
+  const i = messages.map((m) => m.role).lastIndexOf("user");
+  return messages.slice(i + 1).some((m) => m.role === "tool" && Array.isArray(m.content) && m.content.some((p) => p.type === "tool-result" && p.toolName === "ask_user"));
+}
+
 /** True only on the first request of a user turn: after the model's own tool calls the last message is no longer the user's. */
 const lastIsUser = (messages: ModelMessage[]) => messages.at(-1)?.role === "user";
 
@@ -125,7 +137,7 @@ function isSatisfiedMessage(t: string) {
   return /^\W*(perfect|great|awesome|excellent|brilliant|thanks|thank you|cheers|looks good|all good|that'?s (all|great|perfect)|i'?m (happy|satisfied|done)|i am (happy|satisfied|done)|happy with|done)\b/i.test(x);
 }
 
-const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "search_players", "find_players", "get_players", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot"];
+const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "search_players", "find_players", "get_players", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot", "swap_slot", "undo_change"];
 
 /** True when build_squad or autofill_squad succeeded since the user's last message. */
 function builtThisTurn(messages: ModelMessage[]) {
@@ -152,6 +164,9 @@ function friendlyError(e: unknown): string {
   if (m.includes("invalid api key") || m.includes("401") || m.includes("unauthorized")) return "The assistant's API key was rejected. The site owner needs to update it.";
   if (m.includes("429") || m.includes("rate")) return "The model provider is busy. Try again in a moment.";
   if (m.includes("abort") || m.includes("timeout")) return "That took too long and was stopped. Try a simpler request.";
-  if (m.includes("404") || m.includes("model")) return "The configured model isn't available right now.";
+  // Tool-flow mistakes mention "model" and "tool" too: they are retry-able glitches, not an outage.
+  if (m.includes("unavailable tool") || m.includes("toolchoice") || m.includes("did not contain a call") || m.includes("tool result is missing")) return "Something went wrong while thinking. Please try again.";
+  if (m.includes("503") || m.includes("overloaded") || m.includes("unavailable right now")) return "The model is busy right now. Try again in a moment.";
+  if (m.includes("404") || m.includes("model not found") || m.includes("does not exist")) return "The configured model isn't available right now.";
   return "Something went wrong while thinking. Please try again.";
 }
