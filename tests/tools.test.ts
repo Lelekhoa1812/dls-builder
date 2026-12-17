@@ -135,6 +135,37 @@ run("plan_lineup relaxes numeric limits for slots nobody satisfies, and says so"
   assert.ok(r.relaxed.length > 0 && r.relaxed.every((x: Any) => x.dropped));
 });
 
+run("position filters: secondary, can-play and adaptable behave as documented", async () => {
+  const sec = await call("search_players", { secPos: ["RB"], limit: 25 });
+  assert.ok(sec.total > 0 && sec.players.every((p: Any) => p.sec === "RB"), "secPos matches the second position only");
+  assert.ok(sec.applied.some((a: string) => a.includes("secondary position is RB")));
+  const can = await call("search_players", { canPlay: ["RB"], limit: 40 });
+  assert.ok(can.players.every((p: Any) => p.pos === "RB" || p.sec === "RB"));
+  assert.ok(can.total > sec.total, "can-play includes natural RBs too");
+  const prim = await call("search_players", { pos: ["RB"], limit: 1 });
+  assert.ok(can.total >= prim.total + sec.total - 1, "can-play = primary + secondary");
+  const adapt = await call("search_players", { adaptable: ["RB"], limit: 40 });
+  assert.ok(adapt.total > 0);
+  assert.ok(adapt.players.every((p: Any) => p.pos !== "RB" && p.sec !== "RB" && p.pos !== "GK"), "adaptable excludes natural/secondary and keepers");
+  assert.ok(adapt.players.every((p: Any) => ["RWB", "RM", "CB"].includes(p.pos)), `adapters ${[...new Set(adapt.players.map((p: Any) => p.pos))]}`);
+  const none = await call("search_players", { adaptable: ["GK"] });
+  assert.equal(none.total, 0);
+});
+
+run("market and special/normal toggles filter and are reported", async () => {
+  const m = await call("search_players", { market: true, limit: 5 });
+  const nm = await call("search_players", { market: false, limit: 5 });
+  assert.ok(m.total > 0 && nm.total > 0);
+  assert.ok(m.applied.includes("on the transfer market") && nm.applied.includes("not on the transfer market"));
+  const sp = await call("search_players", { special: true, limit: 20 });
+  const nr = await call("search_players", { special: false, limit: 20 });
+  assert.ok(sp.players.every((p: Any) => p.card !== "normal") && nr.players.every((p: Any) => p.card === "normal"));
+  const all = await call("search_players", { limit: 1 });
+  assert.equal(all.total, sp.total + nr.total, "special + normal partition the pool");
+  const both = await call("search_players", { market: true, special: true, canPlay: ["CM"], limit: 10 });
+  assert.ok(both.players.every((p: Any) => p.card !== "normal" && (p.pos === "CM" || p.sec === "CM")));
+});
+
 run("batch lookup returns requested ids", async () => {
   const rows = await getPlayersByIds([1, 2, 3]);
   assert.ok(rows.length >= 1);

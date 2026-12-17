@@ -26,6 +26,9 @@ export function activeChips(fp: FilterParams): Chip[] {
   for (const k of ["card", "team", "country"]) {
     for (const v of csv(k)) out.push({ id: `${k}:${v}`, label: k === "card" ? cardTypeLabel(v) : v, patch: { [k]: csv(k).filter((x) => x !== v) } });
   }
+  for (const [k, prefix] of [["secPos", "2nd pos"], ["canPlay", "Plays"], ["adaptable", "Adapts to"]] as const) {
+    for (const v of csv(k)) out.push({ id: `${k}:${v}`, label: `${prefix} ${v}`, patch: { [k]: csv(k).filter((x) => x !== v) } });
+  }
   if (fp.special === "1") out.push({ id: "special", label: "Special only", patch: { special: null } });
   if (fp.special === "0") out.push({ id: "special", label: "Standard only", patch: { special: null } });
   if (fp.foot) out.push({ id: "foot", label: `${fp.foot} foot`, patch: { foot: null } });

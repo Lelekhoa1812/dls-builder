@@ -23,6 +23,9 @@ const statMins = Object.fromEntries([...OUTFIELD_STATS, "gkr", "gkh"].map((s) =>
 export const playerFilterSchema = z.object({
   q: z.string().trim().max(80).optional().catch(undefined),
   pos: csv.transform((a) => a.filter((p) => (POSITIONS as readonly string[]).includes(p))),
+  secPos: csv.transform((a) => a.filter((p) => (POSITIONS as readonly string[]).includes(p))),
+  canPlay: csv.transform((a) => a.filter((p) => (POSITIONS as readonly string[]).includes(p))),
+  adaptable: csv.transform((a) => a.filter((p) => (POSITIONS as readonly string[]).includes(p))),
   card: csv,
   team: csv,
   country: csv,

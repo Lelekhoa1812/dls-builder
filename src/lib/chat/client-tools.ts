@@ -163,6 +163,7 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
       const unresolved = [...(input.team ?? []).filter((_, i) => !res.team[i]?.value), ...(input.country ?? []).filter((_, i) => !res.country[i]?.value), ...(input.card ?? []).filter((_, i) => !res.card[i]?.value)];
       for (const k of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "sort", "dir"] as const) if (input[k] !== undefined) fp[k] = String(input[k]);
       for (const k of ["market", "special", "retired"] as const) if (input[k] !== undefined) fp[k] = input[k] ? "1" : "0";
+      for (const k of ["secPos", "canPlay", "adaptable"] as const) if (input[k]?.length) fp[k] = input[k]!.join(",");
       for (const [s, v] of Object.entries(input.minStats ?? {})) if (typeof v === "number" && v > 0) fp[`min_${s}`] = String(v);
       const pos = input.pos?.[0];
       c.showInPicker({ fp, q: input.q, pos: input.slot === undefined ? pos : undefined, slot: input.slot });

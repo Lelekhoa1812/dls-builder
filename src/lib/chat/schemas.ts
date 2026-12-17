@@ -34,6 +34,9 @@ export const STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac"
 export const filterFields = {
   q: z.string().max(80).optional().describe("Name search. Accent-insensitive; every word must appear somewhere in the player's name (AND). 'kvara' finds Kvaratskhelia."),
   pos: z.preprocess(expandGroups, list(position)).optional().describe("Primary position(s). OR within the list. Secondary positions are NOT searched. For a group pass ALL its positions: midfielders = [DM,CM,AM,LM,RM], defenders = [CB,LB,RB,LWB,RWB], forwards = [LW,RW,CF,SS], wingers = [LW,RW]. Group words MID, DEF, FWD, ATT are also accepted."),
+  secPos: z.preprocess(expandGroups, list(position)).optional().describe("SECONDARY position is one of these (the second position printed on the card). Use for 'players whose second position is RB'."),
+  canPlay: z.preprocess(expandGroups, list(position)).optional().describe("Can play there naturally: primary OR secondary position is one of these. Best for 'who can play RB' or 'plays CM or AM'."),
+  adaptable: z.preprocess(expandGroups, list(position)).optional().describe("Can ADAPT to these positions: primary is a close neighbour (e.g. RWB/RM/CB for RB) but it is neither their primary nor secondary. Slightly worse fit than natural/secondary."),
   card: names.optional().describe("Card type(s) by label or key, e.g. 'Dream Star 26', 'classic', 'normal'. Resolved against the real list."),
   team: names.optional().describe("Club or national team names as the user says them ('Real Madrid', 'man city', 'Brazil'). Resolved to stored names; check `resolved` in the result."),
   country: names.optional().describe("Player nationality, e.g. 'Brazil'. Different from `team`: a Brazilian can play for a club."),
@@ -44,8 +47,8 @@ export const filterFields = {
   heightMax: num(140, 230).optional(),
   ageMin: num(14, 60).optional().describe("Age = current calendar year minus birth year."),
   ageMax: num(14, 60).optional(),
-  market: z.boolean().optional().describe("true = only cards on the transfer market, false = only off-market."),
-  special: z.boolean().optional().describe("true = special (non-standard) cards only, false = standard cards only."),
+  market: z.boolean().optional().describe("Transfer-market flag. true = only cards currently on the market (buyable), false = only cards not on it. Omit = both."),
+  special: z.boolean().optional().describe("Card class. true = special cards only (any card type except 'normal': champion, dream star, classic, team of the year...), false = normal/standard cards only. Omit = both. For one specific special card type use `card` instead."),
   retired: z.boolean().optional().describe("Retired/removed cards are hidden by default. Pass true to include them."),
   minStats: z
     .object(Object.fromEntries(STAT_KEYS.map((k) => [k, num(0, 100).optional()])) as Record<(typeof STAT_KEYS)[number], z.ZodOptional<z.ZodCoercedNumber<unknown>>>)

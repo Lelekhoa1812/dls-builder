@@ -2,6 +2,7 @@ import "server-only";
 import { query } from "./db";
 import { cached } from "./cache";
 import { filtersKey, type PlayerFilters } from "@/lib/dls/filters";
+import { adaptersTo } from "@/lib/dls/formations";
 import type { PlayerDetail, PlayerRow, Review, Team, VersionSnapshot } from "@/lib/dls/types";
 
 export const LIST_COLUMNS = `id::int as id, display_name, name, fname, lname, pos, sec_pos, year, final_ovr, ovr_exact, card_type,
@@ -29,6 +30,13 @@ function buildWhere(f: PlayerFilters) {
     for (const t of terms) where.push(`search_text like ${p(`%${t.replace(/[%_]/g, "")}%`)}`);
   }
   if (f.pos.length) where.push(`(pos = any(${p(f.pos)}) )`);
+  if (f.secPos.length) where.push(`sec_pos = any(${p(f.secPos)})`);
+  if (f.canPlay.length) where.push(`(pos = any(${p(f.canPlay)}) or sec_pos = any(${p(f.canPlay)}))`);
+  if (f.adaptable.length) {
+    // Can adapt to the role: primary is a close neighbour, and it is not already their primary or secondary position.
+    const from = [...new Set(f.adaptable.flatMap(adaptersTo))];
+    where.push(from.length ? `(pos = any(${p(from)}) and pos <> all(${p(f.adaptable)}) and coalesce(sec_pos, '') <> all(${p(f.adaptable)}))` : "false");
+  }
   if (f.card.length) where.push(`card_type = any(${p(f.card)})`);
   if (f.team.length) where.push(`team_name = any(${p(f.team)})`);
   if (f.country.length) where.push(`country = any(${p(f.country)})`);

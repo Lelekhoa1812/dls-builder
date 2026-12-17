@@ -86,11 +86,14 @@ const GROUP: Record<string, "GK" | "DEF" | "MID" | "ATT"> = {
 export const positionGroup = (pos: string) => GROUP[pos] ?? "MID";
 
 /** Close-enough roles that a player can cover without a big drop. */
-const NEIGHBOURS: Record<string, string[]> = {
+export const NEIGHBOURS: Record<string, string[]> = {
   LB: ["LWB", "LM", "CB"], RB: ["RWB", "RM", "CB"], LWB: ["LB", "LM"], RWB: ["RB", "RM"], CB: ["DM", "LB", "RB"],
   DM: ["CM", "CB"], CM: ["DM", "AM"], AM: ["CM", "SS"], LM: ["LW", "LB", "LWB", "CM"], RM: ["RW", "RB", "RWB", "CM"],
   LW: ["LM", "SS", "CF"], RW: ["RM", "SS", "CF"], SS: ["CF", "AM"], CF: ["SS"],
 };
+
+/** Primary positions whose players can "adapt" to `role` (a close neighbour), e.g. adaptersTo("RB") includes RWB, RM, CB. */
+export const adaptersTo = (role: string): string[] => role === "GK" ? [] : Object.entries(NEIGHBOURS).filter(([pos, n]) => pos !== role && n.includes(role)).map(([pos]) => pos);
 
 export type Fit = "natural" | "secondary" | "adapted" | "out";
 export function slotFit(role: string, pos: string, secPos?: string | null): Fit {
