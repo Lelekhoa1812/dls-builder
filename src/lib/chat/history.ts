@@ -100,13 +100,19 @@ export const RETRY_MARK = "[retry]";
 export const CONTINUE_MARK = "[continue]";
 export const CONTINUE_TEXT = `${CONTINUE_MARK} You stopped before finishing. If the request still needs changes, make them now with the tools, then give the final answer. If it is finished, reply with the final answer only and no tool calls.`;
 /** Messages the app sends to the model on its own, not typed by the user. */
-export const hiddenUserText = (t: string) => [STATE_MARK, SUMMARY_MARK, RETRY_MARK, CONTINUE_MARK].some((h) => t.startsWith(h));
+export const hiddenUserText = (t: string) => [STATE_MARK, SUMMARY_MARK, RETRY_MARK, CONTINUE_MARK, STEER_READONLY_MARK].some((h) => t.startsWith(h));
 /** True when a reply ends on a step it announced but did not take ("Let me check the bench.", "Here is the summary:"). */
 export function looksUnfinished(text: string): boolean {
   const t = text.replace(/\s+/g, " ").trim().slice(-240);
   if (!t) return false;
   return /:$|(\.\.\.|…)$/.test(t) || /\b(let me|let's|i'll now|i will now|now i'll|next i'll|next, i'll|i need to (check|verify|find|search|look))\b[^.!?:]*[.!?:]?$/i.test(t);
 }
+/** Hidden part added to a steer that tells the assistant to stop acting: answer in text only this turn. */
+export const STEER_READONLY_MARK = "[steer-readonly]";
+export const STEER_READONLY_TEXT = `${STEER_READONLY_MARK} The user steered you to stop acting. Answer in text only: make no builder changes this turn.`;
+/** True when a steer reads as "stop / only tell me / don't change" rather than a new instruction to act. */
+export const isReadonlySteer = (t: string) =>
+  /\b(stop|only|just (tell|say|give|show|answer)|don'?t|do not|no changes?|without changing|keep (it|the squad|everything|the best))\b/i.test(t);
 /** True when no tool is mid-flight, so the run can be stopped without leaving a call with no result. */
 export function safeToSteer(messages: UIMessage[]): boolean {
   const last = messages.at(-1);

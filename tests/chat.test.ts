@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { UIMessage } from "ai";
 import { rankCandidates, resolveOne, type Candidate } from "../src/lib/chat/match";
-import { safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, looksUnfinished, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
+import { isReadonlySteer, safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, looksUnfinished, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
 import { trimToolResults } from "../src/lib/chat/context";
 import { assessFormation, describeFormation } from "../src/lib/chat/formation-info";
 import { INSTRUCTIONS } from "../src/lib/chat/prompt";
@@ -234,4 +234,11 @@ test("safeToSteer waits while a tool call is in flight", () => {
   assert.equal(safeToSteer([asst([{ type: "tool-build_squad", toolCallId: "t", state: "input-available", input: {} }])]), false);
   assert.equal(safeToSteer([asst([{ type: "tool-build_squad", toolCallId: "t", state: "output-available", input: {}, output: {} }, { type: "text", text: "Done" }])]), true);
   assert.equal(safeToSteer([]), true);
+});
+
+test("a steer that says stop or just tell me is read-only; a new instruction is not", () => {
+  assert.equal(isReadonlySteer("Steer: stop testing formations. Keep the best one and tell me the weakest link."), true);
+  assert.equal(isReadonlySteer("just tell me the weakest link in one line"), true);
+  assert.equal(isReadonlySteer("Also swap the left back for a younger one"), false);
+  assert.equal(isReadonlySteer("Make the RW faster"), false);
 });

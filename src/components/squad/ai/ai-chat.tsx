@@ -4,7 +4,7 @@ import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIs
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
-import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, leakedToolCall, safeToSteer, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, STEER_READONLY_TEXT, isReadonlySteer, leakedToolCall, safeToSteer, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { MessageView } from "./message-view";
@@ -179,7 +179,9 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
       setSteer(null);
       clearError();
       stick.current = true;
-      void sendMessage({ role: "user", parts: [{ type: "text", text: text.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
+      // "Stop / just tell me" steers answer in text only; anything else is a normal instruction the assistant can act on.
+      const readonly = isReadonlySteer(text) ? [{ type: "text" as const, text: STEER_READONLY_TEXT }] : [];
+      void sendMessage({ role: "user", parts: [{ type: "text", text: text.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }, ...readonly] });
     }
   }, [messages, status, pending, stop, sendMessage, clearError]);
 

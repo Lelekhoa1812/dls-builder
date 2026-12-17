@@ -2,7 +2,7 @@ import { ToolLoopAgent, type ModelMessage, createAgentUIStreamResponse, isStepCo
 import { z } from "zod";
 import { INSTRUCTIONS } from "@/lib/chat/prompt";
 import { trimToolResults } from "@/lib/chat/context";
-import { hiddenUserText } from "@/lib/chat/history";
+import { STEER_READONLY_MARK, hiddenUserText } from "@/lib/chat/history";
 import { FREEROUTER_MODEL, chatConfigured, getChatModel } from "@/lib/chat/model";
 import { squadSnapshotSchema } from "@/lib/chat/schemas";
 import { clientToolDefs, createServerTools, hydrateSquad } from "@/lib/chat/server-tools";
@@ -56,6 +56,8 @@ export async function POST(req: Request) {
 
   const lastUserIdx = messages.map((m) => m.role).lastIndexOf("user");
   const lastUser = messages[lastUserIdx];
+  // A steer that says stop / just tell me: no builder edits this turn, text only.
+  const steerReadonly = lastUser.parts.some((p) => p.type === "text" && p.text.startsWith(STEER_READONLY_MARK));
   if (!lastUser) return json("No message to answer.", 400, "bad_request");
   // The client appends a hidden builder-state block to every user message; what the user actually typed excludes it.
   const typed = lastUser.parts.map((p) => (p.type === "text" && !hiddenUserText(p.text) ? p.text : "")).join(" ").trim();
@@ -72,7 +74,7 @@ export async function POST(req: Request) {
     prepareStep: ({ messages, stepNumber }) => {
       const trimmed = trimToolResults(messages);
       // Loop guard: after repeated identical calls, or near the step budget, make the model answer instead of calling more tools.
-      const wrapUp = isRepeating(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2 || Date.now() - startedAt > SOFT_DEADLINE_MS;
+      const wrapUp = steerReadonly || isRepeating(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2 || Date.now() - startedAt > SOFT_DEADLINE_MS;
       // Once a build landed this turn, searching again only burns steps: leave edit tools, questions and the summary.
       const built = builtThisTurn(messages);
       // ask_user once per request: after the answer, the model acts on it instead of asking again.
