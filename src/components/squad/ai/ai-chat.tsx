@@ -16,7 +16,7 @@ const SUGGESTIONS = [
   "Explain exactly how the team and name filters match",
   "Which formation suits my current squad best?",
 ];
-const MAX_AUTO_TOOL_CALLS = 36;
+const MAX_AUTO_TOOL_CALLS = 200;
 
 // The request body is built at send time from this bridge, so it always carries the live squad, including on automatic follow-up rounds.
 const bridge: { controller: BuilderController | null } = { controller: null };

@@ -10,10 +10,12 @@ import { clientFingerprint, limit } from "@/lib/server/ratelimit";
 export const maxDuration = 300;
 
 /** Hard bounds on one conversation, enforced here so a stuck client or model can never run away. */
-const MAX_MESSAGES = 60;
+const MAX_MESSAGES = 200;
 const MAX_TEXT = 2000;
-const MAX_STEPS_PER_REQUEST = 16;
-const MAX_TOOL_PARTS_PER_TURN = 40;
+const MAX_STEPS_PER_REQUEST = 60;
+const MAX_TOOL_PARTS_PER_TURN = 200;
+/** Stop starting new tool steps this long into a request so the answer still streams before the platform limit. */
+const SOFT_DEADLINE_MS = 255_000;
 
 const bodySchema = z.object({
   messages: z.array(z.unknown()).min(1).max(MAX_MESSAGES),
@@ -25,7 +27,7 @@ const json = (error: string, status: number, code: string) => Response.json({ er
 export async function POST(req: Request) {
   if (!chatConfigured()) return json("The assistant isn't configured on this server yet.", 503, "not_configured");
   const fp = await clientFingerprint(req);
-  const rl = await limit("chat", fp.ip, 24);
+  const rl = await limit("chat", fp.ip, 90);
   if (!rl.success) return json("You're sending messages very quickly. Give it a moment and try again.", 429, "rate_limited");
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
@@ -51,6 +53,7 @@ export async function POST(req: Request) {
   const toolPartsThisTurn = messages.slice(lastUserIdx + 1).reduce((n, m) => n + m.parts.filter((p) => p.type.startsWith("tool-")).length, 0);
   if (toolPartsThisTurn > MAX_TOOL_PARTS_PER_TURN) return json("That took more steps than I allow for one request. Try a narrower ask.", 422, "step_limit");
 
+  const startedAt = Date.now();
   const agent = new ToolLoopAgent({
     model: await getChatModel(),
     instructions: INSTRUCTIONS,
@@ -58,9 +61,11 @@ export async function POST(req: Request) {
     prepareStep: ({ messages, stepNumber }) => {
       const trimmed = trimToolResults(messages);
       // Loop guard: after repeated identical calls, or near the step budget, make the model answer instead of calling more tools.
-      const wrapUp = isRepeating(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2;
+      const wrapUp = isRepeating(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2 || Date.now() - startedAt > SOFT_DEADLINE_MS;
       // Once a build landed this turn, searching again only burns steps: leave edit tools, questions and the summary.
       const built = builtThisTurn(messages);
+      // A plain "I'm happy / thanks" should always close the mission: force that one call instead of hoping the model makes it.
+      if (stepNumber === 0 && isSatisfiedMessage(userText)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       return {
         ...(trimmed ? { messages: trimmed } : {}),
         ...(wrapUp ? { toolChoice: "none" as const } : built ? { activeTools: POST_BUILD_TOOLS as never } : {}),
@@ -74,14 +79,14 @@ export async function POST(req: Request) {
       console.info("chat step", { model: FREEROUTER_MODEL, in: u?.inputTokens, out: u?.outputTokens, cached: u?.inputTokenDetails?.cacheReadTokens });
     },
     temperature: 0.3,
-    maxOutputTokens: 1800,
+    maxOutputTokens: 4000,
   });
 
   return createAgentUIStreamResponse({
     agent,
     uiMessages: messages,
     abortSignal: req.signal,
-    timeout: { totalMs: 240_000 },
+    timeout: { totalMs: 290_000 },
     onError: (e) => {
       console.error("chat error", { model: FREEROUTER_MODEL, message: e instanceof Error ? e.message : String(e) });
       return friendlyError(e);
@@ -89,7 +94,14 @@ export async function POST(req: Request) {
   });
 }
 
-const POST_BUILD_TOOLS = ["apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot"];
+/** Short, positive sign-offs with no new request in them. */
+function isSatisfiedMessage(t: string) {
+  const x = t.trim();
+  if (x.length > 120 || /[?]|\b(but|however|change|more|also|instead|swap|add|remove|fix)\b/i.test(x)) return false;
+  return /^\W*(perfect|great|awesome|excellent|brilliant|thanks|thank you|cheers|looks good|all good|that'?s (all|great|perfect)|i'?m (happy|satisfied|done)|i am (happy|satisfied|done)|happy with|done)\b/i.test(x);
+}
+
+const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot"];
 
 /** True when build_squad or autofill_squad succeeded since the user's last message. */
 function builtThisTurn(messages: ModelMessage[]) {

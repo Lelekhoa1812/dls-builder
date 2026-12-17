@@ -49,7 +49,8 @@ export const filterFields = {
   ageMax: num(14, 60).optional(),
   market: z.boolean().optional().describe("Transfer-market flag. true = only cards currently on the market (buyable), false = only cards not on it. Omit = both."),
   special: z.boolean().optional().describe("Card class. true = special cards only (any card type except 'normal': champion, dream star, classic, team of the year...), false = normal/standard cards only. Omit = both. For one specific special card type use `card` instead."),
-  retired: z.boolean().optional().describe("Retired/removed cards are hidden by default. Pass true to include them."),
+  retired: z.boolean().optional().describe("Retired/removed cards are hidden by default. Pass true to include them ALONGSIDE current players."),
+  retiredOnly: z.boolean().optional().describe("true = ONLY retired legends / removed cards (use for \"retired legends\", \"icons\", \"old greats\")."),
   minStats: z
     .object(Object.fromEntries(STAT_KEYS.map((k) => [k, num(0, 100).optional()])) as Record<(typeof STAT_KEYS)[number], z.ZodOptional<z.ZodCoercedNumber<unknown>>>)
     .partial()
@@ -72,6 +73,16 @@ export const formationName = z.string().describe(`One of: ${FORMATION_NAMES.join
 
 export const serverToolInputs = {
   getPlayers: z.object({ ids: jsonish(z.array(z.coerce.number().int().positive()).min(1).max(10)) }),
+  webSearch: z.object({
+    query: z.string().min(3).max(300).describe("A public football / Dream League Soccer question or topic to look up on the web. Never include the user's personal details."),
+    numResults: z.coerce.number().int().min(1).max(8).optional().describe("Default 4."),
+    recentDays: z.coerce.number().int().min(1).max(3650).optional().describe("Only pages published in the last N days (for news, new cards, updates)."),
+  }),
+  findPlayers: z.object({
+    names: names.pipe(z.array(z.string().min(2).max(60)).min(1).max(30)).describe("Player names as the user typed them, up to 30 (e.g. ['Messi','Mbappe','Dani Alves']). Accent-insensitive substring match on the name, so give a surname or full name; a misspelling returns not found, then retry that one with a shorter fragment."),
+    perName: z.coerce.number().int().min(1).max(3).optional().describe("Best matches to return per name (default 1: the highest-rated card). Use 3 to see different cards of the same player."),
+    retired: z.boolean().optional().describe("Include retired legends (default true, since legends are usually asked for by name)."),
+  }),
   lookupNames: z.object({
     kind: z.enum(["team", "country", "card"]),
     query: z.string().max(60).describe("What the user said, e.g. 'man utd', 'ivory coast', 'dream star'."),
@@ -98,6 +109,7 @@ export const serverToolInputs = {
     formation: formationName.optional().describe("Default: the formation currently in the builder."),
     ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
     benchSize: num(0, 8).optional(),
+    maxFit: z.enum(["natural", "secondary", "adapted"]).optional().describe("How far from a player's listed position the planner may go to fill a role. natural = only primary positions; secondary = also a listed second position; adapted (default) = also close neighbour positions. Always tries the closer fits first. Tighten it when the user wants everyone in their real position, loosen it to lift the rating."),
     roleFilters: z
       .array(
         z.object({
@@ -130,7 +142,10 @@ export const clientToolInputs = {
     replace: z.boolean().optional().describe("true = start from an empty squad first. Default false: merge into the current squad."),
   }),
   buildSquad: serverToolInputs.planLineup,
-  setFormation: z.object({ formation: formationName }),
+  setFormation: z.object({
+    formation: z.string().describe(`One of: ${FORMATION_NAMES.join(", ")}, or "auto" to pick whichever formation best fits the players already in the squad.`),
+    keepPlayers: z.boolean().optional().describe("Default true: re-seat the current players into the best slots of the new formation (anyone left over goes to the bench). false = only change the shape and leave players in their slot numbers."),
+  }),
   removePlayers: z.object({
     slots: z.array(z.coerce.number().int().min(0).max(10)).optional(),
     playerIds: z.array(z.coerce.number().int().positive()).optional(),
@@ -169,8 +184,8 @@ export const clientToolInputs = {
       .max(4)),
   }),
   updateMission: z.object({
-    goal: z.string().max(240).describe("The user's overall objective in one sentence, e.g. 'Fast 4-3-3 of Premier League players, 85+ OVR, under 26'."),
-    criteria: z.array(z.string().max(120)).max(8).describe("Concrete, checkable success criteria you will evaluate against."),
+    goal: z.string().max(240).optional().describe("The user's overall objective in one sentence, e.g. 'Fast 4-3-3 of Premier League players, 85+ OVR, under 26'. Optional when only the status changes."),
+    criteria: z.array(z.string().max(120)).max(8).optional().describe("Concrete, checkable success criteria you will evaluate against. Optional when only the status changes."),
     status: z.enum(["active", "needs_user", "satisfied"]).describe("active = still working; needs_user = waiting for the user's call; satisfied = the user confirmed they are happy."),
     notes: z.string().max(400).optional().describe("Decisions made, preferences learned, what to do next."),
   }),

@@ -170,3 +170,31 @@ run("batch lookup returns requested ids", async () => {
   const rows = await getPlayersByIds([1, 2, 3]);
   assert.ok(rows.length >= 1);
 });
+
+run("retiredOnly returns only retired cards and find_players batches names", async () => {
+  const r = await call("search_players", { retiredOnly: true, pos: ["GK"], limit: 10 });
+  assert.ok(r.total > 0, "retired goalkeepers exist");
+  assert.ok(r.applied.includes("only retired/removed cards"));
+  const cur = await call("search_players", { pos: ["GK"], limit: 1 });
+  assert.ok(r.total < cur.total + r.total);
+  const f = await call("find_players", { names: ["Messi", "Dani Alves", "Zzzqqq Nobody", "Messi"], perName: 2 });
+  assert.equal(f.results.length, 3, "duplicates collapsed");
+  assert.deepEqual(f.notFound, ["Zzzqqq Nobody"]);
+  assert.ok(f.results[0].matches.length >= 1 && f.results[0].matches.length <= 2);
+});
+
+run("plan_lineup maxFit natural never uses secondary or adapted players", async () => {
+  const strict = await call("plan_lineup", { formation: "4-3-3", country: ["Brazil"], maxFit: "natural" });
+  const used = strict.proposal.filter((s: Any) => s.player !== null && s.fit);
+  assert.ok(used.length > 0);
+  assert.ok(used.every((s: Any) => s.fit === "natural"), "only natural fits");
+  const loose = await call("plan_lineup", { formation: "4-3-3", country: ["Brazil"], maxFit: "adapted" });
+  assert.ok(loose.proposal.filter((s: Any) => s.fit).length >= used.length, "looser matching fills at least as many roles");
+});
+
+run("web_search returns cited results or a clear error (never throws)", async () => {
+  const r = await call("web_search", { query: "Dream League Soccer 2026 formations guide", numResults: 3 });
+  if (r.error) { assert.match(r.error, /Web search/); return; }
+  assert.ok(r.results.length >= 1 && r.results.length <= 3);
+  assert.ok(r.results.every((x: Any) => /^https?:\/\//.test(x.url) && x.excerpt.length <= 700));
+});

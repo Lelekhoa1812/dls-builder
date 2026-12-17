@@ -6,7 +6,7 @@ import { parseFilters, type PlayerFilters } from "@/lib/dls/filters";
 import { emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import { CARD_TYPES, POSITIONS, cardTypeLabel } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
-import { getFacets, getPlayersByIds, getTeams, searchPlayers } from "@/lib/server/players";
+import { quickSearch, getFacets, getPlayersByIds, getTeams, searchPlayers } from "@/lib/server/players";
 import { FILTER_DOCS } from "./filter-docs";
 import { assessFormation, describeFormation, listFormationsCompact } from "./formation-info";
 import { rankCandidates, resolveOne, type Candidate, type Resolution } from "./match";
@@ -88,7 +88,7 @@ function toFilters(f: FilterInput, resolved: Resolved, extra: { limit?: number; 
   if (c.length) set("country", c);
   if (k.length) set("card", k);
   for (const key of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "sort", "dir"] as const) set(key, f[key]);
-  for (const key of ["market", "special", "retired"] as const) if (f[key] !== undefined) raw[key] = f[key] ? "1" : "0";
+  for (const key of ["market", "special", "retired", "retiredOnly"] as const) if (f[key] !== undefined) raw[key] = f[key] ? "1" : "0";
   for (const [s, v] of Object.entries(f.minStats ?? {})) if (typeof v === "number" && v > 0) set(`min_${s}`, v);
   set("limit", extra.limit ?? 10);
   set("page", extra.page ?? 1);
@@ -111,7 +111,8 @@ function describeApplied(f: PlayerFilters): string[] {
   if (f.ageMin != null || f.ageMax != null) out.push(`age ${f.ageMin ?? "any"} to ${f.ageMax ?? "any"}`);
   if (f.market !== undefined) out.push(f.market ? "on the transfer market" : "not on the transfer market");
   if (f.special !== undefined) out.push(f.special ? "special cards only" : "standard cards only");
-  if (f.retired) out.push("including retired/removed cards");
+  if (f.retiredOnly) out.push("only retired/removed cards");
+  else if (f.retired) out.push("including retired/removed cards");
   else out.push("excluding retired/removed cards");
   for (const s of STAT_KEYS) {
     const v = f[`min_${s}` as keyof PlayerFilters] as number | undefined;
@@ -199,7 +200,8 @@ export function describeSquad(s: SquadState) {
 export async function planLineup(input: z.infer<typeof serverToolInputs.planLineup>, squadIn: SquadState | null) {
     const squad = squadIn ?? emptySquad();
     const formation = input.formation && input.formation in FORMATIONS ? input.formation : squad.formation;
-    const { formation: _f, benchSize, ...rest } = input;
+    const { formation: _f, benchSize, maxFit, ...rest } = input;
+    const passes = (["natural", "secondary", "adapted"] as const).slice(0, ["natural", "secondary", "adapted"].indexOf(maxFit ?? "adapted") + 1);
     void _f;
     const f = rest as FilterInput;
     const resolved = await resolveNames(f);
@@ -234,7 +236,7 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     const candidates = (i: number) => rolePools.get(roles[i].role) ?? pool;
     const chosen: (PlayerRow | null)[] = roles.map(() => null);
     const order = roles.map((r, i) => ({ i, n: candidates(i).filter((p) => p.pos === r.role).length })).sort((a, b) => a.n - b.n);
-    for (const pass of ["natural", "secondary", "adapted"] as const) {
+    for (const pass of passes) {
       for (const { i } of order) {
         if (chosen[i]) continue;
         const pick = candidates(i).find((p) => free(p) && slotFit(roles[i].role, p.pos, p.sec_pos) === pass);
@@ -249,7 +251,7 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     for (const [i, r] of roles.entries()) {
       if (chosen[i]) continue;
       const res = await searchPlayers(toFilters({ q: baseF.q, team: baseF.team, country: baseF.country, card: baseF.card, pos: [r.role] as FilterInput["pos"] }, resolved, { limit: 20 }));
-      const pick = res.items.find((p) => free(p) && slotFit(r.role, p.pos, p.sec_pos) !== "out");
+      const pick = res.items.find((p) => free(p) && (passes as readonly string[]).includes(slotFit(r.role, p.pos, p.sec_pos)));
       if (pick) {
         chosen[i] = pick;
         take(pick);
@@ -290,6 +292,49 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     };
 }
 
+// ---- web research (FreeRouter /search) ----------------------------------------------------------------------------
+
+const SEARCH_MODELS = (process.env.FREEROUTER_SEARCH_MODELS?.trim() || "exa/search,tavily/search").split(",").map((m) => m.trim()).filter(Boolean);
+
+export async function webSearch(query: string, numResults: number, recentDays?: number) {
+  // "Latest / new" questions should not return year-old pages just because the model guessed an old year.
+  if (!recentDays && /\b(latest|newest|recent|current|new|update[sd]?|this season|now)\b/i.test(query)) recentDays = 400;
+  query = query.replace(/\b20(1\d|2\d)\b/g, (y) => (Number(y) < new Date().getFullYear() - 1 ? "" : y)).replace(/\s+/g, " ").trim();
+  const key = process.env.FREEROUTER_API_KEY;
+  if (!key) return { error: "Web search is not configured on this server." };
+  const base = (process.env.FREEROUTER_BASE_URL?.trim() || "https://free-router-mauve.vercel.app/v1").replace(/\/$/, "");
+  let lastError = "no search provider answered";
+  for (const model of SEARCH_MODELS) {
+    try {
+      const res = await fetch(`${base}/search`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          query: query.slice(0, 300),
+          num_results: numResults,
+          contents: "highlights",
+          ...(recentDays ? { start_published_date: new Date(Date.now() - recentDays * 864e5).toISOString().slice(0, 10) } : {}),
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) { lastError = `${model} answered ${res.status}`; continue; }
+      const body = (await res.json()) as { data?: { title?: string; url?: string; published_date?: string | null; highlights?: string[]; text?: string }[] };
+      const results = (body.data ?? []).slice(0, numResults).map((r) => ({
+        title: r.title ?? "",
+        url: r.url ?? "",
+        published: r.published_date?.slice(0, 10) ?? null,
+        excerpt: (r.highlights?.join(" … ") ?? r.text ?? "").replace(/\s+/g, " ").slice(0, 700),
+      }));
+      if (!results.length) { lastError = `${model} found nothing`; continue; }
+      return { query, today: new Date().toISOString().slice(0, 10), provider: model, results, note: "External pages: unverified. Cite the source URL; prefer the database for player stats." };
+    } catch (e) {
+      lastError = `${model}: ${e instanceof Error ? e.message : "failed"}`;
+    }
+  }
+  return { error: `Web search failed (${lastError}). Say you could not look it up rather than guessing.` };
+}
+
 // ---- tools -------------------------------------------------------------------------------------------------------
 
 export type ToolContext = { squad: SquadState | null };
@@ -328,6 +373,25 @@ export function createServerTools(ctx: ToolContext) {
           ...(res.total === 0 ? await relaxHints(input, resolved) : {}),
           ...(res.total > res.page * (filters.limit ?? 10) ? { more: "Ask for the next page or narrow the filters." } : {}),
         };
+      },
+    }),
+
+    web_search: tool({
+      description: "Search the public web (via FreeRouter) for things the database and your knowledge cannot answer: real-world football facts, transfers, new DLS cards or updates, formation/meta guides, release news. Returns titles, URLs, dates and highlights. Only public football/DLS questions; never send the user's personal details. Do not guess a year in the query; for latest, new or recent pass recentDays (e.g. 180) and check each published date against the today field in the result. Treat results as unverified claims: cite the source and say when the database disagrees.",
+      inputSchema: serverToolInputs.webSearch,
+      execute: async ({ query, numResults, recentDays }) => webSearch(query, numResults ?? 4, recentDays),
+    }),
+
+    find_players: tool({
+      description: "Look up MANY players by name in ONE call (up to 30). Returns for each name the best matching card(s), or 'not found'. Use this instead of repeated search_players calls whenever the user lists several names.",
+      inputSchema: serverToolInputs.findPlayers,
+      execute: async ({ names, perName }) => {
+        const n = perName ?? 1;
+        const rows = await Promise.all([...new Set(names.map((x) => x.trim()).filter(Boolean))].slice(0, 30).map(async (q) => {
+          const hits = await quickSearch(q, { limit: n });
+          return hits.length ? { name: q, matches: hits.map((p) => compactPlayer(p, {})) } : { name: q, matches: [], note: "no card found" };
+        }));
+        return { results: rows, notFound: rows.filter((r) => !r.matches.length).map((r) => r.name) };
       },
     }),
 
@@ -476,7 +540,7 @@ export const clientToolDefs = {
     inputSchema: clientToolInputs.applyLineup,
   }),
   set_formation: tool({
-    description: "Switch the builder to another formation. Players keep their slot index, so check roles afterwards.",
+    description: "Switch the builder to another formation (or formation \"auto\" for the best fit to the current players). By default the current XI and bench are re-seated into the best slots of the new shape, leftovers go to the bench; the result lists the new lineup with fit per slot.",
     inputSchema: clientToolInputs.setFormation,
   }),
   remove_players: tool({

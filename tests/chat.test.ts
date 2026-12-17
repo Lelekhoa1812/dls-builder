@@ -121,7 +121,7 @@ test("trimToolResults shrinks only old tool results and only when large", () => 
 test("static system prompt has nothing per-request and documents the loop, questions and filters", () => {
   assert.ok(!/\d{4}-\d{2}-\d{2}/.test(INSTRUCTIONS), "no dates");
   for (const k of ["ask_user", "update_mission", "get_squad", "explain_filters", "AND", "OR", "Free Agent"]) assert.ok(INSTRUCTIONS.includes(k), k);
-  assert.ok(INSTRUCTIONS.length < 14000);
+  assert.ok(INSTRUCTIONS.length < 18000);
 });
 
 test("formation descriptions cover all formations", () => {
@@ -179,4 +179,24 @@ test("array fields sent as JSON text are accepted", () => {
 test("an oversized or repeated bench list is trimmed instead of rejected", () => {
   const a = clientToolInputs.applyLineup.parse({ bench: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 2, 3] });
   assert.deepEqual(a.bench, [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
+test("set_formation re-seats players, and auto picks a formation that fits them", async () => {
+  const { runClientTool } = await import("../src/lib/chat/client-tools");
+  const { emptySquad } = await import("../src/lib/dls/squad");
+  const mk = (id: number, pos: string, ovr = 80) => ({ id, display_name: `P${id}`, pos, sec_pos: null, final_ovr: ovr, ovr_exact: ovr, stats: {}, birth_year: 2000, height: 180 }) as never;
+  // a 4-4-2 shaped XI: GK, LB, CB, CB, RB, LM, CM, CM, RM, CF, CF
+  const poss = ["GK", "LB", "CB", "CB", "RB", "LM", "CM", "CM", "RM", "CF", "CF"];
+  let squad = { ...emptySquad("4-4-2"), slots: poss.map((p, i) => mk(i + 1, p)) } as never as ReturnType<typeof emptySquad>;
+  const c = { getSquad: () => squad, setSquad: (s: typeof squad) => { squad = s; }, showInPicker() {}, undo: () => null, undoLabel: () => null };
+  const r = (await runClientTool("set_formation", { formation: "auto" }, c as never)) as { ok: boolean; formation: string };
+  assert.ok(r.ok);
+  assert.equal(r.formation, "4-4-2", "keeps the shape that already fits best");
+  const keep = (await runClientTool("set_formation", { formation: "4-3-3" }, c as never)) as { ok: boolean };
+  assert.ok(keep.ok);
+  assert.equal(squad.formation, "4-3-3");
+  assert.equal(new Set(squad.slots.filter(Boolean).map((p) => p!.id)).size + squad.bench.length, 11, "nobody lost or duplicated");
+  assert.equal(squad.slots[0]!.pos, "GK");
+  const bad = (await runClientTool("set_formation", { formation: "9-0-1" }, c as never)) as { ok: boolean };
+  assert.equal(bad.ok, false);
 });

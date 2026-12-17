@@ -38,6 +38,7 @@ export const playerFilterSchema = z.object({
   ageMax: int(14, 60),
   market: bool,
   retired: bool,
+  retiredOnly: bool,
   special: bool,
   ...statMins,
   sort: z.enum(SORTS).optional().catch(undefined),

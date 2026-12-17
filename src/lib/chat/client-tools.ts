@@ -1,8 +1,9 @@
 import { FORMATIONS, FORMATION_NAMES, slotFit } from "@/lib/dls/formations";
+import { assessFormation } from "./formation-info";
 import { BENCH_SIZE, emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import type { PlayerRow } from "@/lib/dls/types";
 import { clientToolInputs, type SquadSnapshot } from "./schemas";
-import { saveMission } from "./mission";
+import { loadMission, saveMission } from "./mission";
 
 /** What the chat needs from the squad builder. The builder implements this against its own state. */
 export type BuilderController = {
@@ -107,11 +108,30 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
       return { ok: true, ...(missing.length ? { missingIds: missing } : {}), ...(notes.length ? { warnings: notes } : {}), squad: summarise(s) };
     }
     case "set_formation": {
-      const { formation } = clientToolInputs.setFormation.parse(rawInput);
+      const { formation: asked, keepPlayers } = clientToolInputs.setFormation.parse(rawInput);
+      const cur = c.getSquad();
+      const have = [...cur.slots.filter((p): p is PlayerRow => !!p), ...cur.bench];
+      let formation = asked;
+      let auto: { formation: string; counts: unknown }[] | undefined;
+      if (asked.toLowerCase() === "auto") {
+        if (!have.length) return { ok: false, error: "The squad is empty, so there is nothing to fit a formation to. Ask for a formation by name or build a squad first." };
+        const ranked = FORMATION_NAMES.map((f) => assessFormation(f, have)).sort((a, b) => b.score - a.score || Number(b.formation === cur.formation) - Number(a.formation === cur.formation));
+        formation = ranked[0].formation;
+        auto = ranked.slice(0, 3).map((r) => ({ formation: r.formation, counts: r.counts }));
+      }
       if (!(formation in FORMATIONS)) return { ok: false, error: `Unknown formation "${formation}"`, available: FORMATION_NAMES };
-      const s = { ...c.getSquad(), formation };
+      let s: SquadState = { ...cur, formation };
+      if (keepPlayers !== false && have.length) {
+        const a = assessFormation(formation, have);
+        const byId = new Map(have.map((p) => [p.id, p]));
+        const slots: (PlayerRow | null)[] = Array(11).fill(null);
+        for (const x of a.placed) slots[x.slot] = byId.get(x.playerId) ?? null;
+        const placedIds = new Set(a.placed.map((x) => x.playerId));
+        const bench = have.filter((p) => !placedIds.has(p.id)).slice(0, BENCH_SIZE);
+        s = { ...cur, formation, slots, bench };
+      }
       c.setSquad(s, `Formation ${formation}`);
-      return { ok: true, squad: summarise(s) };
+      return { ok: true, formation, ...(auto ? { pickedAutomatically: true, topCandidates: auto } : {}), squad: summarise(s) };
     }
     case "remove_players": {
       const input = clientToolInputs.removePlayers.parse(rawInput);
@@ -186,9 +206,11 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
     }
     case "update_mission": {
       const m = clientToolInputs.updateMission.parse(rawInput);
-      saveMission({ ...m, updatedAt: Date.now() });
+      const prev = loadMission();
+      const next = { goal: m.goal ?? prev?.goal ?? "Build the best squad", criteria: m.criteria ?? prev?.criteria ?? [], status: m.status, notes: m.notes ?? prev?.notes, updatedAt: Date.now() };
+      saveMission(next);
       window.dispatchEvent(new Event("dls:mission"));
-      return { ok: true, mission: m };
+      return { ok: true, mission: next };
     }
     case "rename_squad": {
       const { name: n } = clientToolInputs.renameSquad.parse(rawInput);

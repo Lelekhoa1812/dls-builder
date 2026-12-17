@@ -49,7 +49,8 @@ function buildWhere(f: PlayerFilters) {
   if (f.ageMin != null) where.push(`birth_year <= ${p(year - f.ageMin)}`);
   if (f.ageMax != null) where.push(`birth_year >= ${p(year - f.ageMax)}`);
   if (f.market !== undefined) where.push(`coalesce(on_market, false) = ${p(f.market)}`);
-  if (f.retired === false || f.retired === undefined) where.push("not retired");
+  if (f.retiredOnly) where.push("retired");
+  else if (f.retired === false || f.retired === undefined) where.push("not retired");
   if (f.special === true) where.push("card_type <> 'normal'");
   if (f.special === false) where.push("card_type = 'normal'");
   for (const s of ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const) {

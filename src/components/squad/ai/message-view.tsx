@@ -85,6 +85,8 @@ type Player = { id: number; name: string; pos: string; ovr: number; team?: strin
 const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i: Record<string, unknown>) => string }> = {
   search_players: { run: "Searching players", done: (o) => (o.problem ? "Couldn't match a name" : `Found ${Number(o.total ?? 0).toLocaleString("en-AU")} ${o.total === 1 ? "player" : "players"}`) },
   get_players: { run: "Looking up players", done: (o) => `Looked up ${(o.players as unknown[] | undefined)?.length ?? 0} players` },
+  web_search: { run: "Searching the web", done: (o) => o.error ? "Web search unavailable" : `Found ${(o.results as unknown[] | undefined)?.length ?? 0} web results` },
+  find_players: { run: "Looking up players", done: (o) => `Looked up ${(o.results as unknown[] | undefined)?.length ?? 0} names` },
   lookup_names: { run: "Matching a name", done: (o) => `Matched “${(o.resolution as { input?: string } | undefined)?.input ?? ""}”` },
   list_teams: { run: "Listing teams", done: (o) => `Listed ${o.count ?? 0} teams` },
   explain_filters: { run: "Checking how filters match", done: () => "Checked how filters match" },
