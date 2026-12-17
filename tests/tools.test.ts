@@ -1,0 +1,108 @@
+import "dotenv/config";
+import assert from "node:assert/strict";
+import { before, test } from "node:test";
+import { createServerTools, hydrateSquad } from "../src/lib/chat/server-tools";
+import { getPlayersByIds, searchPlayers } from "../src/lib/server/players";
+import { parseFilters } from "../src/lib/dls/filters";
+
+const run = process.env.DATABASE_URL ? test : test.skip;
+const opts = { toolCallId: "t", messages: [] } as never;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+let tools: ReturnType<typeof createServerTools>;
+const call = async (name: keyof typeof tools, input: unknown): Promise<Any> => (tools[name] as Any).execute(input, opts);
+
+before(async () => {
+  if (!process.env.DATABASE_URL) return;
+  const top = await searchPlayers(parseFilters({ pos: "GK,CB,LB,RB,CM,CM,LW,CF,RW", limit: "40" }));
+  const by = (pos: string) => top.items.find((p) => p.pos === pos)!;
+  const squad = await hydrateSquad({ name: "T", formation: "4-3-3", slots: [by("GK"), by("CB"), by("CB"), by("LB"), by("RB"), by("CM"), by("LW"), by("CF"), by("RW")].map((p) => p?.id ?? null).concat([null, null] as never[]).slice(0, 11), bench: [] });
+  tools = createServerTools({ squad });
+});
+
+run("search resolves club nicknames and reports how it matched", async () => {
+  const r = await call("search_players", { team: ["real madrid"], sort: "ovr", limit: 5 });
+  assert.ok(r.total > 5, "Real Madrid has players");
+  assert.ok(r.players.every((p: Any) => p.team === "R Madrid"));
+  assert.deepEqual(r.resolved.map((x: Any) => x.matched), ["R Madrid"]);
+  assert.ok(r.applied.some((a: string) => a.includes("R Madrid")));
+  assert.ok(r.players[0].ovr >= r.players[4].ovr, "sorted by ovr desc");
+});
+
+run("stat filters and stat sort are honoured and surfaced", async () => {
+  const r = await call("search_players", { pos: ["LW", "RW"], minStats: { spe: 90 }, sort: "spe", limit: 8 });
+  assert.ok(r.total > 0);
+  for (const p of r.players) {
+    assert.ok(["LW", "RW"].includes(p.pos));
+    assert.ok(p.spe >= 90, `spe ${p.spe}`);
+  }
+  const speeds = r.players.map((p: Any) => p.spe);
+  assert.deepEqual(speeds, [...speeds].sort((a: number, b: number) => b - a));
+  assert.ok(r.applied.some((a: string) => a.startsWith("SPE at least 90")));
+});
+
+run("name search is accent-insensitive and AND across words", async () => {
+  const a = await call("search_players", { q: "odegaard", limit: 3 });
+  assert.ok(a.total >= 1 && a.players[0].name.toLowerCase().includes("degaard"));
+  const b = await call("search_players", { q: "odegaard martin", limit: 3 });
+  assert.ok(b.total >= 1);
+  const c = await call("search_players", { q: "odegaard zzzzqq", limit: 3 });
+  assert.equal(c.total, 0);
+});
+
+run("impossible combinations explain themselves with relax hints", async () => {
+  const r = await call("search_players", { pos: ["GK"], minStats: { spe: 99 }, ovrMin: 80 });
+  assert.equal(r.total, 0);
+  assert.ok(Array.isArray(r.relax) && r.relax.length > 0, "relax suggestions present");
+  assert.ok(r.relax.every((x: Any) => x.total > 0));
+  const hopeless = await call("search_players", { pos: ["GK"], minStats: { spe: 99, sho: 99 }, ovrMin: 99, ageMax: 15 });
+  assert.equal(hopeless.total, 0);
+  assert.ok(hopeless.relaxTip || hopeless.relax?.length);
+});
+
+run("unmatched names stop the search and offer alternatives", async () => {
+  const r = await call("search_players", { team: ["qwertyuiop"] });
+  assert.equal(r.total, 0);
+  assert.match(r.problem, /Could not match/);
+});
+
+run("country, card, age, height and market filters combine", async () => {
+  const r = await call("search_players", { country: ["brazil"], card: ["Dream Star 26"], ageMax: 40, heightMin: 150, special: true, limit: 5 });
+  assert.ok(r.applied.some((a: string) => a.includes("Brazil")));
+  assert.ok(r.applied.some((a: string) => a.includes("dreamstar26")));
+  for (const p of r.players) assert.equal(p.country, "Brazil");
+});
+
+run("lookup, formations, squad, ranking and slot suggestions work end to end", async () => {
+  const l = await call("lookup_names", { kind: "team", query: "man utd" });
+  assert.equal(l.resolution.value, "Manchester U");
+  const f = await call("get_formation", { name: "4-3-3" });
+  assert.equal(f.slots.length, 11);
+  const bad = await call("get_formation", { name: "9-9-9" });
+  assert.ok(bad.error);
+  const lf = await call("list_formations", {});
+  assert.equal(lf.tabs.length, 8);
+  const sq = await call("get_squad", {});
+  assert.equal(sq.formation, "4-3-3");
+  assert.ok(sq.filled >= 8 && sq.ratings.overall > 60);
+  assert.ok(sq.emptySlots.length >= 1);
+  const rk = await call("rank_formations", { top: 3 });
+  assert.equal(rk.ranked.length, 3);
+  assert.ok(rk.ranked[0].counts.natural >= rk.ranked[2].counts.natural);
+  const sg = await call("suggest_for_slot", { slot: 9, limit: 5, ovrMin: 80 });
+  assert.equal(sg.role, "CF");
+  assert.ok(sg.candidates.length > 0);
+  assert.ok(sg.candidates.every((c: Any) => c.fit && c.ovr >= 80));
+  const ex = await call("explain_filters", { topic: "team" });
+  assert.match(ex.team, /exact match/);
+  const teams = await call("list_teams", { league: "La Liga" });
+  assert.ok(teams.teams.some((t: Any) => t.name === "R Madrid"));
+  const gp = await call("get_players", { ids: sq.slots.filter((s: Any) => s.player).slice(0, 2).map((s: Any) => s.player.id) });
+  assert.equal(gp.players.length, 2);
+  assert.ok(gp.players[0].stats);
+});
+
+run("batch lookup returns requested ids", async () => {
+  const rows = await getPlayersByIds([1, 2, 3]);
+  assert.ok(rows.length >= 1);
+});

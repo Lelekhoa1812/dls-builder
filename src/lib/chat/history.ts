@@ -1,0 +1,166 @@
+import type { UIMessage } from "ai";
+import { estimateTokens } from "./context";
+
+/** Conversation limits. Kept small so a long chat stays cheap, fast and inside the model's context. */
+export const SEND_LIMIT = 40; // messages sent to the model per request
+export const STORE_LIMIT = 80; // messages kept on this device
+export const STORAGE_KEY = "dls:ai-chat:v1";
+
+type AnyPart = UIMessage["parts"][number] & Record<string, unknown>;
+const isTool = (p: AnyPart) => typeof p.type === "string" && (p.type.startsWith("tool-") || p.type === "dynamic-tool");
+
+/** Drop the oldest messages but always start on a user message, so tool calls are never cut off from their question. */
+export function boundHistory(messages: UIMessage[], limit: number): UIMessage[] {
+  if (messages.length <= limit) return messages;
+  let i = messages.length - limit;
+  while (i < messages.length && messages[i].role !== "user") i++;
+  return i < messages.length ? messages.slice(i) : messages.slice(-1);
+}
+
+/** Shrink bulky tool results in finished turns (long player lists) so old turns cost few tokens. */
+export function slimMessages(messages: UIMessage[], keepFull = 1): UIMessage[] {
+  const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+  const cutoff = keepFull === 0 ? messages.length : lastUser;
+  return messages.map((m, idx) => {
+    if (idx >= cutoff || m.role !== "assistant") return m;
+    return {
+      ...m,
+      parts: m.parts.map((part) => {
+        const p = part as AnyPart;
+        if (!isTool(p) || p.state !== "output-available") return part;
+        const out = p.output as Record<string, unknown> | undefined;
+        if (!out || typeof out !== "object") return part;
+        const next: Record<string, unknown> = { ...out };
+        if (Array.isArray(next.players) && next.players.length > 6) next.players = next.players.slice(0, 6);
+        if (Array.isArray(next.candidates) && next.candidates.length > 6) next.candidates = next.candidates.slice(0, 6);
+        if (Array.isArray(next.slots) && JSON.stringify(next.slots).length > 3000) delete next.slots;
+        return { ...p, output: next } as UIMessage["parts"][number];
+      }),
+    };
+  });
+}
+
+/** Repair a conversation restored from storage: nothing may stay "streaming" or waiting on a tool that will never answer. */
+export function sanitizeStored(messages: unknown): UIMessage[] {
+  if (!Array.isArray(messages)) return [];
+  const out: UIMessage[] = [];
+  for (const raw of messages) {
+    if (!raw || typeof raw !== "object") continue;
+    const m = raw as UIMessage;
+    if (!["user", "assistant"].includes(m.role) || !Array.isArray(m.parts) || typeof m.id !== "string") continue;
+    const parts = m.parts
+      .map((part) => {
+        const p = part as AnyPart;
+        if (isTool(p) && (p.state === "input-streaming" || p.state === "input-available")) {
+          return { ...p, state: "output-error", errorText: "Interrupted before it finished.", input: p.input ?? {} } as UIMessage["parts"][number];
+        }
+        if ((p.type === "text" || p.type === "reasoning") && p.state === "streaming") return { ...p, state: "done" } as UIMessage["parts"][number];
+        return part;
+      })
+      .filter((part) => !(part.type === "text" && m.role === "assistant" && !(part as { text: string }).text));
+    if (parts.length) out.push({ ...m, parts });
+  }
+  return out;
+}
+
+export function loadChat(): UIMessage[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const d = JSON.parse(raw) as { v?: number; messages?: unknown };
+    return d.v === 1 ? sanitizeStored(d.messages) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveChat(messages: UIMessage[]) {
+  try {
+    if (!messages.length) return localStorage.removeItem(STORAGE_KEY);
+    const trimmed = slimMessages(boundHistory(messages, STORE_LIMIT), 0);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 1, savedAt: Date.now(), messages: trimmed }));
+  } catch {
+    // Storage full or blocked: the conversation still works for this visit.
+  }
+}
+
+/** How many tool calls happened since the user's last message. */
+export function toolCallsThisTurn(messages: UIMessage[]): number {
+  const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+  return messages.slice(lastUser + 1).reduce((n, m) => n + m.parts.filter((p) => isTool(p as AnyPart)).length, 0);
+}
+
+// ---- conversation compaction ---------------------------------------------------------------------------------------
+
+export const STATE_MARK = "[builder state]";
+export const SUMMARY_MARK = "[conversation summary]";
+const COMPACT_ABOVE = 6500; // estimated tokens that trigger compaction
+const KEEP_TURNS = 3; // most recent user turns stay verbatim
+const SUMMARY_CHARS = 2600;
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const textOf = (m: UIMessage) => m.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(SUMMARY_MARK) ? p.text : "")).join(" ").trim();
+
+function factsFromTool(p: AnyPart): string | null {
+  const name = String(p.type).replace(/^tool-/, "");
+  const input = (p.input ?? {}) as Record<string, unknown>;
+  const out = (p.output ?? {}) as Record<string, unknown>;
+  if (p.state === "output-error") return `${name} failed`;
+  switch (name) {
+    case "search_players":
+      return `searched (${Array.isArray(out.applied) ? (out.applied as string[]).filter((a) => !a.startsWith("sorted") && !a.startsWith("excluding")).join("; ") : "filters"}) -> ${out.total ?? "?"} matches`;
+    case "ask_user": {
+      const a = (out.answers ?? {}) as Record<string, unknown>;
+      const qs = (input.questions as { id: string; question: string }[] | undefined) ?? [];
+      return out.skipped ? "asked the user a question (skipped)" : `asked: ${qs.map((q) => `${clip(q.question, 70)} => ${JSON.stringify(a[q.id] ?? "no answer")}`).join(" | ")}`;
+    }
+    case "update_mission":
+      return `mission set: ${clip(String(input.goal ?? ""), 120)} [${input.status}]`;
+    case "apply_lineup": case "set_formation": case "autofill_squad": case "remove_players": case "clear_squad": case "rename_squad": {
+      const sq = out.squad as { formation?: string; filled?: number; ratings?: { overall?: number } } | undefined;
+      return `${name}${sq ? ` -> ${sq.formation}, ${sq.filled}/11 filled, OVR ${sq.ratings?.overall ?? "?"}` : ""}`;
+    }
+    case "get_formation": return `read formation ${input.name}`;
+    default: return name;
+  }
+}
+
+/** Is the conversation big enough to compact? */
+export const needsCompaction = (messages: UIMessage[]) => messages.filter((m) => m.role === "user").length > KEEP_TURNS + 1 && estimateTokens(messages) > COMPACT_ABOVE;
+
+/**
+ * Rolling compaction: everything before the last few user turns becomes one deterministic summary, folded into
+ * the first kept user message. Done once, then stored, so later requests only append and a provider's prompt
+ * cache keeps hitting. The user's goals, tool facts, answers and squad changes survive; verbose results do not.
+ */
+export function compactConversation(messages: UIMessage[]): UIMessage[] {
+  const userIdx = messages.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0);
+  if (userIdx.length <= KEEP_TURNS) return messages;
+  const cut = userIdx[userIdx.length - KEEP_TURNS];
+  const old = messages.slice(0, cut);
+  const lines: string[] = [];
+  for (const m of old) {
+    for (const part of m.parts) {
+      if (part.type === "text" && part.text.startsWith(SUMMARY_MARK)) lines.push(...part.text.slice(SUMMARY_MARK.length).split("\n").map((l) => l.trim()).filter(Boolean));
+    }
+    if (m.role === "user") {
+      const t = textOf(m);
+      if (t) lines.push(`User: ${clip(t, 200)}`);
+    } else {
+      const facts = m.parts.filter((p) => isTool(p as AnyPart)).map((p) => factsFromTool(p as AnyPart)).filter((f): f is string => !!f);
+      if (facts.length) lines.push(`Did: ${clip(facts.join("; "), 360)}`);
+      const t = textOf(m);
+      if (t) lines.push(`Assistant: ${clip(t, 200)}`);
+    }
+  }
+  // Keep the most recent facts if the summary is too long.
+  let body = lines.join("\n");
+  while (body.length > SUMMARY_CHARS && lines.length > 6) {
+    lines.splice(0, 1);
+    body = lines.join("\n");
+  }
+  const rest = messages.slice(cut);
+  const first = rest[0];
+  const summaryPart = { type: "text" as const, text: `${SUMMARY_MARK}\nEarlier in this conversation (compacted):\n${body}` };
+  return [{ ...first, parts: [summaryPart, ...first.parts.filter((p) => !(p.type === "text" && p.text.startsWith(SUMMARY_MARK)))] }, ...rest.slice(1)];
+}

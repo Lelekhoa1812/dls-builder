@@ -1,6 +1,6 @@
 "use client";
 import { DndContext, PointerSensor, KeyboardSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { Check, Download, Link2, Loader2, Plus, RotateCcw, Save, Search, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Download, Link2, Loader2, Plus, RotateCcw, Save, Search, SlidersHorizontal, Trash2, Trophy, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FIT_LABEL, FORMATIONS, slotFit, type Fit } from "@/lib/dls/formations";
@@ -15,6 +15,8 @@ import type { Facets } from "@/lib/server/players";
 import { FilterChips, FilterDialog, activeChips, type FilterParams } from "./picker-filters";
 import { PitchMarkings, pitchSurface } from "./pitch";
 import { FormationPicker } from "./formation-picker";
+import { AiChatLauncher } from "./ai/ai-launcher";
+import type { BuilderController } from "@/lib/chat/client-tools";
 
 type Target = { kind: "slot"; index: number } | { kind: "bench"; index: number };
 // Unsaved lineups: one draft for the builder, and one per saved squad so editing one never overwrites another.
@@ -151,6 +153,12 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   // Saving waits until the restored draft is applied, so the empty first render can never overwrite it.
   const [draftReady, setDraftReady] = useState(false);
   const slots = FORMATIONS[squad.formation];
+  // Live handles for the AI assistant: it reads and writes the squad through these, with a short undo history.
+  const squadRef = useRef(squad);
+  useEffect(() => {
+    squadRef.current = squad;
+  });
+  const undoStack = useRef<{ squad: SquadState; label: string }[]>([]);
   const draftKey = savedId ? `${DRAFT_KEY}:${savedId}` : DRAFT_KEY;
 
   // Restore this record's unsaved lineup (if any) after mount, so refreshing or coming back keeps the changes.
@@ -218,6 +226,40 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   const isDesktop = useIsDesktop();
   const sheetOpen = target !== null && !isDesktop;
   const sheetRef = useRef<HTMLElement>(null);
+  const desktopRef = useRef(isDesktop);
+  useEffect(() => {
+    desktopRef.current = isDesktop;
+  });
+  const controller = useMemo<BuilderController>(
+    () => ({
+      getSquad: () => squadRef.current,
+      setSquad: (next, label) => {
+        undoStack.current = [...undoStack.current.slice(-9), { squad: squadRef.current, label }];
+        squadRef.current = next;
+        setSquad(next);
+        setTarget(null);
+      },
+      showInPicker: ({ fp: nextFp, q: nextQ, pos, slot }) => {
+        setFp(nextFp);
+        setQ(nextQ ?? "");
+        if (slot !== undefined) setTarget({ kind: "slot", index: slot });
+        else {
+          setPosFilter(pos);
+          if (!desktopRef.current) setTarget({ kind: "bench", index: squadRef.current.bench.length });
+        }
+      },
+      undo: () => {
+        const last = undoStack.current.pop();
+        if (!last) return null;
+        squadRef.current = last.squad;
+        setSquad(last.squad);
+        setTarget(null);
+        return last.label;
+      },
+      undoLabel: () => undoStack.current[undoStack.current.length - 1]?.label ?? null,
+    }),
+    [],
+  );
 
   const fupdate = useCallback((patch: Record<string, string | string[] | number | null | undefined>) => {
     setFp((cur) => {
@@ -446,7 +488,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
               }}
             />
             <button onClick={autofill} disabled={busy !== null} className="flex h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover disabled:opacity-60">
-              {busy === "autofill" ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />} Best XI
+              {busy === "autofill" ? <Loader2 className="size-4 animate-spin" /> : <Trophy className="size-4" />} Best XI
             </button>
             <button onClick={() => { setSquad((s) => ({ ...emptySquad(s.formation), name: s.name })); setTarget(null); setRecordId(undefined); }} className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-ink-3 hover:text-ink">
               <RotateCcw className="size-4" /> Clear
@@ -656,6 +698,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
           </section>
         </aside>
       </div>
+      <AiChatLauncher controller={controller} />
       <FilterDialog open={filtersOpen} onClose={() => setFiltersOpen(false)} facets={facets} fieldApi={fieldApi} count={chips.length} total={total} loading={loading} onReset={resetFilters} />
       {toast && (
         <div role="status" className="fixed bottom-5 left-1/2 z-[70] -translate-x-1/2 rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-sm font-medium shadow-card">

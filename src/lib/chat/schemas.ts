@@ -1,0 +1,138 @@
+import { z } from "zod";
+import { FORMATION_NAMES } from "@/lib/dls/formations";
+import { POSITIONS } from "@/lib/dls/stats";
+import { SORTS } from "@/lib/dls/filters";
+
+/** Tool input schemas shared by the server (which declares tools) and the browser (which runs the builder tools). */
+
+const num = (min: number, max: number) => z.coerce.number().min(min).max(max);
+export const STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
+
+export const filterFields = {
+  q: z.string().max(80).optional().describe("Name search. Accent-insensitive; every word must appear somewhere in the player's name (AND). 'kvara' finds Kvaratskhelia."),
+  pos: z.array(z.enum(POSITIONS)).optional().describe("Primary position(s). OR within the list. Secondary positions are NOT searched."),
+  card: z.array(z.string()).optional().describe("Card type(s) by label or key, e.g. 'Dream Star 26', 'classic', 'normal'. Resolved against the real list."),
+  team: z.array(z.string()).optional().describe("Club or national team names as the user says them ('Real Madrid', 'man city', 'Brazil'). Resolved to stored names; check `resolved` in the result."),
+  country: z.array(z.string()).optional().describe("Player nationality, e.g. 'Brazil'. Different from `team`: a Brazilian can play for a club."),
+  foot: z.enum(["Left", "Right", "Both"]).optional(),
+  ovrMin: num(0, 100).optional().describe("Minimum card OVR (integer, 0-100, inclusive)."),
+  ovrMax: num(0, 100).optional(),
+  heightMin: num(140, 230).optional().describe("Centimetres."),
+  heightMax: num(140, 230).optional(),
+  ageMin: num(14, 60).optional().describe("Age = current calendar year minus birth year."),
+  ageMax: num(14, 60).optional(),
+  market: z.boolean().optional().describe("true = only cards on the transfer market, false = only off-market."),
+  special: z.boolean().optional().describe("true = special (non-standard) cards only, false = standard cards only."),
+  retired: z.boolean().optional().describe("Retired/removed cards are hidden by default. Pass true to include them."),
+  minStats: z
+    .object(Object.fromEntries(STAT_KEYS.map((k) => [k, num(0, 100).optional()])) as Record<(typeof STAT_KEYS)[number], z.ZodOptional<z.ZodCoercedNumber<unknown>>>)
+    .partial()
+    .optional()
+    .describe("Minimum value per stat on the in-game 0-100 scale, e.g. { spe: 85, sho: 80 }. Goalkeepers use gkr/gkh."),
+  sort: z.enum(SORTS).optional().describe("Sort key. Default ovr. Stat keys sort by that stat; 'newest' sorts by id."),
+  dir: z.enum(["asc", "desc"]).optional().describe("Default desc (asc for name and age: youngest first)."),
+};
+
+export const searchPlayersInput = z.object({
+  ...filterFields,
+  limit: num(1, 25).optional().describe("Rows to return, default 10, max 25."),
+  page: num(1, 400).optional(),
+  withStats: z.boolean().optional().describe("Include the full 0-100 stat line for each row. Default false (saves tokens)."),
+});
+export type SearchPlayersInput = z.infer<typeof searchPlayersInput>;
+export type FilterInput = Pick<SearchPlayersInput, keyof typeof filterFields>;
+
+export const formationName = z.string().describe(`One of: ${FORMATION_NAMES.join(", ")}.`);
+
+export const serverToolInputs = {
+  getPlayers: z.object({ ids: z.array(z.coerce.number().int().positive()).min(1).max(10) }),
+  lookupNames: z.object({
+    kind: z.enum(["team", "country", "card"]),
+    query: z.string().max(60).describe("What the user said, e.g. 'man utd', 'ivory coast', 'dream star'."),
+  }),
+  listTeams: z.object({
+    league: z.string().max(60).optional().describe("League name or part of it, e.g. 'La Liga', 'Premier'."),
+    kind: z.enum(["club", "national", "allstar"]).optional(),
+    query: z.string().max(60).optional(),
+  }),
+  explainFilters: z.object({ topic: z.string().max(60).optional().describe("Optional: a filter name such as 'team', 'age', 'minStats', 'sort', or 'all'.") }),
+  getFormation: z.object({ name: formationName }),
+  listFormations: z.object({}),
+  rankFormations: z.object({
+    top: z.coerce.number().int().min(1).max(12).optional(),
+  }),
+  suggestForSlot: z.object({
+    slot: z.coerce.number().int().min(0).max(10).describe("Slot index 0-10 of the current formation (0 = GK)."),
+    allowAdapted: z.boolean().optional().describe("Also include players who can adapt to the role. Default true."),
+    limit: num(1, 15).optional(),
+    ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
+  }),
+  getSquad: z.object({}),
+};
+
+/** Builder-side tools. They have no server `execute`; the browser runs them against the live builder. */
+export const clientToolInputs = {
+  applyLineup: z.object({
+    formation: formationName.optional().describe("Switch to this formation first (keeps players where possible)."),
+    name: z.string().max(48).optional().describe("Squad name."),
+    slots: z
+      .array(z.object({ slot: z.coerce.number().int().min(0).max(10), playerId: z.coerce.number().int().positive() }))
+      .max(11)
+      .optional()
+      .describe("Players to place on the pitch by slot index (0 = GK). Use slot indexes from the formation, not roles."),
+    bench: z.array(z.coerce.number().int().positive()).max(8).optional().describe("Player ids for the bench, in order."),
+    replace: z.boolean().optional().describe("true = start from an empty squad first. Default false: merge into the current squad."),
+  }),
+  setFormation: z.object({ formation: formationName }),
+  removePlayers: z.object({
+    slots: z.array(z.coerce.number().int().min(0).max(10)).optional(),
+    playerIds: z.array(z.coerce.number().int().positive()).optional(),
+    bench: z.boolean().optional().describe("true = also empty the bench."),
+  }),
+  clearSquad: z.object({ keepName: z.boolean().optional() }),
+  autofillSquad: z.object({
+    formation: formationName.optional(),
+    team: z.string().max(80).optional().describe("Exact stored team name (use lookup_names first)."),
+    country: z.string().max(80).optional().describe("Exact stored nationality."),
+    maxOvr: z.coerce.number().int().min(40).max(100).optional(),
+    includeSpecial: z.boolean().optional(),
+  }),
+  showInPicker: z.object({
+    ...filterFields,
+    slot: z.coerce.number().int().min(0).max(10).optional().describe("Also select this slot so the picker is for that role."),
+    reset: z.boolean().optional().describe("Clear previous picker filters first. Default true."),
+  }),
+  renameSquad: z.object({ name: z.string().min(1).max(48) }),
+  askUser: z.object({
+    questions: z
+      .array(
+        z.object({
+          id: z.string().max(24).describe("Short key for this question, e.g. 'formation'."),
+          header: z.string().max(14).optional().describe("Very short chip label, e.g. 'Formation'."),
+          question: z.string().max(220),
+          options: z
+            .array(z.object({ label: z.string().max(48), description: z.string().max(140).optional() }))
+            .min(2)
+            .max(4)
+            .describe("2-4 distinct choices. Put your recommendation first and end its label with ' (Recommended)'. Do not add an 'Other' option: the UI always offers free text."),
+          multiSelect: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .max(4),
+  }),
+  updateMission: z.object({
+    goal: z.string().max(240).describe("The user's overall objective in one sentence, e.g. 'Fast 4-3-3 of Premier League players, 85+ OVR, under 26'."),
+    criteria: z.array(z.string().max(120)).max(8).describe("Concrete, checkable success criteria you will evaluate against."),
+    status: z.enum(["active", "needs_user", "satisfied"]).describe("active = still working; needs_user = waiting for the user's call; satisfied = the user confirmed they are happy."),
+    notes: z.string().max(400).optional().describe("Decisions made, preferences learned, what to do next."),
+  }),
+};
+
+export const squadSnapshotSchema = z.object({
+  name: z.string().max(60),
+  formation: z.string().max(20),
+  slots: z.array(z.number().int().positive().nullable()).max(11),
+  bench: z.array(z.number().int().positive()).max(8),
+});
+export type SquadSnapshot = z.infer<typeof squadSnapshotSchema>;

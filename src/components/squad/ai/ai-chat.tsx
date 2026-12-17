@@ -1,0 +1,281 @@
+"use client";
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
+import { ArrowUp, Sparkles, Square, Undo2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
+import { SEND_LIMIT, STATE_MARK, boundHistory, compactConversation, loadChat, needsCompaction, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
+import { cn } from "@/lib/utils";
+import { MessageView } from "./message-view";
+import { QuestionDock, type AskQuestion } from "./question-dock";
+
+const SUGGESTIONS = [
+  "Build me a balanced 4-3-3 from the best players, then tell me the weakest link",
+  "Find the fastest wingers with 90+ speed",
+  "Explain exactly how the team and name filters match",
+  "Which formation suits my current squad best?",
+];
+const MAX_AUTO_TOOL_CALLS = 36;
+
+// The request body is built at send time from this bridge, so it always carries the live squad, including on automatic follow-up rounds.
+const bridge: { controller: BuilderController | null } = { controller: null };
+const transport = new DefaultChatTransport({
+  api: "/api/chat",
+  prepareSendMessagesRequest: ({ messages }) => ({
+    body: { messages: boundHistory(slimMessages(messages), SEND_LIMIT), squad: bridge.controller ? snapshotSquad(bridge.controller.getSquad()) : undefined },
+  }),
+});
+
+function stateBlock(c: BuilderController, mission: Mission | null) {
+  const s = summarise(c.getSquad());
+  return `${STATE_MARK}\nname: ${s.name} | formation: ${s.formation} | filled ${s.filled}/11 | OVR ${s.ratings.overall ?? "-"} | out of position ${s.outOfPosition}\n${s.slots.join("\n")}\nbench: ${s.bench.join("; ") || "empty"}\n${missionLine(mission)}`;
+}
+
+function errorText(e: Error) {
+  try {
+    const j = JSON.parse(e.message) as { error?: string };
+    if (j.error) return j.error;
+  } catch {}
+  return e.message && e.message.length < 200 ? e.message : "Something went wrong. Please try again.";
+}
+
+export function AiChatPanel({ controller, onClose }: { controller: BuilderController; onClose: () => void }) {
+  const ctl = useRef(controller);
+  useEffect(() => {
+    ctl.current = controller;
+    bridge.controller = controller;
+  });
+  const [mission, setMission] = useState<Mission | null>(null);
+  const missionRef = useRef<Mission | null>(null);
+  const [input, setInput] = useState("");
+  const [hydrated, setHydrated] = useState(false);
+  const [undoLabel, setUndoLabel] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const { messages, setMessages, sendMessage, addToolOutput, status, error, stop, regenerate, clearError } = useChat({
+    id: "dls-squad-assistant",
+    transport,
+    sendAutomaticallyWhen: (o) => lastAssistantMessageIsCompleteWithToolCalls(o) && toolCallsThisTurn(o.messages) < MAX_AUTO_TOOL_CALLS,
+    onToolCall: ({ toolCall }) => {
+      if (toolCall.dynamic) return;
+      const name = toolCall.toolName as string;
+      if (name === "ask_user" || !isClientTool(name)) return;
+      // Builder edits run one at a time so parallel tool calls can't overwrite each other.
+      queue.current = queue.current.then(async () => {
+        try {
+          const output = await runClientTool(name, toolCall.input, ctl.current);
+          addToolOutput({ tool: name, toolCallId: toolCall.toolCallId, output } as never);
+        } catch (e) {
+          addToolOutput({ tool: name, toolCallId: toolCall.toolCallId, state: "output-error", errorText: e instanceof Error ? e.message.slice(0, 300) : "Failed" } as never);
+        }
+        setUndoLabel(ctl.current.undoLabel());
+      });
+    },
+  });
+
+  // Restore the conversation and the mission once, after mount.
+  useEffect(() => {
+    const stored = loadChat();
+    if (stored.length) setMessages(stored);
+    const m = loadMission();
+    missionRef.current = m;
+    /* eslint-disable react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring must follow hydration */
+    setMission(m);
+    setUndoLabel(controller.undoLabel());
+    setHydrated(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    const onMission = () => {
+      const next = loadMission();
+      missionRef.current = next;
+      setMission(next);
+    };
+    window.addEventListener("dls:mission", onMission);
+    return () => window.removeEventListener("dls:mission", onMission);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time restore
+  }, []);
+
+  // Persist after each completed response; compact old turns once the chat is long (and idle).
+  useEffect(() => {
+    if (!hydrated || (status !== "ready" && status !== "error")) return;
+    if (needsCompaction(messages)) {
+      setMessages(compactConversation(messages));
+      return;
+    }
+    saveChat(messages);
+  }, [messages, status, hydrated, setMessages]);
+
+  useEffect(() => {
+    if (stick.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+  }, [messages, status, error]);
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, [hydrated]);
+
+  const busy = status === "submitted" || status === "streaming";
+
+  // A question waiting for the user: the last assistant message has an ask_user call with no answer yet.
+  const pending = (() => {
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "assistant") return null;
+    for (const p of last.parts) {
+      if (isToolUIPart(p) && getToolName(p as never) === "ask_user" && p.state === "input-available") {
+        const qs = (p.input as { questions?: AskQuestion[] } | undefined)?.questions;
+        if (qs?.length) return { toolCallId: p.toolCallId, questions: qs };
+      }
+    }
+    return null;
+  })();
+
+  const send = useCallback(
+    (text: string) => {
+      const t = text.trim();
+      if (!t || busy || pending) return;
+      setInput("");
+      stick.current = true;
+      clearError();
+      void sendMessage({ role: "user", parts: [{ type: "text", text: t.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
+    },
+    [busy, pending, sendMessage, clearError],
+  );
+
+  const answer = (answers: Record<string, string | string[]> | null) => {
+    if (!pending) return;
+    addToolOutput({ tool: "ask_user", toolCallId: pending.toolCallId, output: answers ? { answers } : { skipped: true } } as never);
+  };
+
+  const newChat = () => {
+    stop();
+    setMessages([]);
+    saveChat([]);
+    saveMission(null);
+    missionRef.current = null;
+    setMission(null);
+    setInput("");
+  };
+  const undo = () => {
+    const done = ctl.current.undo();
+    setUndoLabel(ctl.current.undoLabel());
+    if (done) setFlash(`Undid: ${done}`);
+    setTimeout(() => setFlash(null), 2200);
+  };
+  const add = async (id: number) => {
+    const msg = await addPlayerToSquad(id, ctl.current);
+    setUndoLabel(ctl.current.undoLabel());
+    setFlash(msg);
+    setTimeout(() => setFlash(null), 2400);
+  };
+
+  const lastIdx = messages.length - 1;
+  const waitingOnTools = busy === false && messages[lastIdx]?.role === "assistant" && !pending && status === "ready" && lastAssistantMessageIsCompleteWithToolCalls({ messages });
+
+  return (
+    <section
+      role="dialog"
+      aria-label="Squad assistant"
+      aria-modal="false"
+      onKeyDown={(e) => e.key === "Escape" && !pending && onClose()}
+      className="fixed inset-0 z-[80] flex flex-col bg-panel sm:inset-auto sm:bottom-4 sm:right-4 sm:h-[min(680px,calc(100dvh-32px))] sm:w-[420px] sm:rounded-2xl sm:border sm:border-line-strong sm:shadow-[0_18px_60px_rgba(0,0,0,0.55)]"
+    >
+      <header className="flex items-center gap-2 border-b border-line px-3 py-2.5">
+        <span className="grid size-7 place-items-center rounded-full bg-accent text-accent-ink"><Sparkles className="size-4" /></span>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display text-base font-bold uppercase leading-tight tracking-wide">Squad assistant</h2>
+          <p className="truncate text-[11px] text-ink-3">{busy ? (status === "submitted" ? "Thinking…" : "Working…") : "Search, explain and build with you"}</p>
+        </div>
+        {undoLabel && <button type="button" onClick={undo} title={`Undo: ${undoLabel}`} className="flex h-8 items-center gap-1 rounded-md px-2 text-xs font-semibold text-ink-2 hover:bg-hover"><Undo2 className="size-3.5" /> Undo</button>}
+        {messages.length > 0 && <button type="button" onClick={newChat} className="h-8 rounded-md px-2 text-xs font-semibold text-ink-3 hover:bg-hover hover:text-ink">New chat</button>}
+        <button type="button" onClick={onClose} aria-label="Close assistant" className="grid size-8 place-items-center rounded-md hover:bg-hover"><X className="size-4" /></button>
+      </header>
+
+      {mission && (
+        <div className="flex items-start gap-2 border-b border-line bg-raised px-3 py-1.5 text-xs">
+          <span className={cn("mt-px shrink-0 rounded px-1.5 py-px font-semibold", mission.status === "satisfied" ? "bg-great/20 text-great" : mission.status === "needs_user" ? "bg-elite/20 text-elite" : "bg-accent-soft text-accent")}>{mission.status === "needs_user" ? "your call" : mission.status}</span>
+          <p className="min-w-0 flex-1 truncate text-ink-2" title={mission.criteria.join(" · ")}>{mission.goal}</p>
+        </div>
+      )}
+
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3"
+        aria-live="polite"
+        aria-busy={busy}
+      >
+        {messages.length === 0 && (
+          <div className="pt-4 text-center">
+            <span className="mx-auto grid size-11 place-items-center rounded-full bg-accent-soft text-accent"><Sparkles className="size-5" /></span>
+            <h3 className="mt-3 font-display text-xl font-bold uppercase tracking-wide">What are we building?</h3>
+            <p className="mx-auto mt-1 max-w-[300px] text-sm text-ink-3">Ask me anything about players, filters or formations, or tell me the team you want and I’ll build it with you.</p>
+            <ul className="mt-4 space-y-1.5 text-left">
+              {SUGGESTIONS.map((s) => (
+                <li key={s}>
+                  <button type="button" onClick={() => send(s)} className="w-full rounded-lg border border-line bg-raised px-3 py-2 text-left text-sm text-ink-2 hover:border-line-strong hover:text-ink">{s}</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {messages.map((m: UIMessage, i) => (
+          <MessageView key={m.id} message={m} isLast={i === lastIdx} streaming={busy} onAdd={add} onUndo={undo} canUndo={!!undoLabel} />
+        ))}
+        {status === "submitted" && <div className="flex items-center gap-2 pl-8 text-xs text-ink-3"><span className="size-1.5 animate-pulse rounded-full bg-accent" /> Thinking…</div>}
+        {waitingOnTools && <div className="pl-8 text-xs text-ink-3">Finishing up…</div>}
+        {error && (
+          <div role="alert" className="rounded-lg border border-low/40 bg-low/10 px-3 py-2 text-sm text-low">
+            <p>{errorText(error)}</p>
+            <button type="button" onClick={() => { clearError(); void regenerate(); }} className="mt-1 font-semibold underline">Try again</button>
+          </div>
+        )}
+      </div>
+
+      {flash && <p role="status" className="mx-3 mb-2 rounded-md bg-sunk px-2.5 py-1.5 text-xs text-ink-2">{flash}</p>}
+      {pending && <QuestionDock key={pending.toolCallId} questions={pending.questions} onDone={answer} />}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(input);
+        }}
+        className="border-t border-line p-2.5 pb-[max(10px,env(safe-area-inset-bottom))]"
+      >
+        <div className="flex items-end gap-2 rounded-xl border border-line bg-sunk px-2.5 py-1.5 focus-within:border-accent">
+          <textarea
+            ref={inputRef}
+            value={input}
+            rows={1}
+            maxLength={2000}
+            disabled={!!pending}
+            onChange={(e) => {
+              setInput(e.target.value);
+              e.target.style.height = "auto";
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send(input);
+              }
+            }}
+            placeholder={pending ? "Answer above, or skip" : "Ask or tell me what to build"}
+            aria-label="Message the squad assistant"
+            className="max-h-[120px] min-h-8 flex-1 resize-none bg-transparent py-1 text-[15px] outline-none placeholder:text-ink-3 disabled:opacity-60"
+          />
+          {busy ? (
+            <button type="button" onClick={() => stop()} aria-label="Stop" className="grid size-8 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>
+          ) : (
+            <button type="submit" disabled={!input.trim() || !!pending} aria-label="Send" className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink disabled:opacity-40"><ArrowUp className="size-4" /></button>
+          )}
+        </div>
+        <p className="mt-1.5 px-1 text-[11px] text-ink-3">AI can be wrong. Check the pitch; every change can be undone.</p>
+      </form>
+    </section>
+  );
+}

@@ -1,0 +1,402 @@
+import "server-only";
+import { tool } from "ai";
+import { FORMATIONS, FORMATION_NAMES, slotFit, type Fit } from "@/lib/dls/formations";
+import { parseFilters, type PlayerFilters } from "@/lib/dls/filters";
+import { emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
+import { CARD_TYPES, POSITIONS, cardTypeLabel } from "@/lib/dls/stats";
+import type { PlayerRow } from "@/lib/dls/types";
+import { getFacets, getPlayersByIds, getTeams, searchPlayers } from "@/lib/server/players";
+import { FILTER_DOCS } from "./filter-docs";
+import { assessFormation, describeFormation, listFormationsCompact } from "./formation-info";
+import { rankCandidates, resolveOne, type Candidate, type Resolution } from "./match";
+import { STAT_KEYS, clientToolInputs, searchPlayersInput, serverToolInputs, type FilterInput, type SquadSnapshot } from "./schemas";
+
+const ageOf = (p: PlayerRow) => (p.birth_year ? new Date().getFullYear() - p.birth_year : null);
+const stat = (p: PlayerRow, k: string) => {
+  const v = (p.stats as Record<string, number | undefined>)[k];
+  return v == null ? null : Math.round(v) / 10;
+};
+
+export function compactPlayer(p: PlayerRow, opts: { stats?: boolean; extra?: string[] } = {}) {
+  const out: Record<string, unknown> = {
+    id: p.id,
+    name: p.display_name,
+    pos: p.pos,
+    ...(p.sec_pos ? { sec: p.sec_pos } : {}),
+    ovr: p.final_ovr,
+    team: p.team_name,
+    country: p.country,
+    card: p.card_type,
+    age: ageOf(p),
+    height: p.height,
+    foot: p.foot,
+  };
+  for (const k of opts.extra ?? []) out[k] = stat(p, k);
+  if (opts.stats) {
+    const keys = p.pos === "GK" ? ["spe", "acc", "str", "con", "pas", "gkr", "gkh"] : ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac"];
+    out.stats = Object.fromEntries(keys.map((k) => [k, stat(p, k)]));
+  }
+  return out;
+}
+
+// ---- name resolution ---------------------------------------------------------------------------------------------
+
+async function candidateLists() {
+  const [facets, teams] = await Promise.all([getFacets(), getTeams()]);
+  const teamCands = new Map<string, Candidate>();
+  for (const t of teams) teamCands.set(t.name, { value: t.name, labels: [t.full_name, t.slug.replace(/-/g, " ")] });
+  for (const t of facets.teams) if (!teamCands.has(t.value)) teamCands.set(t.value, { value: t.value, labels: [] });
+  const countries: Candidate[] = facets.countries.map((c) => ({ value: c.value, labels: COUNTRY_ALT[c.value] ?? [] }));
+  const cards: Candidate[] = facets.cardTypes.map((c) => ({ value: c.value, labels: [cardTypeLabel(c.value), c.value.replace(/_/g, " ")] }));
+  return { teams: [...teamCands.values()], countries, cards, facets };
+}
+const COUNTRY_ALT: Record<string, string[]> = {
+  "United States": ["usa", "america", "us"], Netherlands: ["holland", "dutch"], "Czech Republic": ["czechia"], "Ivory Coast": ["cote d ivoire"],
+  "South Korea": ["korea"], England: ["uk"], "Republic of Ireland": ["ireland", "eire"],
+};
+
+type Resolved = { team: Resolution[]; country: Resolution[]; card: Resolution[] };
+
+export async function resolveNames(f: FilterInput): Promise<Resolved> {
+  const need = (f.team?.length ?? 0) + (f.country?.length ?? 0) + (f.card?.length ?? 0) > 0;
+  if (!need) return { team: [], country: [], card: [] };
+  const c = await candidateLists();
+  return {
+    team: (f.team ?? []).map((x) => resolveOne(x, c.teams)),
+    country: (f.country ?? []).map((x) => resolveOne(x, c.countries)),
+    card: (f.card ?? []).map((x) => resolveOne(x, c.cards)),
+  };
+}
+
+// ---- filters -----------------------------------------------------------------------------------------------------
+
+function toFilters(f: FilterInput, resolved: Resolved, extra: { limit?: number; page?: number } = {}): PlayerFilters {
+  const raw: Record<string, string | string[]> = {};
+  const set = (k: string, v: unknown) => {
+    if (v === undefined || v === null || v === "") return;
+    raw[k] = Array.isArray(v) ? v.map(String) : String(v);
+  };
+  set("q", f.q);
+  if (f.pos?.length) set("pos", f.pos);
+  const vals = (r: Resolution[]) => r.map((x) => x.value).filter((v): v is string => !!v);
+  const t = vals(resolved.team), c = vals(resolved.country), k = vals(resolved.card);
+  if (t.length) set("team", t);
+  if (c.length) set("country", c);
+  if (k.length) set("card", k);
+  for (const key of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "sort", "dir"] as const) set(key, f[key]);
+  for (const key of ["market", "special", "retired"] as const) if (f[key] !== undefined) raw[key] = f[key] ? "1" : "0";
+  for (const [s, v] of Object.entries(f.minStats ?? {})) if (typeof v === "number" && v > 0) set(`min_${s}`, v);
+  set("limit", extra.limit ?? 10);
+  set("page", extra.page ?? 1);
+  return parseFilters(raw);
+}
+
+function describeApplied(f: PlayerFilters): string[] {
+  const out: string[] = [];
+  if (f.q) out.push(`name contains every word of "${f.q}"`);
+  if (f.pos.length) out.push(`primary position is ${f.pos.join(" or ")}`);
+  if (f.card.length) out.push(`card type is ${f.card.join(" or ")}`);
+  if (f.team.length) out.push(`team is ${f.team.join(" or ")}`);
+  if (f.country.length) out.push(`nationality is ${f.country.join(" or ")}`);
+  if (f.foot) out.push(`${f.foot} footed`);
+  if (f.ovrMin != null || f.ovrMax != null) out.push(`OVR ${f.ovrMin ?? 0} to ${f.ovrMax ?? 100}`);
+  if (f.heightMin != null || f.heightMax != null) out.push(`height ${f.heightMin ?? "any"} to ${f.heightMax ?? "any"} cm`);
+  if (f.ageMin != null || f.ageMax != null) out.push(`age ${f.ageMin ?? "any"} to ${f.ageMax ?? "any"}`);
+  if (f.market !== undefined) out.push(f.market ? "on the transfer market" : "not on the transfer market");
+  if (f.special !== undefined) out.push(f.special ? "special cards only" : "standard cards only");
+  if (f.retired) out.push("including retired/removed cards");
+  else out.push("excluding retired/removed cards");
+  for (const s of STAT_KEYS) {
+    const v = f[`min_${s}` as keyof PlayerFilters] as number | undefined;
+    if (v != null) out.push(`${s.toUpperCase()} at least ${v}`);
+  }
+  out.push(`sorted by ${f.sort ?? "ovr"} ${f.dir ?? (f.sort === "name" || f.sort === "age" ? "asc" : "desc")}`);
+  return out;
+}
+
+/** Which active constraints can be dropped to get results? Used when a search returns nothing. */
+async function relaxations(f: FilterInput, resolved: Resolved): Promise<{ drop: string; total: number }[]> {
+  const drops: { name: string; patch: Partial<FilterInput> }[] = [];
+  const add = (name: string, patch: Partial<FilterInput>) => drops.push({ name, patch });
+  if (f.q) add("q", { q: undefined });
+  if (f.pos?.length) add("pos", { pos: undefined });
+  if (f.team?.length) add("team", { team: undefined });
+  if (f.country?.length) add("country", { country: undefined });
+  if (f.card?.length) add("card", { card: undefined });
+  if (f.foot) add("foot", { foot: undefined });
+  if (f.ovrMin != null) add("ovrMin", { ovrMin: undefined });
+  if (f.ovrMax != null) add("ovrMax", { ovrMax: undefined });
+  if (f.heightMin != null || f.heightMax != null) add("height", { heightMin: undefined, heightMax: undefined });
+  if (f.ageMin != null || f.ageMax != null) add("age", { ageMin: undefined, ageMax: undefined });
+  if (f.market !== undefined) add("market", { market: undefined });
+  if (f.special !== undefined) add("special", { special: undefined });
+  for (const [s, v] of Object.entries(f.minStats ?? {})) {
+    if (typeof v === "number" && v > 0) add(`minStats.${s}`, { minStats: { ...f.minStats, [s]: undefined } });
+  }
+  if (drops.length < 2) return [];
+  const results = await Promise.all(
+    drops.slice(0, 10).map(async (d) => {
+      const page = await searchPlayers(toFilters({ ...f, ...d.patch }, resolved, { limit: 1 }));
+      return { drop: d.name, total: page.total };
+    }),
+  );
+  return results.filter((r) => r.total > 0).sort((a, b) => b.total - a.total).slice(0, 5);
+}
+
+async function relaxHints(f: FilterInput, resolved: Resolved) {
+  const relax = await relaxations(f, resolved);
+  return relax.length ? { relax } : { relaxTip: "No single filter is the culprit: dropping any one of them still returns nothing. Loosen several at once or start from the position and ovr only." };
+}
+
+// ---- squad context -----------------------------------------------------------------------------------------------
+
+export async function hydrateSquad(snap: SquadSnapshot | null | undefined): Promise<SquadState | null> {
+  if (!snap || !(snap.formation in FORMATIONS)) return null;
+  const ids = [...snap.slots.filter((x): x is number => !!x), ...snap.bench];
+  const rows = ids.length ? await getPlayersByIds([...new Set(ids)]) : [];
+  const byId = new Map(rows.map((p) => [p.id, p]));
+  const slots = Array.from({ length: 11 }, (_, i) => (snap.slots[i] ? byId.get(snap.slots[i]!) ?? null : null));
+  return { name: snap.name || "My XI", formation: snap.formation, slots, bench: snap.bench.map((id) => byId.get(id)).filter((p): p is PlayerRow => !!p) };
+}
+
+const r1 = (n: number | null) => (n == null ? null : Math.round(n * 10) / 10);
+
+export function describeSquad(s: SquadState) {
+  const roles = FORMATIONS[s.formation];
+  const ratings = squadRatings(s);
+  const slots = roles.map((r, i) => {
+    const p = s.slots[i];
+    return p ? { slot: i, role: r.role, player: compactPlayer(p), fit: slotFit(r.role, p.pos, p.sec_pos) as Fit } : { slot: i, role: r.role, player: null };
+  });
+  const weakest = slots
+    .filter((x) => x.player)
+    .map((x) => ({ slot: x.slot, role: x.role, name: (x.player as { name: string }).name, ovr: (x.player as { ovr: number }).ovr, fit: x.fit }))
+    .sort((a, b) => a.ovr - b.ovr)
+    .slice(0, 3);
+  return {
+    name: s.name,
+    formation: s.formation,
+    filled: ratings.filled,
+    ratings: { overall: r1(ratings.overall), gk: r1(ratings.gk), def: r1(ratings.def), mid: r1(ratings.mid), att: r1(ratings.att), avgAge: r1(ratings.age), avgHeight: r1(ratings.height) },
+    fit: ratings.fit,
+    slots,
+    emptySlots: slots.filter((x) => !x.player).map((x) => `${x.slot}:${x.role}`),
+    bench: s.bench.map((p) => compactPlayer(p)),
+    weakest,
+  };
+}
+
+// ---- tools -------------------------------------------------------------------------------------------------------
+
+export type ToolContext = { squad: SquadState | null };
+
+export function createServerTools(ctx: ToolContext) {
+  return {
+    search_players: tool({
+      description:
+        "Search the full DLS player database with any combination of filters. Returns rows plus `applied` (how every parameter was interpreted), `resolved` (how team/country/card text was matched to stored names) and, when nothing matches, `relax` (which single filter to drop to get results). Call it as many times as needed, refining filters between calls.",
+      inputSchema: searchPlayersInput,
+      execute: async (input) => {
+        const resolved = await resolveNames(input);
+        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value);
+        if (unresolved.length) {
+          return {
+            total: 0,
+            players: [],
+            problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Nothing was searched.`,
+            resolved,
+            didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })),
+          };
+        }
+        const filters = toFilters(input, resolved, { limit: input.limit, page: input.page });
+        const res = await searchPlayers(filters);
+        const statSort = (STAT_KEYS as readonly string[]).includes(filters.sort ?? "") ? [filters.sort as string] : [];
+        const statMins = STAT_KEYS.filter((s) => filters[`min_${s}` as keyof PlayerFilters] != null);
+        return {
+          total: res.total,
+          page: res.page,
+          returned: res.items.length,
+          players: res.items.map((p) => compactPlayer(p, { stats: input.withStats, extra: input.withStats ? [] : [...new Set([...statSort, ...statMins])] })),
+          applied: describeApplied(filters),
+          resolved: [...resolved.team, ...resolved.country, ...resolved.card]
+            .filter((r) => r.value && r.input !== r.value)
+            .map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence, ...(r.alternatives.length ? { alternatives: r.alternatives } : {}) })),
+          ...(res.total === 0 ? await relaxHints(input, resolved) : {}),
+          ...(res.total > res.page * (filters.limit ?? 10) ? { more: "Ask for the next page or narrow the filters." } : {}),
+        };
+      },
+    }),
+
+    get_players: tool({
+      description: "Full details (all stats on the 0-100 scale, exact OVR, build, market status) for up to 10 player ids. Use to compare players or inspect a result in depth.",
+      inputSchema: serverToolInputs.getPlayers,
+      execute: async ({ ids }) => {
+        const rows = await getPlayersByIds(ids);
+        const byId = new Map(rows.map((p) => [p.id, p]));
+        const found = ids.map((id) => byId.get(id)).filter((p): p is PlayerRow => !!p);
+        return {
+          players: found.map((p) => ({ ...compactPlayer(p, { stats: true }), ovrExact: p.ovr_exact == null ? null : Math.round(Number(p.ovr_exact) * 100) / 100, totalStats: p.total_stat, weight: p.weight, onMarket: !!p.on_market, retired: p.retired })),
+          missing: ids.filter((id) => !byId.has(id)),
+        };
+      },
+    }),
+
+    lookup_names: tool({
+      description: "Resolve what the user typed into stored team, country or card-type names, with confidence and alternatives. Use when unsure how a name is stored (clubs are abbreviated: 'R Madrid', 'J Turin', 'Manchester C').",
+      inputSchema: serverToolInputs.lookupNames,
+      execute: async ({ kind, query }) => {
+        const c = await candidateLists();
+        const pool = kind === "team" ? c.teams : kind === "country" ? c.countries : c.cards;
+        return { resolution: resolveOne(query, pool), candidates: rankCandidates(query, pool, 6).map((m) => ({ value: m.value, score: m.score })) };
+      },
+    }),
+
+    list_teams: tool({
+      description: "List clubs, national teams or all-star teams with league, rating and player count. Filter by league, kind or a name fragment.",
+      inputSchema: serverToolInputs.listTeams,
+      execute: async ({ league, kind, query }) => {
+        const teams = await getTeams();
+        const l = league?.toLowerCase();
+        const q = query ? rankCandidates(query, teams.map((t) => ({ value: t.name, labels: [t.full_name] })), 40).map((m) => m.value) : null;
+        const rows = teams
+          .filter((t) => (kind ? t.kind === kind : true))
+          .filter((t) => (l ? (t.league ?? "").toLowerCase().includes(l) : true))
+          .filter((t) => (q ? q.includes(t.name) : true))
+          .slice(0, 40)
+          .map((t) => ({ name: t.name, fullName: t.full_name, kind: t.kind, league: t.league, rating: t.rating, defaultFormation: t.formation, players: t.players, bestOvr: t.best }));
+        return { count: rows.length, teams: rows, note: "Use `name` (the stored short name) as the team filter." };
+      },
+    }),
+
+    explain_filters: tool({
+      description: "Explain precisely how a search parameter is matched (exact vs partial, AND vs OR, units, scales, defaults). Answer 'how does X work' questions from this, not from memory.",
+      inputSchema: serverToolInputs.explainFilters,
+      execute: async ({ topic }) => {
+        const t = topic?.trim();
+        if (t && t !== "all") {
+          const key = Object.keys(FILTER_DOCS).find((k) => k.toLowerCase() === t.toLowerCase()) ?? Object.keys(FILTER_DOCS).find((k) => k.toLowerCase().includes(t.toLowerCase()));
+          if (key) return { [key]: FILTER_DOCS[key], combining: FILTER_DOCS.combining };
+        }
+        return { ...FILTER_DOCS, cardTypes: Object.fromEntries(Object.keys(CARD_TYPES).map((k) => [k, CARD_TYPES[k].label])), positions: POSITIONS };
+      },
+    }),
+
+    list_formations: tool({
+      description: "All 28 formations grouped by the eight in-game tabs, each with a one-line description of its shape and style.",
+      inputSchema: serverToolInputs.listFormations,
+      execute: async () => ({ tabs: listFormationsCompact(), total: FORMATION_NAMES.length }),
+    }),
+
+    get_formation: tool({
+      description: "One formation in depth: slot index and role for each of the 11 positions, defender/midfielder/attacker counts, style, strengths, weaknesses and what kind of players it needs.",
+      inputSchema: serverToolInputs.getFormation,
+      execute: async ({ name }) => {
+        const key = name.replace(/\s+/g, "").replace(/[–—_/]/g, "-");
+        return describeFormation(key) ?? { error: `Unknown formation "${name}"`, available: FORMATION_NAMES };
+      },
+    }),
+
+    rank_formations: tool({
+      description: "Rank all formations by how well the players currently in the user's squad (XI plus bench) fit them, with natural/secondary/adapted counts and the roles left unfilled.",
+      inputSchema: serverToolInputs.rankFormations,
+      execute: async ({ top }) => {
+        const squad = ctx.squad;
+        const players = squad ? [...squad.slots.filter((p): p is PlayerRow => !!p), ...squad.bench] : [];
+        if (!players.length) return { error: "The squad is empty, so there is nothing to rank. Add players first or ask about formations in general." };
+        const ranked = FORMATION_NAMES.map((f) => assessFormation(f, players)).sort((a, b) => b.score - a.score).slice(0, top ?? 5);
+        const names = new Map(players.map((p) => [p.id, p.display_name]));
+        return {
+          current: squad!.formation,
+          ranked: ranked.map((r) => ({
+            formation: r.formation,
+            counts: r.counts,
+            unfilledRoles: r.emptyRoles,
+            benchedOut: r.unplaced.map((id) => names.get(id)),
+            placement: r.placed.map((x) => ({ slot: x.slot, role: x.role, player: names.get(x.playerId), fit: x.fit })),
+          })),
+        };
+      },
+    }),
+
+    get_squad: tool({
+      description: "The user's current squad as shown in the builder right now: formation, each slot with role/player/fit, bench, team ratings, empty slots and weakest players.",
+      inputSchema: serverToolInputs.getSquad,
+      execute: async () => (ctx.squad ? describeSquad(ctx.squad) : { error: "No squad state was provided." }),
+    }),
+
+    suggest_for_slot: tool({
+      description:
+        "Best candidates for one slot of the current squad, ranked by positional fit (natural, secondary, adapted) then OVR, excluding players already in the squad, with the OVR change versus the current occupant. Accepts the same filters as search_players except pos.",
+      inputSchema: serverToolInputs.suggestForSlot,
+      execute: async (input) => {
+        const squad = ctx.squad ?? emptySquad();
+        const roleSlot = FORMATIONS[squad.formation]?.[input.slot];
+        if (!roleSlot) return { error: "Slot out of range for this formation." };
+        const allowAdapted = input.allowAdapted !== false;
+        const positions = POSITIONS.filter((p) => (allowAdapted ? slotFit(roleSlot.role, p) !== "out" : p === roleSlot.role));
+        const { slot: _s, allowAdapted: _a, limit, ...rest } = input;
+        void _s; void _a;
+        const f = rest as FilterInput;
+        const resolved = await resolveNames(f);
+        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value);
+        if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
+        const filters = toFilters({ ...f, pos: positions as FilterInput["pos"] }, resolved, { limit: 60 });
+        const res = await searchPlayers(filters);
+        const inSquad = new Set([...squad.slots.filter(Boolean).map((p) => p!.id), ...squad.bench.map((p) => p.id)]);
+        const current = squad.slots[input.slot];
+        const rank: Record<Fit, number> = { natural: 0, secondary: 1, adapted: 2, out: 3 };
+        const rows = res.items
+          .filter((p) => !inSquad.has(p.id))
+          .map((p) => ({ p, fit: slotFit(roleSlot.role, p.pos, p.sec_pos) }))
+          .sort((a, b) => rank[a.fit] - rank[b.fit])
+          .slice(0, limit ?? 8)
+          .map(({ p, fit }) => ({ ...compactPlayer(p), fit, ovrChange: current ? p.final_ovr - current.final_ovr : null }));
+        return { slot: input.slot, role: roleSlot.role, currentPlayer: current ? compactPlayer(current) : null, candidates: rows, matchedPositions: positions, totalMatching: res.total };
+      },
+    }),
+  };
+}
+
+/** Builder tools run in the browser: declared here without `execute` so the model can call them. */
+export const clientToolDefs = {
+  apply_lineup: tool({
+    description:
+      "Change the user's squad in the builder: optionally switch formation and rename, then place players on slots (by slot index 0-10) and the bench (by player id). By default it merges into the current squad; pass replace:true to start from empty. Only use ids that came from search or get_players results. Returns the updated squad.",
+    inputSchema: clientToolInputs.applyLineup,
+  }),
+  set_formation: tool({
+    description: "Switch the builder to another formation. Players keep their slot index, so check roles afterwards.",
+    inputSchema: clientToolInputs.setFormation,
+  }),
+  remove_players: tool({
+    description: "Remove players from the XI by slot index or by player id, and optionally empty the bench.",
+    inputSchema: clientToolInputs.removePlayers,
+  }),
+  clear_squad: tool({
+    description: "Empty the whole squad (XI and bench). Only when the user clearly asks to start over. The user can undo it.",
+    inputSchema: clientToolInputs.clearSquad,
+  }),
+  autofill_squad: tool({
+    description: "Fill the XI and bench with the highest-rated players for the formation, optionally limited to one team or nationality or an OVR ceiling. Replaces the current players.",
+    inputSchema: clientToolInputs.autofillSquad,
+  }),
+  show_in_picker: tool({
+    description: "Show a filtered player list in the builder's own picker panel (same filters as search_players, optionally for a slot) so the user can browse and click players themselves.",
+    inputSchema: clientToolInputs.showInPicker,
+  }),
+  rename_squad: tool({
+    description: "Rename the squad.",
+    inputSchema: clientToolInputs.renameSquad,
+  }),
+  ask_user: tool({
+    description:
+      "Ask the user 1-4 multiple-choice questions and wait for their answers. Use whenever the request is unclear, a choice is theirs to make, or to confirm they are happy with a result. Each question needs 2-4 options with your pick first marked '(Recommended)'. The UI adds free text and Skip itself. Batch related questions in one call. Returns {answers:{id: label | [labels] | text}} or {skipped:true}.",
+    inputSchema: clientToolInputs.askUser,
+  }),
+  update_mission: tool({
+    description:
+      "Record or update the mission you are pursuing for the user: goal, checkable success criteria, status and notes. Call it at the start of any multi-step job and whenever the goal, criteria or status change. It survives context compaction, so it is how you remember the objective in a long chat.",
+    inputSchema: clientToolInputs.updateMission,
+  }),
+};
+

@@ -86,3 +86,26 @@ If the Upstash database is recreated in `us-east-1` or `us-east-2`, Redis drops 
 - Reviews are stored per player against a hashed IP + user agent, with no raw IP kept. A repeat post from the same client replaces the earlier review.
 - Vercel only gets the object-storage endpoint (public read). The S3 write credentials stay out of the runtime.
 - Security headers are set in `next.config.ts`.
+
+## Squad assistant (AI chat)
+
+The sparkle button on the Builder opens a chat that can search the whole database and edit the squad.
+
+```
+Browser (useChat) ──POST /api/chat──▶ ToolLoopAgent (AI SDK 7) ──▶ FreeRouter (OpenAI-compatible) ──▶ model
+   │   ▲                                   │ server tools run here: search_players, get_players, lookup_names,
+   │   └── streamed parts + tool calls ────┘ list_teams, explain_filters, list/get_formation, rank_formations,
+   │                                          get_squad, suggest_for_slot
+   └── client tools run in the browser against the live builder: apply_lineup, set_formation, remove_players,
+       clear_squad, autofill_squad, show_in_picker, rename_squad, update_mission, and ask_user (interactive questions)
+```
+
+- **Provider**: `FREEROUTER_API_KEY` (required), `FREEROUTER_BASE_URL` (default `https://api.freerouter.com/v1`), `FREEROUTER_MODEL`. Without a key `/api/chat` answers 503 and the chat says so.
+- **Loop**: up to 12 model steps per request. Client tools have no server `execute`, so the request pauses, the browser runs the tool, then the chat resubmits automatically (capped at 36 tool calls per user turn, 40 enforced again on the server).
+- **Mission**: `update_mission` stores the goal, success criteria and status in the browser. The agent checks its work with `get_squad`, then asks the user (`ask_user`) whether they are happy, and keeps going on their feedback until the status is `satisfied`.
+- **Prompt cache friendliness**: the system prompt and tool list are constants. Per-request state (squad, mission) rides in a `[builder state]` block on the user's message, so the history is append-only and the provider can reuse its cached prefix on every request and step. Per-step usage, including cached tokens, is logged as `chat step`.
+- **Context management**: old turns are compacted once into a deterministic `[conversation summary]` (goals, answers, tool facts, squad changes) when the chat passes about 6.5k tokens, and stored, so later requests only append. Inside a tool loop, `prepareStep` shrinks all but the newest two tool results when the loop passes about 9k tokens. Stored and sent history is bounded (80 stored, 40 sent).
+- **Durability**: the conversation and mission live in `localStorage` (`dls:ai-chat:v1`, `dls:ai-mission:v1`) and are repaired on load (interrupted tool calls become errors). "New chat" clears them.
+- **Bounds**: 2,000 characters per message, 24 requests per minute per IP (Upstash), 55 s total per request, 1,800 output tokens per step.
+- **Name matching**: clubs are stored abbreviated, so team, country and card names are fuzzily resolved (`src/lib/chat/match.ts`) and every search reports how each parameter was applied and resolved, plus which filter to drop when nothing matches.
+- **Tests**: `pnpm test` runs unit tests and live-database tool tests (needs `DATABASE_URL`). Set `CHAT_MOCK=1` (never honoured in production) to drive the UI with a scripted stand-in model.

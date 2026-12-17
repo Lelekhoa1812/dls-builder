@@ -1,0 +1,198 @@
+import { FORMATIONS, FORMATION_NAMES, slotFit } from "@/lib/dls/formations";
+import { BENCH_SIZE, emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
+import type { PlayerRow } from "@/lib/dls/types";
+import { clientToolInputs, type SquadSnapshot } from "./schemas";
+import { saveMission } from "./mission";
+
+/** What the chat needs from the squad builder. The builder implements this against its own state. */
+export type BuilderController = {
+  getSquad(): SquadState;
+  /** Replace the squad. Pushes an undo step labelled for the chat's Undo button. */
+  setSquad(next: SquadState, label: string): void;
+  /** Show a filtered list in the player picker. `fp` uses the picker's own parameter names. */
+  showInPicker(opts: { fp: Record<string, string>; q?: string; pos?: string; slot?: number }): void;
+  undo(): string | null;
+  undoLabel(): string | null;
+};
+
+export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "update_mission"] as const;
+export type ClientToolName = (typeof CLIENT_TOOL_NAMES)[number];
+export const isClientTool = (n: string): n is ClientToolName => (CLIENT_TOOL_NAMES as readonly string[]).includes(n);
+
+export function snapshotSquad(s: SquadState): SquadSnapshot {
+  return { name: s.name, formation: s.formation, slots: s.slots.map((p) => p?.id ?? null), bench: s.bench.map((p) => p.id) };
+}
+
+const r1 = (n: number | null) => (n == null ? null : Math.round(n * 10) / 10);
+
+/** Compact result returned to the model after a builder change, so it can verify what actually happened. */
+export function summarise(s: SquadState) {
+  const roles = FORMATIONS[s.formation];
+  const rt = squadRatings(s);
+  return {
+    name: s.name,
+    formation: s.formation,
+    filled: rt.filled,
+    slots: roles.map((r, i) => {
+      const p = s.slots[i];
+      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
+    }),
+    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr})`),
+    ratings: { overall: r1(rt.overall), att: r1(rt.att), mid: r1(rt.mid), def: r1(rt.def), gk: r1(rt.gk) },
+    outOfPosition: rt.fit.out,
+  };
+}
+
+async function fetchPlayers(ids: number[]): Promise<Map<number, PlayerRow>> {
+  const out = new Map<number, PlayerRow>();
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 40) {
+    const r = await fetch(`/api/players/batch?ids=${unique.slice(i, i + 40).join(",")}`);
+    if (!r.ok) throw new Error("Could not load those players");
+    const d = (await r.json()) as { items: PlayerRow[] };
+    for (const p of d.items) out.set(p.id, p);
+  }
+  return out;
+}
+
+type Resolved = { team: { value: string | null }[]; country: { value: string | null }[]; card: { value: string | null }[] };
+async function resolveStored(input: { team?: string[]; country?: string[]; card?: string[] }): Promise<Resolved> {
+  if (!input.team?.length && !input.country?.length && !input.card?.length) return { team: [], country: [], card: [] };
+  const r = await fetch("/api/chat/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  if (!r.ok) throw new Error("Could not resolve those names");
+  return r.json();
+}
+
+const withoutPlayer = (s: SquadState, id: number): SquadState => ({ ...s, slots: s.slots.map((x) => (x?.id === id ? null : x)), bench: s.bench.filter((x) => x.id !== id) });
+
+/** Executes one builder tool in the browser. Returns the model-facing result; throws on failure. */
+export async function runClientTool(name: ClientToolName, rawInput: unknown, c: BuilderController): Promise<unknown> {
+  switch (name) {
+    case "apply_lineup": {
+      const input = clientToolInputs.applyLineup.parse(rawInput);
+      let s = c.getSquad();
+      if (input.formation && !(input.formation in FORMATIONS)) return { ok: false, error: `Unknown formation "${input.formation}"`, available: FORMATION_NAMES };
+      if (input.replace) s = { ...emptySquad(input.formation ?? s.formation), name: s.name };
+      else if (input.formation) s = { ...s, formation: input.formation };
+      if (input.name) s = { ...s, name: input.name };
+      const ids = [...(input.slots ?? []).map((x) => x.playerId), ...(input.bench ?? [])];
+      const players = await fetchPlayers(ids);
+      const missing = ids.filter((id) => !players.has(id));
+      const notes: string[] = [];
+      for (const { slot, playerId } of input.slots ?? []) {
+        const p = players.get(playerId);
+        if (!p) continue;
+        s = withoutPlayer(s, playerId);
+        const slots = [...s.slots];
+        slots[slot] = p;
+        s = { ...s, slots };
+        const role = FORMATIONS[s.formation][slot].role;
+        const fit = slotFit(role, p.pos, p.sec_pos);
+        if (fit === "out") notes.push(`${p.display_name} (${p.pos}) is out of position at ${role}`);
+      }
+      if (input.bench) {
+        const benchPlayers = input.bench.map((id) => players.get(id)).filter((p): p is PlayerRow => !!p);
+        for (const p of benchPlayers) s = withoutPlayer(s, p.id);
+        s = { ...s, bench: benchPlayers.slice(0, BENCH_SIZE) };
+      }
+      c.setSquad(s, "Updated lineup");
+      return { ok: true, ...(missing.length ? { missingIds: missing } : {}), ...(notes.length ? { warnings: notes } : {}), squad: summarise(s) };
+    }
+    case "set_formation": {
+      const { formation } = clientToolInputs.setFormation.parse(rawInput);
+      if (!(formation in FORMATIONS)) return { ok: false, error: `Unknown formation "${formation}"`, available: FORMATION_NAMES };
+      const s = { ...c.getSquad(), formation };
+      c.setSquad(s, `Formation ${formation}`);
+      return { ok: true, squad: summarise(s) };
+    }
+    case "remove_players": {
+      const input = clientToolInputs.removePlayers.parse(rawInput);
+      let s = c.getSquad();
+      const slots = [...s.slots];
+      for (const i of input.slots ?? []) slots[i] = null;
+      s = { ...s, slots };
+      for (const id of input.playerIds ?? []) s = withoutPlayer(s, id);
+      if (input.bench) s = { ...s, bench: [] };
+      c.setSquad(s, "Removed players");
+      return { ok: true, squad: summarise(s) };
+    }
+    case "clear_squad": {
+      clientToolInputs.clearSquad.parse(rawInput);
+      const cur = c.getSquad();
+      const s = { ...emptySquad(cur.formation), name: cur.name };
+      c.setSquad(s, "Cleared squad");
+      return { ok: true, squad: summarise(s) };
+    }
+    case "autofill_squad": {
+      const input = clientToolInputs.autofillSquad.parse(rawInput);
+      const cur = c.getSquad();
+      const formation = input.formation ?? cur.formation;
+      if (!(formation in FORMATIONS)) return { ok: false, error: `Unknown formation "${formation}"`, available: FORMATION_NAMES };
+      const res = await resolveStored({ team: input.team ? [input.team] : [], country: input.country ? [input.country] : [] });
+      const team = res.team[0]?.value;
+      const country = res.country[0]?.value;
+      if ((input.team && !team) || (input.country && !country)) return { ok: false, error: `Could not match ${!team && input.team ? `team "${input.team}"` : `country "${input.country}"`}. Use lookup_names to find the stored name.` };
+      const p = new URLSearchParams({ formation });
+      if (team) p.set("team", team);
+      if (country) p.set("country", country);
+      if (input.maxOvr) p.set("maxOvr", String(input.maxOvr));
+      if (input.includeSpecial) p.set("special", "1");
+      const r = await fetch(`/api/squads/autofill?${p}`);
+      const d = await r.json();
+      if (!r.ok) return { ok: false, error: d.error ?? "Autofill failed" };
+      const s: SquadState = { ...cur, formation, slots: d.slots, bench: (d.bench as PlayerRow[]).slice(0, BENCH_SIZE) };
+      c.setSquad(s, "Best XI");
+      return { ok: true, squad: summarise(s) };
+    }
+    case "show_in_picker": {
+      const input = clientToolInputs.showInPicker.parse(rawInput);
+      const res = await resolveStored({ team: input.team, country: input.country, card: input.card });
+      const fp: Record<string, string> = {};
+      const vals = (xs: { value: string | null }[]) => xs.map((x) => x.value).filter((v): v is string => !!v);
+      if (vals(res.team).length) fp.team = vals(res.team).join(",");
+      if (vals(res.country).length) fp.country = vals(res.country).join(",");
+      if (vals(res.card).length) fp.card = vals(res.card).join(",");
+      const unresolved = [...(input.team ?? []).filter((_, i) => !res.team[i]?.value), ...(input.country ?? []).filter((_, i) => !res.country[i]?.value), ...(input.card ?? []).filter((_, i) => !res.card[i]?.value)];
+      for (const k of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "sort", "dir"] as const) if (input[k] !== undefined) fp[k] = String(input[k]);
+      for (const k of ["market", "special", "retired"] as const) if (input[k] !== undefined) fp[k] = input[k] ? "1" : "0";
+      for (const [s, v] of Object.entries(input.minStats ?? {})) if (typeof v === "number" && v > 0) fp[`min_${s}`] = String(v);
+      const pos = input.pos?.[0];
+      c.showInPicker({ fp, q: input.q, pos: input.slot === undefined ? pos : undefined, slot: input.slot });
+      return {
+        ok: true,
+        shown: { filters: fp, q: input.q ?? null, position: pos ?? null },
+        ...(input.pos && input.pos.length > 1 ? { note: `The picker takes one position at a time; showing ${pos}. Use search_players for several.` } : {}),
+        ...(unresolved.length ? { unmatchedNames: unresolved } : {}),
+      };
+    }
+    case "update_mission": {
+      const m = clientToolInputs.updateMission.parse(rawInput);
+      saveMission({ ...m, updatedAt: Date.now() });
+      window.dispatchEvent(new Event("dls:mission"));
+      return { ok: true, mission: m };
+    }
+    case "rename_squad": {
+      const { name: n } = clientToolInputs.renameSquad.parse(rawInput);
+      const s = { ...c.getSquad(), name: n };
+      c.setSquad(s, "Renamed squad");
+      return { ok: true, squad: summarise(s) };
+    }
+  }
+}
+
+/** Quick add used by the "+" button on result rows: first free natural slot, else any free slot, else the bench. */
+export async function addPlayerToSquad(id: number, c: BuilderController): Promise<string> {
+  const p = (await fetchPlayers([id])).get(id);
+  if (!p) return "Couldn't find that player.";
+  const s = withoutPlayer(c.getSquad(), id);
+  const roles = FORMATIONS[s.formation];
+  const natural = s.slots.findIndex((x, i) => !x && slotFit(roles[i].role, p.pos, p.sec_pos) !== "out");
+  const any = s.slots.findIndex((x) => !x);
+  const idx = natural >= 0 ? natural : any;
+  let next: SquadState;
+  if (idx >= 0) next = { ...s, slots: s.slots.map((x, i) => (i === idx ? p : x)) };
+  else if (s.bench.length < BENCH_SIZE) next = { ...s, bench: [...s.bench, p] };
+  else return "The XI and bench are full. Remove someone first.";
+  c.setSquad(next, `Added ${p.display_name}`);
+  return idx >= 0 ? `Added ${p.display_name} at ${roles[idx].role}.` : `Added ${p.display_name} to the bench.`;
+}

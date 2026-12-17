@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { UIMessage } from "ai";
+import { rankCandidates, resolveOne, type Candidate } from "../src/lib/chat/match";
+import { boundHistory, compactConversation, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK } from "../src/lib/chat/history";
+import { trimToolResults } from "../src/lib/chat/context";
+import { assessFormation, describeFormation } from "../src/lib/chat/formation-info";
+import { INSTRUCTIONS } from "../src/lib/chat/prompt";
+import { searchPlayersInput, clientToolInputs } from "../src/lib/chat/schemas";
+import { FORMATION_NAMES } from "../src/lib/dls/formations";
+
+const teams: Candidate[] = [
+  ["R Madrid", "Real Madrid"], ["Manchester C", "Manchester City"], ["Manchester U", "Manchester United"], ["J Turin", "Juventus"], ["Paris", "Paris Saint-Germain"],
+  ["Paris FC", "Paris"], ["Tottenham", "Tottenham Hotspur"], ["A Madrid", "Atlético Madrid"], ["I Milan", "Inter Milan"], ["A Milan", "AC Milan"], ["Barcelona", "Barcelona"],
+  ["Sheffield U", "Sheffield United"], ["Sheffield W", "Sheffield Wednesday"], ["Wolves", "Wolverhampton Wanderers"], ["Free Agent", "Free Agent"],
+].map(([value, full]) => ({ value, labels: [full] }));
+
+test("team names resolve to stored abbreviations", () => {
+  const cases: Record<string, string> = {
+    "Real Madrid": "R Madrid", "real madrid": "R Madrid", "man city": "Manchester C", "Man City": "Manchester C", "manchester city": "Manchester C",
+    "man utd": "Manchester U", "psg": "Paris", "Paris Saint-Germain": "Paris", juve: "J Turin", Juventus: "J Turin", spurs: "Tottenham", atletico: "A Madrid",
+    "Atlético Madrid": "A Madrid", "inter": "I Milan", "ac milan": "A Milan", barca: "Barcelona", wolves: "Wolves", "sheffield wednesday": "Sheffield W",
+  };
+  for (const [input, want] of Object.entries(cases)) {
+    const r = resolveOne(input, teams);
+    assert.equal(r.value, want, `${input} -> ${r.value} (${r.confidence})`);
+  }
+});
+
+test("ambiguous and unknown names are flagged, not guessed", () => {
+  assert.equal(resolveOne("sheffield", teams).confidence, "ambiguous");
+  assert.equal(resolveOne("xyzzy fc", teams).value, null);
+  assert.equal(resolveOne("", teams).value, null);
+  assert.ok(rankCandidates("madrid", teams).length >= 2);
+});
+
+test("exact stored names pass through unchanged", () => {
+  const r = resolveOne("Free Agent", teams);
+  assert.deepEqual([r.value, r.confidence], ["Free Agent", "exact"]);
+});
+
+const user = (id: string, text: string, extra: UIMessage["parts"] = []): UIMessage => ({ id, role: "user", parts: [{ type: "text", text }, ...extra] });
+const asst = (id: string, parts: UIMessage["parts"]): UIMessage => ({ id, role: "assistant", parts });
+const searchPart = (n = 20): UIMessage["parts"][number] =>
+  ({ type: "tool-search_players", toolCallId: `c${n}`, state: "output-available", input: {}, output: { total: 99, applied: ["position CB"], players: Array.from({ length: n }, (_, i) => ({ id: i, name: "P" + i + "x".repeat(60), team: "Some Club Name", country: "Brazil", card: "normal" })) } }) as never;
+
+test("boundHistory never starts on an assistant/tool message", () => {
+  const msgs = [user("u1", "a"), asst("a1", [searchPart()]), user("u2", "b"), asst("a2", [{ type: "text", text: "x" }]), user("u3", "c")];
+  for (let limit = 1; limit <= 5; limit++) assert.equal(boundHistory(msgs, limit)[0].role, "user");
+  assert.equal(boundHistory(msgs, 10).length, 5);
+});
+
+test("slimMessages shrinks old tool lists but keeps the latest turn whole", () => {
+  const msgs = [user("u1", "a"), asst("a1", [searchPart(20)]), user("u2", "b"), asst("a2", [searchPart(20)])];
+  const out = slimMessages(msgs);
+  const len = (m: UIMessage) => ((m.parts[0] as unknown as { output: { players: unknown[] } }).output.players.length);
+  assert.equal(len(out[1]), 6);
+  assert.equal(len(out[3]), 20);
+  assert.equal(len(msgs[1]), 20, "input not mutated");
+});
+
+test("sanitizeStored repairs interrupted tool calls and streaming text", () => {
+  const broken = [
+    user("u1", "hi"),
+    asst("a1", [{ type: "tool-ask_user", toolCallId: "x", state: "input-available", input: { questions: [] } } as never, { type: "text", text: "partial", state: "streaming" } as never]),
+    { id: "bad", role: "system", parts: [] },
+    null,
+  ];
+  const out = sanitizeStored(broken);
+  assert.equal(out.length, 2);
+  const tool = out[1].parts[0] as unknown as { state: string };
+  assert.equal(tool.state, "output-error");
+  assert.equal((out[1].parts[1] as unknown as { state: string }).state, "done");
+  assert.deepEqual(sanitizeStored("nope"), []);
+});
+
+test("compaction keeps the recent turns verbatim and remembers goals, answers and squad changes", () => {
+  const msgs: UIMessage[] = [];
+  for (let i = 0; i < 8; i++) {
+    msgs.push(user(`u${i}`, `Request number ${i}: ${"build a fast side ".repeat(40)}`, [{ type: "text", text: `${STATE_MARK}\n${"slot ".repeat(200)}` }]));
+    msgs.push(asst(`a${i}`, [
+      searchPart(25),
+      { type: "tool-ask_user", toolCallId: `q${i}`, state: "output-available", input: { questions: [{ id: "f", question: "Which formation?" }] }, output: { answers: { f: "4-3-3" } } } as never,
+      { type: "tool-apply_lineup", toolCallId: `l${i}`, state: "output-available", input: {}, output: { ok: true, squad: { formation: "4-3-3", filled: 11, ratings: { overall: 84.2 } } } } as never,
+      { type: "text", text: `Done round ${i}` },
+    ]));
+  }
+  assert.ok(needsCompaction(msgs));
+  const out = compactConversation(msgs);
+  assert.ok(out.length < msgs.length);
+  assert.equal(out[0].role, "user");
+  const summary = (out[0].parts[0] as { text: string }).text;
+  assert.ok(summary.startsWith(SUMMARY_MARK));
+  assert.match(summary, /Which formation\? => "4-3-3"/);
+  assert.match(summary, /apply_lineup -> 4-3-3, 11\/11 filled, OVR 84.2/);
+  assert.match(summary, /Request number 0/);
+  assert.ok(summary.length < 3200);
+  // Recent turns are untouched.
+  assert.equal(out[out.length - 1].id, "a7");
+  assert.equal(out.filter((m) => m.role === "user").length, 3);
+  // Compacting again folds the old summary in and stays bounded and idempotent in shape.
+  const again = compactConversation([...out, user("u9", "more"), asst("a9", [{ type: "text", text: "ok" }]), user("u10", "even more"), asst("a10", [{ type: "text", text: "ok" }])]);
+  assert.ok((again[0].parts[0] as { text: string }).text.length < 3200);
+  assert.match((again[0].parts[0] as { text: string }).text, /Request number/);
+});
+
+test("trimToolResults shrinks only old tool results and only when large", () => {
+  const big = { type: "json" as const, value: { players: Array.from({ length: 25 }, (_, i) => ({ id: i, name: "x".repeat(120) })) } };
+  const tool = (id: string) => ({ role: "tool" as const, content: [{ type: "tool-result" as const, toolCallId: id, toolName: "search_players", output: big }] });
+  const small = [{ role: "user" as const, content: "hi" }, tool("a")];
+  assert.equal(trimToolResults(small as never), null);
+  const msgs = [{ role: "user" as const, content: "hi".repeat(2000) }, tool("a"), tool("b"), tool("c"), tool("d"), tool("e"), tool("f"), tool("g"), tool("h"), tool("i"), tool("j")];
+  const out = trimToolResults(msgs as never)!;
+  const rows = (m: unknown) => ((m as { content: { output: { value: { players: unknown[] } } }[] }).content[0].output.value.players.length);
+  assert.equal(rows(out[1]), 6, "oldest shrunk (5 rows + marker)");
+  assert.equal(rows(out[10]), 25, "newest intact");
+  assert.equal(rows(out[9]), 25, "second newest intact");
+  assert.equal(JSON.stringify(trimToolResults(out as never) ?? out), JSON.stringify(out), "idempotent");
+});
+
+test("static system prompt has nothing per-request and documents the loop, questions and filters", () => {
+  assert.ok(!/\d{4}-\d{2}-\d{2}/.test(INSTRUCTIONS), "no dates");
+  for (const k of ["ask_user", "update_mission", "get_squad", "explain_filters", "AND", "OR", "Free Agent"]) assert.ok(INSTRUCTIONS.includes(k), k);
+  assert.ok(INSTRUCTIONS.length < 14000);
+});
+
+test("formation descriptions cover all formations", () => {
+  assert.equal(FORMATION_NAMES.length, 28);
+  for (const n of FORMATION_NAMES) {
+    const d = describeFormation(n)!;
+    assert.equal(d.slots.length, 11, n);
+    assert.ok(d.summary, `${n} summary`);
+    assert.ok(d.tab, `${n} tab`);
+    assert.equal(d.counts.DEF + d.counts.MID + d.counts.ATT, 10, n);
+  }
+  assert.equal(describeFormation("9-9-9"), null);
+});
+
+test("assessFormation prefers natural fits", () => {
+  const p = (id: number, pos: string, ovr = 80) => ({ id, pos, sec_pos: null, final_ovr: ovr, ovr_exact: ovr, display_name: "p" + id }) as never;
+  const squad = [p(1, "GK"), p(2, "CB"), p(3, "CB"), p(4, "LB"), p(5, "RB"), p(6, "CM"), p(7, "CM"), p(8, "CM"), p(9, "LW"), p(10, "CF"), p(11, "RW")];
+  const a = assessFormation("4-3-3", squad);
+  assert.equal(a.counts.natural, 11);
+  const b = assessFormation("3-5-2", squad);
+  assert.ok(a.score > b.score);
+});
+
+test("tool input schemas accept loose model output", () => {
+  const ok = searchPlayersInput.parse({ pos: ["CF"], minStats: { spe: "85" }, ovrMin: "80", limit: "5", market: true });
+  assert.equal(ok.minStats?.spe, 85);
+  assert.equal(ok.ovrMin, 80);
+  assert.throws(() => searchPlayersInput.parse({ pos: ["XX"] }));
+  assert.throws(() => searchPlayersInput.parse({ limit: 500 }));
+  clientToolInputs.askUser.parse({ questions: [{ id: "a", question: "Q?", options: [{ label: "A (Recommended)" }, { label: "B", description: "x" }] }] });
+  assert.throws(() => clientToolInputs.askUser.parse({ questions: [{ id: "a", question: "Q?", options: [{ label: "only one" }] }] }));
+  assert.throws(() => clientToolInputs.askUser.parse({ questions: [] }));
+});
