@@ -10,12 +10,15 @@ const POS_ALIASES: Record<string, string> = { ST: "CF", STRIKER: "CF", FW: "CF",
 const position = z.preprocess((v) => (typeof v === "string" ? (POS_ALIASES[v.trim().toUpperCase()] ?? v.trim().toUpperCase()) : v), z.enum(POSITIONS));
 const num = (min: number, max: number) => z.coerce.number().min(min).max(max);
 /** Models sometimes send one value where a list is expected; accept both. */
+const GROUPS: Record<string, string[]> = { MID: ["DM", "CM", "AM", "LM", "RM"], MIDFIELDER: ["DM", "CM", "AM", "LM", "RM"], DEF: ["CB", "LB", "RB", "LWB", "RWB"], DEFENDER: ["CB", "LB", "RB", "LWB", "RWB"], FWD: ["LW", "RW", "CF", "SS"], ATT: ["LW", "RW", "CF", "SS"], FORWARD: ["LW", "RW", "CF", "SS"], WINGER: ["LW", "RW"] };
+/** Expands group words (MID, DEF, FWD...) into their positions before validation. */
+const expandGroups = (v: unknown) => (Array.isArray(v) || typeof v === "string" ? ([] as unknown[]).concat(v).flatMap((x) => (typeof x === "string" && GROUPS[x.trim().toUpperCase()]) || [x]) : v);
 const list = <T extends z.ZodType>(item: T) => z.union([z.array(item), item.transform((v) => [v] as z.infer<T>[])]);
 export const STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
 
 export const filterFields = {
   q: z.string().max(80).optional().describe("Name search. Accent-insensitive; every word must appear somewhere in the player's name (AND). 'kvara' finds Kvaratskhelia."),
-  pos: list(position).optional().describe("Primary position(s). OR within the list. Secondary positions are NOT searched."),
+  pos: z.preprocess(expandGroups, list(position)).optional().describe("Primary position(s). OR within the list. Secondary positions are NOT searched. For a group pass ALL its positions: midfielders = [DM,CM,AM,LM,RM], defenders = [CB,LB,RB,LWB,RWB], forwards = [LW,RW,CF,SS], wingers = [LW,RW]. Group words MID, DEF, FWD, ATT are also accepted."),
   card: list(z.string()).optional().describe("Card type(s) by label or key, e.g. 'Dream Star 26', 'classic', 'normal'. Resolved against the real list."),
   team: list(z.string()).optional().describe("Club or national team names as the user says them ('Real Madrid', 'man city', 'Brazil'). Resolved to stored names; check `resolved` in the result."),
   country: list(z.string()).optional().describe("Player nationality, e.g. 'Brazil'. Different from `team`: a Brazilian can play for a club."),

@@ -155,3 +155,9 @@ test("tool input schemas accept loose model output", () => {
   assert.throws(() => clientToolInputs.askUser.parse({ questions: [{ id: "a", question: "Q?", options: [{ label: "only one" }] }] }));
   assert.throws(() => clientToolInputs.askUser.parse({ questions: [] }));
 });
+
+test("position aliases and group words are normalised", () => {
+  const r = searchPlayersInput.parse({ pos: ["ST", "MID"] });
+  assert.deepEqual(r.pos, ["CF", "DM", "CM", "AM", "LM", "RM"]);
+  assert.deepEqual(searchPlayersInput.parse({ pos: "cam" }).pos, ["AM"]);
+});

@@ -189,23 +189,67 @@ export function ToolCard({ part, onAdd, onUndo, canUndo }: { part: ToolPartLike;
   const output = (part.output ?? {}) as Record<string, unknown>;
   const running = part.state === "input-streaming" || part.state === "input-available";
   const failed = part.state === "output-error" || part.state === "output-denied" || output.ok === false || typeof output.error === "string";
-  const label = running ? `${meta.run}…` : failed ? `${meta.run.replace(/ing\b/, "ing")} didn't work` : meta.done(output, input);
+  const reason = failed ? String(part.errorText ?? output.error ?? output.problem ?? "That step didn't finish.").slice(0, 220) : "";
+  const label = running ? `${meta.run}…` : failed ? `${meta.run} didn't finish` : meta.done(output, input);
   const hasDetail = part.state === "output-available" && !failed;
   return (
-    <details className="group my-1 rounded-lg border border-line bg-raised text-xs open:bg-raised" open={name === "search_players" && !running && !failed ? undefined : undefined}>
-      <summary className={cn("flex cursor-pointer list-none items-center gap-1.5 px-2 py-1.5", !hasDetail && "cursor-default")}>
-        {running ? <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" /> : failed ? <AlertTriangle className="size-3.5 shrink-0 text-low" /> : <Check className="size-3.5 shrink-0 text-accent" />}
-        <span className={cn("min-w-0 flex-1 truncate font-medium", failed && "text-low")}>{label}</span>
+    <details className="group rounded-lg border border-line/70 bg-raised/60 text-xs">
+      <summary className={cn("flex list-none items-center gap-2 px-2.5 py-1.5", hasDetail ? "cursor-pointer" : "cursor-default")}>
+        {running ? <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" /> : failed ? <AlertTriangle className="size-3.5 shrink-0 text-ink-3" /> : <Check className="size-3.5 shrink-0 text-accent" />}
+        <span className={cn("min-w-0 flex-1 truncate font-medium", failed ? "text-ink-3" : "text-ink-2")}>{label}</span>
         {MUTATING.has(name) && !running && !failed && canUndo && onUndo && (
           <button type="button" onClick={(e) => { e.preventDefault(); onUndo(); }} className="rounded px-1.5 py-0.5 font-semibold text-accent hover:bg-hover">Undo</button>
         )}
         {hasDetail && <ChevronRight className="size-3.5 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />}
       </summary>
-      {failed && <p className="px-2 pb-1.5 text-low">{part.errorText ?? (output.error as string) ?? "That step failed."}</p>}
-      {hasDetail && <div className="border-t border-line/60 px-2 pb-2"><Detail name={name} input={input} output={output} onAdd={onAdd} /></div>}
+      {failed && <p className="line-clamp-3 px-2.5 pb-2 pl-8 text-ink-3">{reason}</p>}
+      {hasDetail && <div className="border-t border-line/60 px-2.5 pb-2"><Detail name={name} input={input} output={output} onAdd={onAdd} /></div>}
     </details>
   );
 }
+
+/** Several tool steps in a row collapse into one tidy block; it stays open while something is running. */
+function ToolGroup({ parts, onAdd, onUndo, canUndo, undoId }: { parts: ToolPartLike[]; onAdd: (id: number) => void; onUndo: () => void; canUndo: boolean; undoId: string }) {
+  const card = (p: ToolPartLike) => <ToolCard key={p.toolCallId} part={p} onAdd={onAdd} onUndo={onUndo} canUndo={canUndo && p.toolCallId === undoId} />;
+  if (parts.length < 3) return <div className="my-2 space-y-1.5">{parts.map(card)}</div>;
+  const running = parts.some((p) => p.state === "input-streaming" || p.state === "input-available");
+  const failed = parts.filter((p) => p.state === "output-error").length;
+  const current = parts.find((p) => p.state === "input-streaming" || p.state === "input-available");
+  const title = running ? `${(LABELS[getToolName(current as never) as string]?.run ?? "Working")}…` : `Worked through ${parts.length} steps${failed ? ` · ${failed} skipped` : ""}`;
+  return (
+    <details key={running ? "live" : "done"} open={running || undefined} className="group my-2 rounded-lg border border-line/70 bg-raised/40 text-xs">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 font-medium text-ink-2">
+        {running ? <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" /> : <Check className="size-3.5 shrink-0 text-accent" />}
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <ChevronRight className="size-3.5 shrink-0 text-ink-3 transition-transform group-open:rotate-90" />
+      </summary>
+      <div className="space-y-1.5 border-t border-line/60 p-1.5">{parts.map(card)}</div>
+    </details>
+  );
+}
+
+/** Some models leak a malformed tool call as plain text; never show that markup (also while it is still streaming). */
+const cleanText = (t: string) => t.replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, "").replace(/<\/?(arg_key|arg_value|tool_call)>/g, "").trim();
+
+type Seg = { kind: "text"; text: string } | { kind: "tools"; parts: ToolPartLike[] };
+function segments(parts: UIMessage["parts"]): Seg[] {
+  const out: Seg[] = [];
+  for (const p of parts) {
+    if (p.type === "text") {
+      const text = cleanText(p.text);
+      if (text) out.push({ kind: "text", text });
+    } else if (isToolUIPart(p)) {
+      const last = out[out.length - 1];
+      if (last?.kind === "tools") last.parts.push(p as unknown as ToolPartLike);
+      else out.push({ kind: "tools", parts: [p as unknown as ToolPartLike] });
+    }
+  }
+  return out;
+}
+const lastMutating = (parts: UIMessage["parts"]) => {
+  const ids = parts.filter((p) => isToolUIPart(p) && MUTATING.has(getToolName(p as never) as string)).map((p) => (p as unknown as ToolPartLike).toolCallId);
+  return ids[ids.length - 1] ?? "";
+};
 
 export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo }: { message: UIMessage; isLast: boolean; streaming: boolean; onAdd: (id: number) => void; onUndo: () => void; canUndo: boolean }) {
   if (message.role === "user") {
@@ -220,18 +264,17 @@ export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo
       </div>
     );
   }
-  const lastToolIdx = message.parts.map((p, i) => (isToolUIPart(p) && MUTATING.has(getToolName(p as never) as string) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
   return (
     <div className="flex gap-2">
       <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-accent"><Sparkles className="size-3.5" /></span>
       <div className="min-w-0 flex-1 text-sm leading-relaxed text-ink-2">
-        {message.parts.map((part, i) => {
-          if (part.type === "text") return part.text ? <Markdown key={i} text={part.text} /> : null;
-          if (isToolUIPart(part)) {
-            return <ToolCard key={i} part={part as unknown as ToolPartLike} onAdd={onAdd} onUndo={onUndo} canUndo={canUndo && isLast && i === lastToolIdx} />;
-          }
-          return null;
-        })}
+        {segments(message.parts).map((seg, i) =>
+          seg.kind === "text" ? (
+            <Markdown key={i} text={seg.text} />
+          ) : (
+            <ToolGroup key={i} parts={seg.parts} onAdd={onAdd} onUndo={onUndo} canUndo={canUndo && isLast} undoId={lastMutating(message.parts)} />
+          ),
+        )}
         {isLast && streaming && message.parts.every((p) => p.type !== "text" || !p.text) && message.parts.length === 0 && <Loader2 className="size-4 animate-spin text-ink-3" />}
       </div>
     </div>

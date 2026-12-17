@@ -6,8 +6,8 @@ import { cn } from "@/lib/utils";
 export type AskQuestion = { id: string; header?: string; question: string; options: { label: string; description?: string }[]; multiSelect?: boolean };
 type Answer = string | string[];
 
-const RECOMMENDED = /\s*\(recommended\)\s*$/i;
-const clean = (l: string) => l.replace(RECOMMENDED, "");
+const RECOMMENDED = /\(recommended\)/i;
+const clean = (l: string) => l.replace(/\s*\(recommended\)\s*/i, " ").trim();
 
 /**
  * Interactive question card, pinned above the composer. One question at a time with a pager; picking an option

@@ -1,7 +1,7 @@
 "use client";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
-import { ArrowUp, Sparkles, Square, Undo2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
 import { SEND_LIMIT, STATE_MARK, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
@@ -56,6 +56,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   const running = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const [away, setAway] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const { messages, setMessages, sendMessage, addToolOutput, status, error, stop, regenerate, clearError } = useChat({
@@ -192,10 +193,10 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
         <span className="grid size-7 place-items-center rounded-full bg-accent text-accent-ink"><Sparkles className="size-4" /></span>
         <div className="min-w-0 flex-1">
           <h2 className="font-display text-base font-bold uppercase leading-tight tracking-wide">Squad assistant</h2>
-          <p className="truncate text-[11px] text-ink-3">{busy ? (status === "submitted" ? "Thinking…" : "Working…") : "Search, explain and build with you"}</p>
+          <p className="flex items-center gap-1.5 truncate text-[11px] text-ink-3">{busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />}{busy ? "Working on it" : "Ask, search or build"}</p>
         </div>
-        {undoLabel && <button type="button" onClick={undo} title={`Undo: ${undoLabel}`} className="flex h-8 items-center gap-1 rounded-md px-2 text-xs font-semibold text-ink-2 hover:bg-hover"><Undo2 className="size-3.5" /> Undo</button>}
-        {messages.length > 0 && <button type="button" onClick={newChat} className="h-8 rounded-md px-2 text-xs font-semibold text-ink-3 hover:bg-hover hover:text-ink">New chat</button>}
+        {undoLabel && <button type="button" onClick={undo} title={`Undo: ${undoLabel}`} aria-label={`Undo: ${undoLabel}`} className="grid size-8 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"><Undo2 className="size-4" /></button>}
+        {messages.length > 0 && <button type="button" onClick={newChat} title="New chat" aria-label="New chat" className="grid size-8 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"><SquarePen className="size-4" /></button>}
         <button type="button" onClick={onClose} aria-label="Close assistant" className="grid size-8 place-items-center rounded-md hover:bg-hover"><X className="size-4" /></button>
       </header>
 
@@ -211,6 +212,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          setAway(!stick.current);
         }}
         className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3"
         aria-live="polite"
@@ -233,7 +235,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
         {messages.map((m: UIMessage, i) => (
           <MessageView key={m.id} message={m} isLast={i === lastIdx} streaming={busy} onAdd={add} onUndo={undo} canUndo={!!undoLabel} />
         ))}
-        {status === "submitted" && <div className="flex items-center gap-2 pl-8 text-xs text-ink-3"><span className="size-1.5 animate-pulse rounded-full bg-accent" /> Thinking…</div>}
+        {status === "submitted" && <div className="flex items-center gap-2 pl-8 text-xs text-ink-3"><span className="flex gap-1"><i className="size-1.5 animate-bounce rounded-full bg-ink-3 [animation-delay:-0.3s]" /><i className="size-1.5 animate-bounce rounded-full bg-ink-3 [animation-delay:-0.15s]" /><i className="size-1.5 animate-bounce rounded-full bg-ink-3" /></span></div>}
         {waitingOnTools && <div className="pl-8 text-xs text-ink-3">Finishing up…</div>}
         {error && (
           <div role="alert" className="rounded-lg border border-low/40 bg-low/10 px-3 py-2 text-sm text-low">
@@ -243,6 +245,11 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
         )}
       </div>
 
+      {away && busy && (
+        <button type="button" onClick={() => { stick.current = true; setAway(false); scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" }); }} className="absolute bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-line-strong bg-raised px-3 py-1.5 text-xs font-semibold text-ink shadow-lg hover:bg-hover">
+          <ArrowDown className="size-3.5" /> Latest
+        </button>
+      )}
       {flash && <p role="status" className="mx-3 mb-2 rounded-md bg-sunk px-2.5 py-1.5 text-xs text-ink-2">{flash}</p>}
       {pending && <QuestionDock key={pending.toolCallId} questions={pending.questions} onDone={answer} />}
 
@@ -253,7 +260,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
         }}
         className="border-t border-line p-2.5 pb-[max(10px,env(safe-area-inset-bottom))]"
       >
-        <div className="flex items-end gap-2 rounded-xl border border-line bg-sunk px-2.5 py-1.5 focus-within:border-accent">
+        <div className="flex items-end gap-2 rounded-xl border border-line bg-sunk px-2.5 py-1.5 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25">
           <textarea
             ref={inputRef}
             value={input}
@@ -273,7 +280,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
             }}
             placeholder={pending ? "Answer above, or skip" : "Ask or tell me what to build"}
             aria-label="Message the squad assistant"
-            className="max-h-[120px] min-h-8 flex-1 resize-none bg-transparent py-1 text-[15px] outline-none placeholder:text-ink-3 disabled:opacity-60"
+            className="max-h-[120px] min-h-8 flex-1 resize-none bg-transparent py-1 text-[15px] outline-none focus:outline-none focus-visible:!outline-none placeholder:text-ink-3 disabled:opacity-60"
           />
           {busy ? (
             <button type="button" onClick={() => stop()} aria-label="Stop" className="grid size-8 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>

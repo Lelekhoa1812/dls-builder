@@ -195,7 +195,7 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     const f = rest as FilterInput;
     const resolved = await resolveNames(f);
     const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value);
-    if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
+    if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
     const groups = [["GK"], ["CB", "LB", "RB", "LWB", "RWB"], ["DM", "CM", "AM", "LM", "RM"], ["LW", "RW", "SS", "CF"]];
     const pages = await Promise.all(groups.map((pos) => searchPlayers(toFilters({ ...f, pos: pos as FilterInput["pos"] }, resolved, { limit: 60 }))));
     const pool = [...new Map(pages.flatMap((p) => p.items).map((p) => [p.id, p])).values()];
@@ -401,7 +401,7 @@ export function createServerTools(ctx: ToolContext) {
         const f = rest as FilterInput;
         const resolved = await resolveNames(f);
         const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value);
-        if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
+        if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
         const filters = toFilters({ ...f, pos: positions as FilterInput["pos"] }, resolved, { limit: 60 });
         const res = await searchPlayers(filters);
         const inSquad = new Set([...squad.slots.filter(Boolean).map((p) => p!.id), ...squad.bench.map((p) => p.id)]);
