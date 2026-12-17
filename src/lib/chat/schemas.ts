@@ -14,14 +14,19 @@ const GROUPS: Record<string, string[]> = { MID: ["DM", "CM", "AM", "LM", "RM"], 
 /** Expands group words (MID, DEF, FWD...) into their positions before validation. */
 const expandGroups = (v: unknown) => (Array.isArray(v) || typeof v === "string" ? ([] as unknown[]).concat(v).flatMap((x) => (typeof x === "string" && GROUPS[x.trim().toUpperCase()]) || [x]) : v);
 const list = <T extends z.ZodType>(item: T) => z.union([z.array(item), item.transform((v) => [v] as z.infer<T>[])]);
+/** Models sometimes join several names into one comma-separated string and repeat names; split and de-duplicate. */
+const names = z.preprocess((v) => {
+  const parts = ([] as unknown[]).concat(v ?? []).flatMap((x) => (typeof x === "string" ? x.split(/\s*[,;\n]\s*/) : [x])).map((x) => (typeof x === "string" ? x.trim() : x)).filter((x) => x !== "");
+  return v === undefined ? undefined : [...new Set(parts)];
+}, z.array(z.string()));
 export const STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
 
 export const filterFields = {
   q: z.string().max(80).optional().describe("Name search. Accent-insensitive; every word must appear somewhere in the player's name (AND). 'kvara' finds Kvaratskhelia."),
   pos: z.preprocess(expandGroups, list(position)).optional().describe("Primary position(s). OR within the list. Secondary positions are NOT searched. For a group pass ALL its positions: midfielders = [DM,CM,AM,LM,RM], defenders = [CB,LB,RB,LWB,RWB], forwards = [LW,RW,CF,SS], wingers = [LW,RW]. Group words MID, DEF, FWD, ATT are also accepted."),
-  card: list(z.string()).optional().describe("Card type(s) by label or key, e.g. 'Dream Star 26', 'classic', 'normal'. Resolved against the real list."),
-  team: list(z.string()).optional().describe("Club or national team names as the user says them ('Real Madrid', 'man city', 'Brazil'). Resolved to stored names; check `resolved` in the result."),
-  country: list(z.string()).optional().describe("Player nationality, e.g. 'Brazil'. Different from `team`: a Brazilian can play for a club."),
+  card: names.optional().describe("Card type(s) by label or key, e.g. 'Dream Star 26', 'classic', 'normal'. Resolved against the real list."),
+  team: names.optional().describe("Club or national team names as the user says them ('Real Madrid', 'man city', 'Brazil'). Resolved to stored names; check `resolved` in the result."),
+  country: names.optional().describe("Player nationality, e.g. 'Brazil'. Different from `team`: a Brazilian can play for a club."),
   foot: z.enum(["Left", "Right", "Both"]).optional(),
   ovrMin: num(0, 100).optional().describe("Minimum card OVR (integer, 0-100, inclusive)."),
   ovrMax: num(0, 100).optional(),

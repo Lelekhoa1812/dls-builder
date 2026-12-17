@@ -161,3 +161,9 @@ test("position aliases and group words are normalised", () => {
   assert.deepEqual(r.pos, ["CF", "DM", "CM", "AM", "LM", "RM"]);
   assert.deepEqual(searchPlayersInput.parse({ pos: "cam" }).pos, ["AM"]);
 });
+
+test("comma-joined and repeated club names are split and de-duplicated", () => {
+  const r = searchPlayersInput.parse({ team: "Real Madrid, Barcelona, Real Madrid" });
+  assert.deepEqual(r.team, ["Real Madrid", "Barcelona"]);
+  assert.deepEqual(searchPlayersInput.parse({ country: ["Brazil"] }).country, ["Brazil"]);
+});

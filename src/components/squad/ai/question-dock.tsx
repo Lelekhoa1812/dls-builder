@@ -72,11 +72,11 @@ export function QuestionDock({ questions, onDone }: { questions: AskQuestion[]; 
         if (e.key === "ArrowRight" && i < questions.length - 1) setI(i + 1);
         if (e.key === "ArrowLeft" && i > 0) setI(i - 1);
       }}
-      className="mx-3 mb-2 rounded-xl border border-line-strong bg-panel p-3 shadow-card outline-none"
+      className="mx-3 mb-2 flex max-h-[46dvh] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel p-3 shadow-card outline-none"
     >
       {q.header && <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-3">{q.header}</p>}
       <p className="text-sm font-medium leading-snug text-ink">{q.question}</p>
-      <ul className="mt-2.5 space-y-1.5">
+      <ul className="mt-2.5 min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain">
         {q.options.map((o, oi) => {
           const rec = RECOMMENDED.test(o.label);
           return (
@@ -93,7 +93,7 @@ export function QuestionDock({ questions, onDone }: { questions: AskQuestion[]; 
                     {clean(o.label)}
                     {rec && <span className="rounded bg-accent-soft px-1.5 py-px text-[10px] font-semibold text-accent">Recommended</span>}
                   </span>
-                  {o.description && <span className="block text-xs text-ink-3">{o.description}</span>}
+                  {o.description && <span className="block text-xs text-ink-3 [@media(max-height:600px)]:hidden">{o.description}</span>}
                 </span>
                 <ArrowRight className="mt-1 size-3.5 shrink-0 text-ink-3" />
               </button>

@@ -173,7 +173,7 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
       if (!r.ok) return { ok: false, error: plan.error ?? "Planning failed" };
       if (plan.problem) return { ok: false, error: plan.problem, didYouMean: plan.didYouMean };
       const res = await runClientTool("apply_lineup", plan.apply, c);
-      return { ...(res as object), ...(plan.unfilled?.length ? { unfilled: plan.unfilled } : {}), applied: plan.applied, resolved: plan.resolved };
+      return { ...(res as object), ...(plan.unfilled?.length ? { unfilled: plan.unfilled } : {}), applied: plan.applied, resolved: plan.resolved, clubs: plan.clubs };
     }
     case "update_mission": {
       const m = clientToolInputs.updateMission.parse(rawInput);

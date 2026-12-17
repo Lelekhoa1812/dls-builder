@@ -194,8 +194,8 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     void _f;
     const f = rest as FilterInput;
     const resolved = await resolveNames(f);
-    const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value);
-    if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
+    const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value || r.confidence === "ambiguous");
+    if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"${u.value ? " (ambiguous, could be " + [u.value, ...u.alternatives].slice(0, 3).join(" / ") + ")" : ""}`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
     const groups = [["GK"], ["CB", "LB", "RB", "LWB", "RWB"], ["DM", "CM", "AM", "LM", "RM"], ["LW", "RW", "SS", "CF"]];
     const pages = await Promise.all(groups.map((pos) => searchPlayers(toFilters({ ...f, pos: pos as FilterInput["pos"] }, resolved, { limit: 60 }))));
     const pool = [...new Map(pages.flatMap((p) => p.items).map((p) => [p.id, p])).values()];
@@ -220,11 +220,15 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
       bench.push(gk);
       used.add(gk.id);
     }
-    for (const p of pool) {
-      if (bench.length >= wantBench) break;
-      if (!used.has(p.id)) {
-        bench.push(p);
-        used.add(p.id);
+    // Rest of the bench round-robin across defence, midfield and attack so it is not all one position.
+    const lines = pages.slice(1).map((pg) => pg.items.filter((p) => !used.has(p.id)));
+    for (let i = 0; bench.length < wantBench && lines.some((l) => i < l.length); i++) {
+      for (const l of lines) {
+        const p = l[i];
+        if (p && bench.length < wantBench && !used.has(p.id)) {
+          bench.push(p);
+          used.add(p.id);
+        }
       }
     }
     const gaps = chosen.map((p, i) => (p ? null : `${i}:${roles[i].role}`)).filter(Boolean);
@@ -235,7 +239,8 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
       resolved: [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => r.value && r.input !== r.value).map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence })),
       proposal: roles.map((r, i) => (chosen[i] ? { slot: i, role: r.role, ...compactPlayer(chosen[i]!), fit: slotFit(r.role, chosen[i]!.pos, chosen[i]!.sec_pos) } : { slot: i, role: r.role, player: null })),
       bench: bench.map((p) => compactPlayer(p)),
-      unfilled: gaps,
+      clubs: [...new Set([...chosen, ...bench].filter(Boolean).map((p) => p!.team_name))],
+    unfilled: gaps,
       apply: { formation, slots: chosen.map((p, i) => (p ? { slot: i, playerId: p.id } : null)).filter(Boolean), bench: bench.map((p) => p.id), replace: true },
       note: gaps.length ? "Some slots could not be filled with these filters. Loosen them or fill those slots separately." : "Pass `apply` to apply_lineup to put this on the pitch.",
     };

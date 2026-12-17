@@ -110,6 +110,7 @@ run("plan_lineup proposes a full XI in one call with an apply payload", async ()
   assert.equal(new Set(r.proposal.map((p: Any) => p.id)).size, 11, "no duplicates");
   assert.equal(r.proposal[0].pos, "GK");
   assert.equal(r.apply.slots.length, 11);
+  assert.ok(r.bench.filter((b: Any) => b.pos === "GK").length <= 2, "bench is not all keepers");
   assert.ok(r.bench.length >= 5 && r.bench.every((b: Any) => !r.proposal.some((p: Any) => p.id === b.id)));
   const bad = await call("plan_lineup", { team: ["qwertyuiop"] });
   assert.match(bad.problem, /Could not match/);

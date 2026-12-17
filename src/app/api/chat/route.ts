@@ -59,7 +59,12 @@ export async function POST(req: Request) {
       const trimmed = trimToolResults(messages);
       // Loop guard: after repeated identical calls, or near the step budget, make the model answer instead of calling more tools.
       const wrapUp = isRepeating(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2;
-      return { ...(trimmed ? { messages: trimmed } : {}), ...(wrapUp ? { toolChoice: "none" as const } : {}) };
+      // Once a build landed this turn, searching again only burns steps: leave edit tools, questions and the summary.
+      const built = builtThisTurn(messages);
+      return {
+        ...(trimmed ? { messages: trimmed } : {}),
+        ...(wrapUp ? { toolChoice: "none" as const } : built ? { activeTools: POST_BUILD_TOOLS as never } : {}),
+      };
     },
     tools,
     stopWhen: isStepCount(MAX_STEPS_PER_REQUEST),
@@ -82,6 +87,19 @@ export async function POST(req: Request) {
       return friendlyError(e);
     },
   });
+}
+
+const POST_BUILD_TOOLS = ["apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot"];
+
+/** True when build_squad or autofill_squad succeeded since the user's last message. */
+function builtThisTurn(messages: ModelMessage[]) {
+  const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+  return messages.slice(lastUser + 1).some(
+    (m) =>
+      m.role === "tool" &&
+      Array.isArray(m.content) &&
+      m.content.some((p) => p.type === "tool-result" && ["build_squad", "autofill_squad"].includes(p.toolName) && JSON.stringify(p.output).includes('"ok":true')),
+  );
 }
 
 /** True when the last three tool calls were the same tool with the same input. */
