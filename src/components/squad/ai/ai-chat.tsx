@@ -4,7 +4,7 @@ import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIs
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
-import { SEND_LIMIT, STATE_MARK, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { RETRY_MARK, SEND_LIMIT, STATE_MARK, leakedToolCall, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { MessageView } from "./message-view";
@@ -54,6 +54,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   const [flash, setFlash] = useState<string | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const running = useRef(0);
+  const retried = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [away, setAway] = useState(false);
@@ -115,7 +116,14 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
       return;
     }
     saveChat(messages);
-  }, [messages, status, hydrated, setMessages]);
+    // A tool call written as plain text never ran: nudge the model once per user turn to make it properly.
+    const last = messages[messages.length - 1];
+    const turnId = messages.filter((m) => m.role === "user").length;
+    if (running.current === 0 && status === "ready" && leakedToolCall(last) && retried.current !== turnId) {
+      retried.current = turnId;
+      void sendMessage({ role: "user", parts: [{ type: "text", text: `${RETRY_MARK} Your last tool call was written as plain text and did not run. Make it again through the tool interface, using only real ids from earlier tool results (never invent ids).` }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
+    }
+  }, [messages, status, hydrated, setMessages, sendMessage]);
 
   useEffect(() => {
     if (stick.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
@@ -153,7 +161,11 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
 
   const answer = (answers: Record<string, string | string[]> | null) => {
     if (!pending) return;
-    addToolOutput({ tool: "ask_user", toolCallId: pending.toolCallId, output: answers ? { answers } : { skipped: true } } as never);
+    const left = answers ? pending.questions.filter((q) => !(q.id in answers)).map((q) => q.id) : [];
+    const output = answers
+      ? { answers, ...(left.length ? { skipped: left, note: `The user skipped: ${left.join(", ")}. Do NOT ask again, in text or with ask_user: choose sensibly yourself and say what you assumed.` } : {}) }
+      : { skipped: true, note: "The user skipped every question. Do NOT ask again: proceed with sensible defaults and say what you assumed." };
+    addToolOutput({ tool: "ask_user", toolCallId: pending.toolCallId, output } as never);
   };
 
   const newChat = () => {

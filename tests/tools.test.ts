@@ -116,6 +116,25 @@ run("plan_lineup proposes a full XI in one call with an apply payload", async ()
   assert.match(bad.problem, /Could not match/);
 });
 
+run("plan_lineup honours per-role filters and never repeats a person", async () => {
+  const r = await call("plan_lineup", { formation: "4-2-3-1", roleFilters: [{ pos: ["CB"], heightMin: 188 }, { pos: ["LM", "RM", "LW", "RW"], minStats: { spe: 90 } }] });
+  assert.equal(r.unfilled.length, 0);
+  const cbs = r.proposal.filter((p: Any) => p.role === "CB");
+  assert.ok(cbs.length === 2 && cbs.every((p: Any) => p.height >= 188), `CB heights ${cbs.map((p: Any) => p.height)}`);
+  const wide = r.proposal.filter((p: Any) => ["LM", "RM"].includes(p.role));
+  const fast = await call("get_players", { ids: wide.map((p: Any) => p.id) });
+  assert.ok(fast.players.every((p: Any) => p.stats.spe >= 90), "wide players are fast");
+  assert.equal(r.relaxed, undefined, "nothing needed relaxing");
+  const names = [...r.proposal, ...r.bench].map((p: Any) => p.name);
+  assert.equal(new Set(names).size, names.length, "each person once");
+});
+
+run("plan_lineup relaxes numeric limits for slots nobody satisfies, and says so", async () => {
+  const r = await call("plan_lineup", { formation: "4-3-3", country: ["Brazil"], minStats: { spe: 95 }, benchSize: 0 });
+  assert.equal(r.unfilled.length, 0);
+  assert.ok(r.relaxed.length > 0 && r.relaxed.every((x: Any) => x.dropped));
+});
+
 run("batch lookup returns requested ids", async () => {
   const rows = await getPlayersByIds([1, 2, 3]);
   assert.ok(rows.length >= 1);

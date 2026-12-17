@@ -35,9 +35,9 @@ export function summarise(s: SquadState) {
     filled: rt.filled,
     slots: roles.map((r, i) => {
       const p = s.slots[i];
-      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
+      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
     }),
-    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr})`),
+    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country})`),
     ratings: { overall: r1(rt.overall), att: r1(rt.att), mid: r1(rt.mid), def: r1(rt.def), gk: r1(rt.gk) },
     outOfPosition: rt.fit.out,
   };
@@ -76,6 +76,11 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
       else if (input.formation) s = { ...s, formation: input.formation };
       if (input.name) s = { ...s, name: input.name };
       const ids = [...(input.slots ?? []).map((x) => x.playerId), ...(input.bench ?? [])];
+      // One player per slot: a repeated id would silently collapse the lineup, so reject it and let the model fix it.
+      const seen = new Map<number, number[]>();
+      for (const { slot, playerId } of input.slots ?? []) seen.set(playerId, [...(seen.get(playerId) ?? []), slot]);
+      const dupes = [...seen].filter(([, sl]) => sl.length > 1);
+      if (dupes.length) return { ok: false, error: `Nothing applied: the same player id was put in several slots (${dupes.map(([id, sl]) => `${id} in slots ${sl.join(",")}`).join("; ")}). Each slot needs a different player.` };
       const players = await fetchPlayers(ids);
       const missing = ids.filter((id) => !players.has(id));
       const notes: string[] = [];
@@ -95,6 +100,9 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
         for (const p of benchPlayers) s = withoutPlayer(s, p.id);
         s = { ...s, bench: benchPlayers.slice(0, BENCH_SIZE) };
       }
+      const person = new Map<string, number>();
+      for (const p of s.slots) if (p) person.set(p.display_name, (person.get(p.display_name) ?? 0) + 1);
+      for (const [n, k] of person) if (k > 1) notes.push(`${n} is in the XI ${k} times (different cards of the same player)`);
       c.setSquad(s, "Updated lineup");
       return { ok: true, ...(missing.length ? { missingIds: missing } : {}), ...(notes.length ? { warnings: notes } : {}), squad: summarise(s) };
     }
@@ -173,7 +181,7 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
       if (!r.ok) return { ok: false, error: plan.error ?? "Planning failed" };
       if (plan.problem) return { ok: false, error: plan.problem, didYouMean: plan.didYouMean };
       const res = await runClientTool("apply_lineup", plan.apply, c);
-      return { ...(res as object), ...(plan.unfilled?.length ? { unfilled: plan.unfilled } : {}), applied: plan.applied, resolved: plan.resolved, clubs: plan.clubs };
+      return { ...(res as object), ...(plan.unfilled?.length ? { unfilled: plan.unfilled } : {}), applied: plan.applied, resolved: plan.resolved, clubs: plan.clubs, ...(plan.relaxed ? { relaxed: plan.relaxed } : {}) };
     }
     case "update_mission": {
       const m = clientToolInputs.updateMission.parse(rawInput);

@@ -94,12 +94,16 @@ export function toolCallsThisTurn(messages: UIMessage[]): number {
 
 export const STATE_MARK = "[builder state]";
 export const SUMMARY_MARK = "[conversation summary]";
+/** Hidden nudge sent when a turn ended with tool-call markup written as plain text (the call never ran). */
+export const RETRY_MARK = "[retry]";
+/** True when the assistant's last text leaked tool-call markup instead of making a real call. */
+export const leakedToolCall = (m: UIMessage | undefined) => !!m && m.role === "assistant" && /<tool_call>|<arg_key>/.test(m.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).slice(-1)[0] ?? "");
 const COMPACT_ABOVE = 6500; // estimated tokens that trigger compaction
 const KEEP_TURNS = 3; // most recent user turns stay verbatim
 const SUMMARY_CHARS = 2600;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const textOf = (m: UIMessage) => m.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(SUMMARY_MARK) ? p.text : "")).join(" ").trim();
+const textOf = (m: UIMessage) => m.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(SUMMARY_MARK) && !p.text.startsWith(RETRY_MARK) ? p.text : "")).join(" ").trim();
 
 function factsFromTool(p: AnyPart): string | null {
   const name = String(p.type).replace(/^tool-/, "");

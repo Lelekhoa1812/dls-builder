@@ -197,37 +197,71 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value || r.confidence === "ambiguous");
     if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"${u.value ? " (ambiguous, could be " + [u.value, ...u.alternatives].slice(0, 3).join(" / ") + ")" : ""}`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
     const groups = [["GK"], ["CB", "LB", "RB", "LWB", "RWB"], ["DM", "CM", "AM", "LM", "RM"], ["LW", "RW", "SS", "CF"]];
-    const pages = await Promise.all(groups.map((pos) => searchPlayers(toFilters({ ...f, pos: pos as FilterInput["pos"] }, resolved, { limit: 60 }))));
+    const { roleFilters, ...base } = f as FilterInput & { roleFilters?: { pos: string[] }[] };
+    const baseF = base as FilterInput;
+    const covered = new Set((roleFilters ?? []).flatMap((r) => r.pos));
+    const pages = await Promise.all(groups.map((pos) => searchPlayers(toFilters({ ...baseF, pos: pos as FilterInput["pos"] }, resolved, { limit: 60 }))));
     const pool = [...new Map(pages.flatMap((p) => p.items).map((p) => [p.id, p])).values()];
+    // Per-position rules: their own search per rule, used only for the roles they name.
+    const rolePools = new Map<string, PlayerRow[]>();
+    await Promise.all(
+      (roleFilters ?? []).map(async (rf) => {
+        const { pos, ...numeric } = rf as { pos: string[] } & Record<string, unknown>;
+        const res = await searchPlayers(toFilters({ ...baseF, ...numeric, minStats: { ...baseF.minStats, ...(numeric.minStats as object) }, pos: pos as FilterInput["pos"] } as FilterInput, resolved, { limit: 40 }));
+        // Wide players are interchangeable for a rule's purpose: a rule for wingers also covers wide midfielders and vice versa.
+        const wide = ["LW", "RW", "LM", "RM"];
+        for (const p of pos.some((x) => wide.includes(x)) ? [...new Set([...pos, ...wide])] : pos) if (!rolePools.has(p)) rolePools.set(p, res.items);
+      }),
+    );
+    void covered;
     const roles = FORMATIONS[formation];
     const used = new Set<number>();
+    const names = new Set<string>(); // the same real player can exist as several cards; use each person once
+    const take = (p: PlayerRow) => {
+      used.add(p.id);
+      names.add(p.display_name.toLowerCase());
+    };
+    const free = (p: PlayerRow) => !used.has(p.id) && !names.has(p.display_name.toLowerCase());
+    const candidates = (i: number) => rolePools.get(roles[i].role) ?? pool;
     const chosen: (PlayerRow | null)[] = roles.map(() => null);
-    const order = roles.map((r, i) => ({ i, n: pool.filter((p) => p.pos === r.role).length })).sort((a, b) => a.n - b.n);
+    const order = roles.map((r, i) => ({ i, n: candidates(i).filter((p) => p.pos === r.role).length })).sort((a, b) => a.n - b.n);
     for (const pass of ["natural", "secondary", "adapted"] as const) {
       for (const { i } of order) {
         if (chosen[i]) continue;
-        const pick = pool.find((p) => !used.has(p.id) && slotFit(roles[i].role, p.pos, p.sec_pos) === pass);
+        const pick = candidates(i).find((p) => free(p) && slotFit(roles[i].role, p.pos, p.sec_pos) === pass);
         if (pick) {
           chosen[i] = pick;
-          used.add(pick.id);
+          take(pick);
         }
+      }
+    }
+    // Slots still empty: drop the numeric limits (stats, OVR, height, age) but keep names, and say so.
+    const relaxed: { slot: number; role: string; dropped: string }[] = [];
+    for (const [i, r] of roles.entries()) {
+      if (chosen[i]) continue;
+      const res = await searchPlayers(toFilters({ q: baseF.q, team: baseF.team, country: baseF.country, card: baseF.card, pos: [r.role] as FilterInput["pos"] }, resolved, { limit: 20 }));
+      const pick = res.items.find((p) => free(p) && slotFit(r.role, p.pos, p.sec_pos) !== "out");
+      if (pick) {
+        chosen[i] = pick;
+        take(pick);
+        relaxed.push({ slot: i, role: r.role, dropped: "stat/OVR/height/age limits (nobody matched them)" });
       }
     }
     const bench: PlayerRow[] = [];
     const wantBench = benchSize ?? 7;
-    const gk = pool.find((p) => p.pos === "GK" && !used.has(p.id));
+    const gk = pool.find((p) => p.pos === "GK" && free(p));
     if (gk && wantBench > 0) {
       bench.push(gk);
-      used.add(gk.id);
+      take(gk);
     }
     // Rest of the bench round-robin across defence, midfield and attack so it is not all one position.
-    const lines = pages.slice(1).map((pg) => pg.items.filter((p) => !used.has(p.id)));
+    const lines = pages.slice(1).map((pg) => pg.items.filter((p) => free(p)));
     for (let i = 0; bench.length < wantBench && lines.some((l) => i < l.length); i++) {
       for (const l of lines) {
         const p = l[i];
-        if (p && bench.length < wantBench && !used.has(p.id)) {
+        if (p && bench.length < wantBench && free(p)) {
           bench.push(p);
-          used.add(p.id);
+          take(p);
         }
       }
     }
@@ -240,9 +274,10 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
       proposal: roles.map((r, i) => (chosen[i] ? { slot: i, role: r.role, ...compactPlayer(chosen[i]!), fit: slotFit(r.role, chosen[i]!.pos, chosen[i]!.sec_pos) } : { slot: i, role: r.role, player: null })),
       bench: bench.map((p) => compactPlayer(p)),
       clubs: [...new Set([...chosen, ...bench].filter(Boolean).map((p) => p!.team_name))],
-    unfilled: gaps,
+      unfilled: gaps,
+      ...(relaxed.length ? { relaxed } : {}),
       apply: { formation, slots: chosen.map((p, i) => (p ? { slot: i, playerId: p.id } : null)).filter(Boolean), bench: bench.map((p) => p.id), replace: true },
-      note: gaps.length ? "Some slots could not be filled with these filters. Loosen them or fill those slots separately." : "Pass `apply` to apply_lineup to put this on the pitch.",
+      note: gaps.length ? "Some slots could not be filled with these filters. Loosen them or fill those slots separately." : relaxed.length ? "Some slots needed their numeric limits dropped (see relaxed); tell the user. Pass `apply` to apply_lineup." : "Pass `apply` to apply_lineup to put this on the pitch.",
     };
 }
 

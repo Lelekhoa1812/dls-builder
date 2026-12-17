@@ -14,6 +14,16 @@ const GROUPS: Record<string, string[]> = { MID: ["DM", "CM", "AM", "LM", "RM"], 
 /** Expands group words (MID, DEF, FWD...) into their positions before validation. */
 const expandGroups = (v: unknown) => (Array.isArray(v) || typeof v === "string" ? ([] as unknown[]).concat(v).flatMap((x) => (typeof x === "string" && GROUPS[x.trim().toUpperCase()]) || [x]) : v);
 const list = <T extends z.ZodType>(item: T) => z.union([z.array(item), item.transform((v) => [v] as z.infer<T>[])]);
+/** Some models send arrays/objects as JSON text ("[{...}]"); parse it before validating. */
+const jsonish = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((v) => {
+    if (typeof v !== "string" || !/^\s*[[{]/.test(v)) return v;
+    try {
+      return JSON.parse(v);
+    } catch {
+      return v;
+    }
+  }, schema);
 /** Models sometimes join several names into one comma-separated string and repeat names; split and de-duplicate. */
 const names = z.preprocess((v) => {
   const parts = ([] as unknown[]).concat(v ?? []).flatMap((x) => (typeof x === "string" ? x.split(/\s*[,;\n]\s*/) : [x])).map((x) => (typeof x === "string" ? x.trim() : x)).filter((x) => x !== "");
@@ -58,7 +68,7 @@ export type FilterInput = Pick<SearchPlayersInput, keyof typeof filterFields>;
 export const formationName = z.string().describe(`One of: ${FORMATION_NAMES.join(", ")}.`);
 
 export const serverToolInputs = {
-  getPlayers: z.object({ ids: z.array(z.coerce.number().int().positive()).min(1).max(10) }),
+  getPlayers: z.object({ ids: jsonish(z.array(z.coerce.number().int().positive()).min(1).max(10)) }),
   lookupNames: z.object({
     kind: z.enum(["team", "country", "card"]),
     query: z.string().max(60).describe("What the user said, e.g. 'man utd', 'ivory coast', 'dream star'."),
@@ -85,6 +95,23 @@ export const serverToolInputs = {
     formation: formationName.optional().describe("Default: the formation currently in the builder."),
     ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
     benchSize: num(0, 8).optional(),
+    roleFilters: z
+      .array(
+        z.object({
+          pos: list(position).describe("Positions this rule applies to, e.g. [CB] or [LW,RW,LM,RM]."),
+          heightMin: num(140, 210).optional(),
+          heightMax: num(140, 210).optional(),
+          ageMin: num(15, 50).optional(),
+          ageMax: num(15, 50).optional(),
+          ovrMin: num(0, 100).optional(),
+          minStats: filterFields.minStats,
+          sort: filterFields.sort,
+          dir: filterFields.dir,
+        }),
+      )
+      .max(6)
+      .optional()
+      .describe("Per-position overrides, e.g. tall centre-backs [{pos:[CB],heightMin:188}] and fast wide players [{pos:[LW,RW],minStats:{spe:90}}]. Top-level numeric filters apply to every position NOT covered here. Use this instead of one global stat filter."),
   }),
 };
 
@@ -93,12 +120,10 @@ export const clientToolInputs = {
   applyLineup: z.object({
     formation: formationName.optional().describe("Switch to this formation first (keeps players where possible)."),
     name: z.string().max(48).optional().describe("Squad name."),
-    slots: z
-      .array(z.object({ slot: z.coerce.number().int().min(0).max(10), playerId: z.coerce.number().int().positive() }))
-      .max(11)
+    slots: jsonish(z.array(z.object({ slot: z.coerce.number().int().min(0).max(10), playerId: z.coerce.number().int().positive() })).max(11))
       .optional()
       .describe("Players to place on the pitch by slot index (0 = GK). Use slot indexes from the formation, not roles."),
-    bench: z.array(z.coerce.number().int().positive()).max(8).optional().describe("Player ids for the bench, in order."),
+    bench: jsonish(z.array(z.coerce.number().int().positive()).transform((a) => [...new Set(a)].slice(0, 8))).optional().describe("Player ids for the bench, in order."),
     replace: z.boolean().optional().describe("true = start from an empty squad first. Default false: merge into the current squad."),
   }),
   buildSquad: serverToolInputs.planLineup,
@@ -123,7 +148,7 @@ export const clientToolInputs = {
   }),
   renameSquad: z.object({ name: z.string().min(1).max(48) }),
   askUser: z.object({
-    questions: z
+    questions: jsonish(z
       .array(
         z.object({
           id: z.string().max(24).describe("Short key for this question, e.g. 'formation'."),
@@ -138,7 +163,7 @@ export const clientToolInputs = {
         }),
       )
       .min(1)
-      .max(4),
+      .max(4)),
   }),
   updateMission: z.object({
     goal: z.string().max(240).describe("The user's overall objective in one sentence, e.g. 'Fast 4-3-3 of Premier League players, 85+ OVR, under 26'."),

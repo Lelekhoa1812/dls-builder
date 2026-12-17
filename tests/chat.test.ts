@@ -167,3 +167,16 @@ test("comma-joined and repeated club names are split and de-duplicated", () => {
   assert.deepEqual(r.team, ["Real Madrid", "Barcelona"]);
   assert.deepEqual(searchPlayersInput.parse({ country: ["Brazil"] }).country, ["Brazil"]);
 });
+
+test("array fields sent as JSON text are accepted", () => {
+  const q = clientToolInputs.askUser.parse({ questions: JSON.stringify([{ id: "a", question: "Q?", options: [{ label: "x" }, { label: "y" }] }]) });
+  assert.equal(q.questions.length, 1);
+  const a = clientToolInputs.applyLineup.parse({ slots: "[{\"slot\":0,\"playerId\":5}]", bench: "[1,2]" });
+  assert.deepEqual(a.bench, [1, 2]);
+  assert.equal(a.slots?.[0].playerId, 5);
+});
+
+test("an oversized or repeated bench list is trimmed instead of rejected", () => {
+  const a = clientToolInputs.applyLineup.parse({ bench: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 2, 3] });
+  assert.deepEqual(a.bench, [1, 2, 3, 4, 5, 6, 7, 8]);
+});

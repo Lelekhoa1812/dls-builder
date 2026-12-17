@@ -3,7 +3,7 @@ import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { AlertTriangle, Check, ChevronRight, Loader2, Plus, Sparkles } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { STATE_MARK, SUMMARY_MARK } from "@/lib/chat/history";
+import { RETRY_MARK, STATE_MARK, SUMMARY_MARK } from "@/lib/chat/history";
 
 // ---- minimal, safe markdown (no HTML injection): headings, lists, tables, **bold**, `code` ----------------------------
 
@@ -102,7 +102,7 @@ const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i
   autofill_squad: { run: "Filling the best XI", done: () => "Filled the best XI" },
   show_in_picker: { run: "Opening the picker", done: () => "Showed results in the picker" },
   rename_squad: { run: "Renaming", done: (_o, i) => `Renamed to ${i.name}` },
-  ask_user: { run: "Asking you", done: (o) => (o.skipped ? "Question skipped" : "You answered") },
+  ask_user: { run: "Asking you", done: (o) => (o.skipped === true ? "Question skipped" : "You answered") },
   update_mission: { run: "Updating the plan", done: (_o, i) => `Plan: ${String(i.goal ?? "").slice(0, 60)}` },
 };
 const MUTATING = new Set(["build_squad", "apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "rename_squad"]);
@@ -138,7 +138,7 @@ function AskSummary({ input, output }: { input: Record<string, unknown>; output:
         <li key={q.id}>
           <span className="text-ink-3">{q.question}</span>
           <br />
-          <b className="text-ink">{output.skipped ? "Skipped" : Array.isArray(a[q.id]) ? (a[q.id] as string[]).join(", ") : String(a[q.id] ?? "Skipped")}</b>
+          <b className="text-ink">{output.skipped === true ? "Skipped" : Array.isArray(a[q.id]) ? (a[q.id] as string[]).join(", ") : String(a[q.id] ?? "Skipped")}</b>
         </li>
       ))}
     </ul>
@@ -253,6 +253,7 @@ const lastMutating = (parts: UIMessage["parts"]) => {
 
 export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo }: { message: UIMessage; isLast: boolean; streaming: boolean; onAdd: (id: number) => void; onUndo: () => void; canUndo: boolean }) {
   if (message.role === "user") {
+    if (message.parts.some((p) => p.type === "text" && p.text.startsWith(RETRY_MARK))) return null;
     const text = message.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(SUMMARY_MARK) ? p.text : "")).join("");
     const summarised = message.parts.some((p) => p.type === "text" && p.text.startsWith(SUMMARY_MARK));
     return (
