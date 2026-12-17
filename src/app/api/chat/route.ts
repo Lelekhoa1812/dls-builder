@@ -1,4 +1,4 @@
-import { ToolLoopAgent, createAgentUIStreamResponse, isStepCount, validateUIMessages, type UIMessage } from "ai";
+import { ToolLoopAgent, type ModelMessage, createAgentUIStreamResponse, isStepCount, validateUIMessages, type UIMessage } from "ai";
 import { z } from "zod";
 import { INSTRUCTIONS } from "@/lib/chat/prompt";
 import { trimToolResults } from "@/lib/chat/context";
@@ -7,12 +7,12 @@ import { squadSnapshotSchema } from "@/lib/chat/schemas";
 import { clientToolDefs, createServerTools, hydrateSquad } from "@/lib/chat/server-tools";
 import { clientFingerprint, limit } from "@/lib/server/ratelimit";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** Hard bounds on one conversation, enforced here so a stuck client or model can never run away. */
 const MAX_MESSAGES = 60;
 const MAX_TEXT = 2000;
-const MAX_STEPS_PER_REQUEST = 12;
+const MAX_STEPS_PER_REQUEST = 16;
 const MAX_TOOL_PARTS_PER_TURN = 40;
 
 const bodySchema = z.object({
@@ -55,9 +55,11 @@ export async function POST(req: Request) {
     model: await getChatModel(),
     instructions: INSTRUCTIONS,
     // Context optimisation inside the tool loop: old, bulky tool results shrink; the newest stay whole.
-    prepareStep: ({ messages }) => {
+    prepareStep: ({ messages, stepNumber }) => {
       const trimmed = trimToolResults(messages);
-      return trimmed ? { messages: trimmed } : {};
+      // Loop guard: after repeated identical calls, or near the step budget, make the model answer instead of calling more tools.
+      const wrapUp = isRepeating(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2;
+      return { ...(trimmed ? { messages: trimmed } : {}), ...(wrapUp ? { toolChoice: "none" as const } : {}) };
     },
     tools,
     stopWhen: isStepCount(MAX_STEPS_PER_REQUEST),
@@ -74,12 +76,21 @@ export async function POST(req: Request) {
     agent,
     uiMessages: messages,
     abortSignal: req.signal,
-    timeout: { totalMs: 55_000 },
+    timeout: { totalMs: 240_000 },
     onError: (e) => {
       console.error("chat error", { model: FREEROUTER_MODEL, message: e instanceof Error ? e.message : String(e) });
       return friendlyError(e);
     },
   });
+}
+
+/** True when the last three tool calls were the same tool with the same input. */
+function isRepeating(messages: ModelMessage[]) {
+  const calls = messages.flatMap((m) => (m.role === "assistant" && Array.isArray(m.content) ? m.content.filter((p) => p.type === "tool-call") : []));
+  if (calls.length < 3) return false;
+  const key = (c: unknown) => JSON.stringify([(c as { toolName: string }).toolName, (c as { input: unknown }).input]);
+  const last = calls.slice(-3).map(key);
+  return last[0] === last[1] && last[1] === last[2];
 }
 
 function friendlyError(e: unknown): string {

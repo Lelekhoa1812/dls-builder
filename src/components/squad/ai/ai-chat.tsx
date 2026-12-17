@@ -4,7 +4,7 @@ import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIs
 import { ArrowUp, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
-import { SEND_LIMIT, STATE_MARK, boundHistory, compactConversation, loadChat, needsCompaction, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { SEND_LIMIT, STATE_MARK, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { MessageView } from "./message-view";
@@ -53,6 +53,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   const [undoLabel, setUndoLabel] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const running = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -66,6 +67,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
       const name = toolCall.toolName as string;
       if (name === "ask_user" || !isClientTool(name)) return;
       // Builder edits run one at a time so parallel tool calls can't overwrite each other.
+      running.current += 1;
       queue.current = queue.current.then(async () => {
         try {
           const output = await runClientTool(name, toolCall.input, ctl.current);
@@ -73,6 +75,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
         } catch (e) {
           addToolOutput({ tool: name, toolCallId: toolCall.toolCallId, state: "output-error", errorText: e instanceof Error ? e.message.slice(0, 300) : "Failed" } as never);
         }
+        running.current -= 1;
         setUndoLabel(ctl.current.undoLabel());
       });
     },
@@ -102,6 +105,10 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   // Persist after each completed response; compact old turns once the chat is long (and idle).
   useEffect(() => {
     if (!hydrated || (status !== "ready" && status !== "error")) return;
+    if (running.current === 0 && hasStuckTool(messages)) {
+      setMessages(sanitizeStored(messages, true));
+      return;
+    }
     if (needsCompaction(messages)) {
       setMessages(compactConversation(messages));
       return;

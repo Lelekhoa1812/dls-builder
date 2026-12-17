@@ -100,7 +100,7 @@ Browser (useChat) ──POST /api/chat──▶ ToolLoopAgent (AI SDK 7) ──�
        clear_squad, autofill_squad, show_in_picker, rename_squad, update_mission, and ask_user (interactive questions)
 ```
 
-- **Provider**: `FREEROUTER_API_KEY` (required), `FREEROUTER_BASE_URL` (default `https://api.freerouter.com/v1`), `FREEROUTER_MODEL`. Without a key `/api/chat` answers 503 and the chat says so.
+- **Provider**: `FREEROUTER_API_KEY` (required), `FREEROUTER_BASE_URL` (default `https://free-router-mauve.vercel.app/v1`), `FREEROUTER_MODEL`. Without a key `/api/chat` answers 503 and the chat says so.
 - **Loop**: up to 12 model steps per request. Client tools have no server `execute`, so the request pauses, the browser runs the tool, then the chat resubmits automatically (capped at 36 tool calls per user turn, 40 enforced again on the server).
 - **Mission**: `update_mission` stores the goal, success criteria and status in the browser. The agent checks its work with `get_squad`, then asks the user (`ask_user`) whether they are happy, and keeps going on their feedback until the status is `satisfied`.
 - **Prompt cache friendliness**: the system prompt and tool list are constants. Per-request state (squad, mission) rides in a `[builder state]` block on the user's message, so the history is append-only and the provider can reuse its cached prefix on every request and step. Per-step usage, including cached tokens, is logged as `chat step`.

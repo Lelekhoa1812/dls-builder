@@ -91,6 +91,8 @@ const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i
   list_formations: { run: "Reading formations", done: () => "Read the formation list" },
   get_formation: { run: "Reading a formation", done: (_o, i) => `Read ${i.name ?? "formation"}` },
   rank_formations: { run: "Ranking formations for your squad", done: () => "Ranked formations for your squad" },
+  plan_lineup: { run: "Planning a lineup", done: (o) => (o.problem ? "Couldn't match a name" : `Planned a ${o.formation} lineup`) },
+  build_squad: { run: "Building the lineup", done: (o) => (o.ok === false ? "Couldn't build it" : "Built the lineup") },
   get_squad: { run: "Reading your squad", done: () => "Read your squad" },
   suggest_for_slot: { run: "Finding options for a slot", done: (o) => `Found ${(o.candidates as unknown[] | undefined)?.length ?? 0} options for ${o.role ?? "the slot"}` },
   apply_lineup: { run: "Updating your squad", done: () => "Updated your squad" },
@@ -103,7 +105,7 @@ const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i
   ask_user: { run: "Asking you", done: (o) => (o.skipped ? "Question skipped" : "You answered") },
   update_mission: { run: "Updating the plan", done: (_o, i) => `Plan: ${String(i.goal ?? "").slice(0, 60)}` },
 };
-const MUTATING = new Set(["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "rename_squad"]);
+const MUTATING = new Set(["build_squad", "apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "rename_squad"]);
 
 function PlayerList({ players, onAdd }: { players: Player[]; onAdd?: (id: number) => void }) {
   return (
@@ -146,7 +148,7 @@ function AskSummary({ input, output }: { input: Record<string, unknown>; output:
 function Detail({ name, input, output, onAdd }: { name: string; input: Record<string, unknown>; output: Record<string, unknown>; onAdd?: (id: number) => void }) {
   const applied = output.applied as string[] | undefined;
   const resolved = output.resolved as { you_said: string; matched: string; confidence: string }[] | undefined;
-  const players = (output.players ?? output.candidates) as Player[] | undefined;
+  const players = (output.players ?? output.candidates ?? (output.proposal as Player[] | undefined)?.filter((p) => p.name)) as Player[] | undefined;
   const relax = output.relax as { drop: string; total: number }[] | undefined;
   if (name === "ask_user") return <AskSummary input={input} output={output} />;
   if (name === "update_mission") {

@@ -15,7 +15,7 @@ export type BuilderController = {
   undoLabel(): string | null;
 };
 
-export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "update_mission"] as const;
+export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "update_mission", "build_squad"] as const;
 export type ClientToolName = (typeof CLIENT_TOOL_NAMES)[number];
 export const isClientTool = (n: string): n is ClientToolName => (CLIENT_TOOL_NAMES as readonly string[]).includes(n);
 
@@ -164,6 +164,16 @@ export async function runClientTool(name: ClientToolName, rawInput: unknown, c: 
         ...(input.pos && input.pos.length > 1 ? { note: `The picker takes one position at a time; showing ${pos}. Use search_players for several.` } : {}),
         ...(unresolved.length ? { unmatchedNames: unresolved } : {}),
       };
+    }
+    case "build_squad": {
+      const input = clientToolInputs.buildSquad.parse(rawInput);
+      const cur = c.getSquad();
+      const r = await fetch("/api/chat/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input, squad: snapshotSquad(cur) }) });
+      const plan = await r.json();
+      if (!r.ok) return { ok: false, error: plan.error ?? "Planning failed" };
+      if (plan.problem) return { ok: false, error: plan.problem, didYouMean: plan.didYouMean };
+      const res = await runClientTool("apply_lineup", plan.apply, c);
+      return { ...(res as object), ...(plan.unfilled?.length ? { unfilled: plan.unfilled } : {}), applied: plan.applied, resolved: plan.resolved };
     }
     case "update_mission": {
       const m = clientToolInputs.updateMission.parse(rawInput);

@@ -102,6 +102,19 @@ run("lookup, formations, squad, ranking and slot suggestions work end to end", a
   assert.ok(gp.players[0].stats);
 });
 
+run("plan_lineup proposes a full XI in one call with an apply payload", async () => {
+  const r = await call("plan_lineup", { formation: "4-3-3", country: ["Brazil"], benchSize: 7 });
+  assert.equal(r.proposal.length, 11);
+  assert.ok(r.unfilled.length === 0, `unfilled ${r.unfilled}`);
+  assert.ok(r.proposal.every((p: Any) => p.country === "Brazil"));
+  assert.equal(new Set(r.proposal.map((p: Any) => p.id)).size, 11, "no duplicates");
+  assert.equal(r.proposal[0].pos, "GK");
+  assert.equal(r.apply.slots.length, 11);
+  assert.ok(r.bench.length >= 5 && r.bench.every((b: Any) => !r.proposal.some((p: Any) => p.id === b.id)));
+  const bad = await call("plan_lineup", { team: ["qwertyuiop"] });
+  assert.match(bad.problem, /Could not match/);
+});
+
 run("batch lookup returns requested ids", async () => {
   const rows = await getPlayersByIds([1, 2, 3]);
   assert.ok(rows.length >= 1);

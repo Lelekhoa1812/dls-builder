@@ -41,7 +41,7 @@ export function slimMessages(messages: UIMessage[], keepFull = 1): UIMessage[] {
 }
 
 /** Repair a conversation restored from storage: nothing may stay "streaming" or waiting on a tool that will never answer. */
-export function sanitizeStored(messages: unknown): UIMessage[] {
+export function sanitizeStored(messages: unknown, keepAsk = false): UIMessage[] {
   if (!Array.isArray(messages)) return [];
   const out: UIMessage[] = [];
   for (const raw of messages) {
@@ -51,7 +51,7 @@ export function sanitizeStored(messages: unknown): UIMessage[] {
     const parts = m.parts
       .map((part) => {
         const p = part as AnyPart;
-        if (isTool(p) && (p.state === "input-streaming" || p.state === "input-available")) {
+        if (isTool(p) && (p.state === "input-streaming" || p.state === "input-available") && !(keepAsk && p.type === "tool-ask_user")) {
           return { ...p, state: "output-error", errorText: "Interrupted before it finished.", input: p.input ?? {} } as UIMessage["parts"][number];
         }
         if ((p.type === "text" || p.type === "reasoning") && p.state === "streaming") return { ...p, state: "done" } as UIMessage["parts"][number];
@@ -164,3 +164,7 @@ export function compactConversation(messages: UIMessage[]): UIMessage[] {
   const summaryPart = { type: "text" as const, text: `${SUMMARY_MARK}\nEarlier in this conversation (compacted):\n${body}` };
   return [{ ...first, parts: [summaryPart, ...first.parts.filter((p) => !(p.type === "text" && p.text.startsWith(SUMMARY_MARK)))] }, ...rest.slice(1)];
 }
+
+/** True when a finished turn left a (non-question) tool call without a result, e.g. after a dropped connection. */
+export const hasStuckTool = (messages: UIMessage[]) =>
+  messages.some((m) => m.role === "assistant" && m.parts.some((p) => isTool(p as AnyPart) && ((p as AnyPart).state === "input-available" || (p as AnyPart).state === "input-streaming") && (p as AnyPart).type !== "tool-ask_user"));

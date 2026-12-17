@@ -1,5 +1,6 @@
 import "server-only";
 import { tool } from "ai";
+import type { z } from "zod";
 import { FORMATIONS, FORMATION_NAMES, slotFit, type Fit } from "@/lib/dls/formations";
 import { parseFilters, type PlayerFilters } from "@/lib/dls/filters";
 import { emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
@@ -186,6 +187,60 @@ export function describeSquad(s: SquadState) {
   };
 }
 
+export async function planLineup(input: z.infer<typeof serverToolInputs.planLineup>, squadIn: SquadState | null) {
+    const squad = squadIn ?? emptySquad();
+    const formation = input.formation && input.formation in FORMATIONS ? input.formation : squad.formation;
+    const { formation: _f, benchSize, ...rest } = input;
+    void _f;
+    const f = rest as FilterInput;
+    const resolved = await resolveNames(f);
+    const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value);
+    if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
+    const groups = [["GK"], ["CB", "LB", "RB", "LWB", "RWB"], ["DM", "CM", "AM", "LM", "RM"], ["LW", "RW", "SS", "CF"]];
+    const pages = await Promise.all(groups.map((pos) => searchPlayers(toFilters({ ...f, pos: pos as FilterInput["pos"] }, resolved, { limit: 60 }))));
+    const pool = [...new Map(pages.flatMap((p) => p.items).map((p) => [p.id, p])).values()];
+    const roles = FORMATIONS[formation];
+    const used = new Set<number>();
+    const chosen: (PlayerRow | null)[] = roles.map(() => null);
+    const order = roles.map((r, i) => ({ i, n: pool.filter((p) => p.pos === r.role).length })).sort((a, b) => a.n - b.n);
+    for (const pass of ["natural", "secondary", "adapted"] as const) {
+      for (const { i } of order) {
+        if (chosen[i]) continue;
+        const pick = pool.find((p) => !used.has(p.id) && slotFit(roles[i].role, p.pos, p.sec_pos) === pass);
+        if (pick) {
+          chosen[i] = pick;
+          used.add(pick.id);
+        }
+      }
+    }
+    const bench: PlayerRow[] = [];
+    const wantBench = benchSize ?? 7;
+    const gk = pool.find((p) => p.pos === "GK" && !used.has(p.id));
+    if (gk && wantBench > 0) {
+      bench.push(gk);
+      used.add(gk.id);
+    }
+    for (const p of pool) {
+      if (bench.length >= wantBench) break;
+      if (!used.has(p.id)) {
+        bench.push(p);
+        used.add(p.id);
+      }
+    }
+    const gaps = chosen.map((p, i) => (p ? null : `${i}:${roles[i].role}`)).filter(Boolean);
+    return {
+      formation,
+      poolSize: pool.length,
+      applied: describeApplied(toFilters(f, resolved, { limit: 1 })),
+      resolved: [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => r.value && r.input !== r.value).map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence })),
+      proposal: roles.map((r, i) => (chosen[i] ? { slot: i, role: r.role, ...compactPlayer(chosen[i]!), fit: slotFit(r.role, chosen[i]!.pos, chosen[i]!.sec_pos) } : { slot: i, role: r.role, player: null })),
+      bench: bench.map((p) => compactPlayer(p)),
+      unfilled: gaps,
+      apply: { formation, slots: chosen.map((p, i) => (p ? { slot: i, playerId: p.id } : null)).filter(Boolean), bench: bench.map((p) => p.id), replace: true },
+      note: gaps.length ? "Some slots could not be filled with these filters. Loosen them or fill those slots separately." : "Pass `apply` to apply_lineup to put this on the pitch.",
+    };
+}
+
 // ---- tools -------------------------------------------------------------------------------------------------------
 
 export type ToolContext = { squad: SquadState | null };
@@ -194,7 +249,7 @@ export function createServerTools(ctx: ToolContext) {
   return {
     search_players: tool({
       description:
-        "Search the full DLS player database with any combination of filters. Returns rows plus `applied` (how every parameter was interpreted), `resolved` (how team/country/card text was matched to stored names) and, when nothing matches, `relax` (which single filter to drop to get results). Call it as many times as needed, refining filters between calls.",
+        "Search the full DLS player database with any combination of filters. Returns rows plus `applied` (how every parameter was interpreted), `resolved` (how team/country/card text was matched to stored names) and, when nothing matches, `relax` (which single filter to drop to get results). Use it to find or compare individual players. To fill a whole lineup do NOT search position by position: call build_squad once. Call it as many times as needed, refining filters between calls.",
       inputSchema: searchPlayersInput,
       execute: async (input) => {
         const resolved = await resolveNames(input);
@@ -324,6 +379,13 @@ export function createServerTools(ctx: ToolContext) {
       execute: async () => (ctx.squad ? describeSquad(ctx.squad) : { error: "No squad state was provided." }),
     }),
 
+    plan_lineup: tool({
+      description:
+        "Propose a COMPLETE XI plus bench in ONE call: searches every position group with your filters (team, country, card, age, OVR, stat minimums, sort...), then assigns players to the formation's slots preferring natural positions and the sort order. Returns the proposal with fit per slot and an `apply` object you can pass straight to apply_lineup. Use this to build or rebuild a lineup instead of searching role by role.",
+      inputSchema: serverToolInputs.planLineup,
+      execute: async (input) => planLineup(input, ctx.squad),
+    }),
+
     suggest_for_slot: tool({
       description:
         "Best candidates for one slot of the current squad, ranked by positional fit (natural, secondary, adapted) then OVR, excluding players already in the squad, with the OVR change versus the current occupant. Accepts the same filters as search_players except pos.",
@@ -387,6 +449,11 @@ export const clientToolDefs = {
   rename_squad: tool({
     description: "Rename the squad.",
     inputSchema: clientToolInputs.renameSquad,
+  }),
+  build_squad: tool({
+    description:
+      "FASTEST way to build or rebuild a lineup: in ONE call it plans a complete XI plus bench from your filters (country, team, card, age, OVR, stat minimums, sort, formation) and puts it on the pitch. Prefer this over searching role by role. Returns the resulting squad; check it with get_squad if you need to verify.",
+    inputSchema: clientToolInputs.buildSquad,
   }),
   ask_user: tool({
     description:

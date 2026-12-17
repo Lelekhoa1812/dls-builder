@@ -3,8 +3,8 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { simulateReadableStream } from "ai";
 import type { LanguageModel } from "ai";
 
-export const FREEROUTER_BASE_URL = process.env.FREEROUTER_BASE_URL?.trim() || "https://api.freerouter.com/v1";
-export const FREEROUTER_MODEL = process.env.FREEROUTER_MODEL?.trim() || "z-ai/glm-5.3";
+export const FREEROUTER_BASE_URL = process.env.FREEROUTER_BASE_URL?.trim() || "https://free-router-mauve.vercel.app/v1";
+export const FREEROUTER_MODEL = process.env.FREEROUTER_MODEL?.trim() || "fr-fast";
 
 export function chatConfigured() {
   return !!process.env.FREEROUTER_API_KEY || mockEnabled();

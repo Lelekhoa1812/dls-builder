@@ -5,15 +5,20 @@ import { SORTS } from "@/lib/dls/filters";
 
 /** Tool input schemas shared by the server (which declares tools) and the browser (which runs the builder tools). */
 
+const POS_ALIASES: Record<string, string> = { ST: "CF", STRIKER: "CF", FW: "CF", CAM: "AM", CDM: "DM", LCB: "CB", RCB: "CB", GKP: "GK", LF: "LW", RF: "RW", LWF: "LW", RWF: "RW", CMF: "CM", DMF: "DM", AMF: "AM", LMF: "LM", RMF: "RM" };
+/** Accepts common position spellings (ST, CAM, CDM...) and maps them to the DLS set. */
+const position = z.preprocess((v) => (typeof v === "string" ? (POS_ALIASES[v.trim().toUpperCase()] ?? v.trim().toUpperCase()) : v), z.enum(POSITIONS));
 const num = (min: number, max: number) => z.coerce.number().min(min).max(max);
+/** Models sometimes send one value where a list is expected; accept both. */
+const list = <T extends z.ZodType>(item: T) => z.union([z.array(item), item.transform((v) => [v] as z.infer<T>[])]);
 export const STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
 
 export const filterFields = {
   q: z.string().max(80).optional().describe("Name search. Accent-insensitive; every word must appear somewhere in the player's name (AND). 'kvara' finds Kvaratskhelia."),
-  pos: z.array(z.enum(POSITIONS)).optional().describe("Primary position(s). OR within the list. Secondary positions are NOT searched."),
-  card: z.array(z.string()).optional().describe("Card type(s) by label or key, e.g. 'Dream Star 26', 'classic', 'normal'. Resolved against the real list."),
-  team: z.array(z.string()).optional().describe("Club or national team names as the user says them ('Real Madrid', 'man city', 'Brazil'). Resolved to stored names; check `resolved` in the result."),
-  country: z.array(z.string()).optional().describe("Player nationality, e.g. 'Brazil'. Different from `team`: a Brazilian can play for a club."),
+  pos: list(position).optional().describe("Primary position(s). OR within the list. Secondary positions are NOT searched."),
+  card: list(z.string()).optional().describe("Card type(s) by label or key, e.g. 'Dream Star 26', 'classic', 'normal'. Resolved against the real list."),
+  team: list(z.string()).optional().describe("Club or national team names as the user says them ('Real Madrid', 'man city', 'Brazil'). Resolved to stored names; check `resolved` in the result."),
+  country: list(z.string()).optional().describe("Player nationality, e.g. 'Brazil'. Different from `team`: a Brazilian can play for a club."),
   foot: z.enum(["Left", "Right", "Both"]).optional(),
   ovrMin: num(0, 100).optional().describe("Minimum card OVR (integer, 0-100, inclusive)."),
   ovrMax: num(0, 100).optional(),
@@ -68,6 +73,11 @@ export const serverToolInputs = {
     ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
   }),
   getSquad: z.object({}),
+  planLineup: z.object({
+    formation: formationName.optional().describe("Default: the formation currently in the builder."),
+    ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
+    benchSize: num(0, 8).optional(),
+  }),
 };
 
 /** Builder-side tools. They have no server `execute`; the browser runs them against the live builder. */
@@ -83,6 +93,7 @@ export const clientToolInputs = {
     bench: z.array(z.coerce.number().int().positive()).max(8).optional().describe("Player ids for the bench, in order."),
     replace: z.boolean().optional().describe("true = start from an empty squad first. Default false: merge into the current squad."),
   }),
+  buildSquad: serverToolInputs.planLineup,
   setFormation: z.object({ formation: formationName }),
   removePlayers: z.object({
     slots: z.array(z.coerce.number().int().min(0).max(10)).optional(),
