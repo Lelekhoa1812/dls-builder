@@ -4,7 +4,8 @@ import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIs
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
-import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, STEER_READONLY_TEXT, isReadonlySteer, leakedToolCall, safeToSteer, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import type { SquadState } from "@/lib/dls/squad";
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { MessageView } from "./message-view";
@@ -58,6 +59,10 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   // A follow-up typed while the assistant works ("steer"): applied at the next safe point, then sent as its own turn.
   const steerRef = useRef<string | null>(null);
   const [steer, setSteer] = useState<string | null>(null);
+  // The squad as it was just before each sent message, keyed by message id, so Edit and Rewind can put the builder back.
+  const squads = useRef<Record<string, SquadState>>({});
+  // After a rewind nothing is sent on its own until the user sends again, so no automatic nudge.
+  const quiet = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [away, setAway] = useState(false);
@@ -90,6 +95,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   useEffect(() => {
     const stored = loadChat();
     if (stored.length) setMessages(stored);
+    squads.current = loadSquadSnapshots<SquadState>();
     const m = loadMission();
     missionRef.current = m;
     /* eslint-disable react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring must follow hydration */
@@ -122,10 +128,10 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
     // A tool call written as plain text never ran: nudge the model once per user turn to make it properly.
     const last = messages[messages.length - 1];
     const turnId = messages.filter((m) => m.role === "user").length;
-    if (running.current === 0 && status === "ready" && !steerRef.current && leakedToolCall(last) && retried.current !== turnId) {
+    if (running.current === 0 && status === "ready" && !steerRef.current && !quiet.current && leakedToolCall(last) && retried.current !== turnId) {
       retried.current = turnId;
       void sendMessage({ role: "user", parts: [{ type: "text", text: `${RETRY_MARK} Your last tool call was written as plain text and did not run. Make it again through the tool interface, using only real ids from earlier tool results (never invent ids).` }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
-    } else if (running.current === 0 && status === "ready" && !steerRef.current && unfinishedTurn(messages)) {
+    } else if (running.current === 0 && status === "ready" && !steerRef.current && !quiet.current && unfinishedTurn(messages)) {
       // The reply announced a next step and stopped: prompt it once to finish in this turn.
       void sendMessage({ role: "user", parts: [{ type: "text", text: CONTINUE_TEXT }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
     }
@@ -166,6 +172,18 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
     inputRef.current?.focus();
   };
 
+  // Every message the user sends keeps the squad as it was just before it, so Rewind and Edit can restore the builder.
+  const sendUser = useCallback(
+    (parts: { type: "text"; text: string }[]) => {
+      const id = crypto.randomUUID();
+      squads.current = trimSnapshots({ ...squads.current, [id]: ctl.current.getSquad() });
+      saveSquadSnapshots(squads.current);
+      quiet.current = false;
+      void sendMessage({ id, role: "user", parts });
+    },
+    [sendMessage],
+  );
+
   // Deliver a steer: stop the run once no tool is mid-flight, then send the follow-up as the next turn.
   useEffect(() => {
     const text = steerRef.current;
@@ -181,9 +199,9 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
       stick.current = true;
       // "Stop / just tell me" steers answer in text only; anything else is a normal instruction the assistant can act on.
       const readonly = isReadonlySteer(text) ? [{ type: "text" as const, text: STEER_READONLY_TEXT }] : [];
-      void sendMessage({ role: "user", parts: [{ type: "text", text: text.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }, ...readonly] });
+      sendUser([{ type: "text", text: text.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }, ...readonly]);
     }
-  }, [messages, status, pending, stop, sendMessage, clearError]);
+  }, [messages, status, pending, stop, sendUser, clearError]);
 
   const send = useCallback(
     (text: string) => {
@@ -196,10 +214,44 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
       setInput("");
       stick.current = true;
       clearError();
-      void sendMessage({ role: "user", parts: [{ type: "text", text: t.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
+      sendUser([{ type: "text", text: t.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }]);
     },
-    [busy, pending, sendMessage, clearError],
+    [busy, pending, sendUser, clearError],
   );
+
+  // Rewind to just before a sent message: drop it and everything after, and put the builder back as it was then.
+  const rewindTo = (id: string): boolean => {
+    const before = truncateBefore(messages, id);
+    if (!before) return false;
+    const snap = squads.current[id];
+    if (snap && JSON.stringify(snapshotSquad(snap)) !== JSON.stringify(snapshotSquad(ctl.current.getSquad()))) {
+      ctl.current.setSquad(snap, "Rewind");
+      setUndoLabel(ctl.current.undoLabel());
+    }
+    steerRef.current = null;
+    setSteer(null);
+    quiet.current = true;
+    stick.current = true;
+    setMessages(before);
+    return true;
+  };
+  // Edit: rewind to the message, then resend the edited text from that point.
+  const editFrom = (id: string, text: string) => {
+    if (busy || pending || !rewindTo(id)) return;
+    clearError();
+    sendUser([{ type: "text", text: text.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }]);
+  };
+  // Rewind: go back to the message and put its text in the box, so the user can change it and send.
+  const rewind = (id: string) => {
+    if (busy || pending) return;
+    const m = messages.find((x) => x.id === id);
+    const text = m ? m.parts.map((p) => (p.type === "text" && !hiddenUserText(p.text) ? p.text : "")).join("") : "";
+    if (!rewindTo(id)) return;
+    setInput(text);
+    setFlash("Rewound. Change the message and send when ready.");
+    setTimeout(() => setFlash(null), 2400);
+    inputRef.current?.focus();
+  };
 
   const answer = (answers: Record<string, string | string[]> | null) => {
     if (!pending) return;
@@ -214,6 +266,8 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
     stop();
     setMessages([]);
     saveChat([]);
+    squads.current = {};
+    saveSquadSnapshots({});
     saveMission(null);
     missionRef.current = null;
     setMission(null);
@@ -287,7 +341,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
           </div>
         )}
         {messages.map((m: UIMessage, i) => (
-          <MessageView key={m.id} message={m} isLast={i === lastIdx} streaming={busy} onAdd={add} onUndo={undo} canUndo={!!undoLabel} />
+          <MessageView key={m.id} message={m} isLast={i === lastIdx} streaming={busy} onAdd={add} onUndo={undo} canUndo={!!undoLabel} onEdit={editFrom} onRewind={rewind} locked={busy || !!pending} />
         ))}
         {status === "submitted" && <div className="flex items-center gap-2 pl-8 text-xs text-ink-3"><span className="flex gap-1"><i className="size-1.5 animate-bounce rounded-full bg-ink-3 [animation-delay:-0.3s]" /><i className="size-1.5 animate-bounce rounded-full bg-ink-3 [animation-delay:-0.15s]" /><i className="size-1.5 animate-bounce rounded-full bg-ink-3" /></span></div>}
         {waitingOnTools && <div className="pl-8 text-xs text-ink-3">Finishing up…</div>}

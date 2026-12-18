@@ -1,7 +1,7 @@
 "use client";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
-import { AlertTriangle, Check, ChevronRight, Loader2, Plus, Sparkles } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { AlertTriangle, Check, ChevronRight, Loader2, Pencil, Plus, Sparkles, Undo2 } from "lucide-react";
+import { Fragment, type ReactNode, useState } from "react";
 import { cn } from "@/lib/utils";
 import { CONTINUE_MARK, RETRY_MARK, STATE_MARK, STEER_READONLY_MARK, SUMMARY_MARK } from "@/lib/chat/history";
 
@@ -255,7 +255,85 @@ const lastMutating = (parts: UIMessage["parts"]) => {
   return ids[ids.length - 1] ?? "";
 };
 
-export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo }: { message: UIMessage; isLast: boolean; streaming: boolean; onAdd: (id: number) => void; onUndo: () => void; canUndo: boolean }) {
+const actionButton = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-ink-3 hover:bg-hover hover:text-ink disabled:opacity-40";
+
+// A sent message: hover (or tap on touch screens) for Edit, which resends from here, and Rewind, which puts the text back in the composer.
+function UserBubble({ id, text, locked, onEdit, onRewind }: { id: string; text: string; locked: boolean; onEdit?: (id: string, text: string) => void; onRewind?: (id: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(text);
+  const close = () => {
+    setEditing(false);
+    setDraft(text);
+  };
+  if (editing && onEdit) {
+    return (
+      <form
+        className="flex justify-end"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const t = draft.trim();
+          if (!t) return;
+          setEditing(false);
+          onEdit(id, t);
+        }}
+      >
+        <div className="w-[88%] space-y-2">
+          <textarea
+            autoFocus
+            value={draft}
+            maxLength={2000}
+            rows={Math.min(8, Math.max(2, draft.split("\n").length))}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") close();
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+            aria-label="Edit your message"
+            className="w-full resize-none rounded-2xl border border-accent bg-sunk px-3 py-2 text-sm text-ink outline-none focus:ring-2 focus:ring-accent/25"
+          />
+          <div className="flex justify-end gap-2">
+            <p className="mr-auto text-[11px] text-ink-3">Resends from here. Later replies are replaced.</p>
+            <button type="button" onClick={close} className="rounded-lg px-3 py-1.5 text-xs font-semibold text-ink-2 hover:bg-hover">Cancel</button>
+            <button type="submit" disabled={!draft.trim()} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink disabled:opacity-40">Save and send</button>
+          </div>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <div className="group flex flex-col items-end gap-0.5">
+      <p className="max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent px-3 py-2 text-sm font-medium text-accent-ink">{text}</p>
+      {(onEdit || onRewind) && (
+        <div className="flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+          {onEdit && (
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                setDraft(text);
+                setEditing(true);
+              }}
+              title={locked ? "Wait for the reply to finish" : "Edit and resend from here"}
+              className={actionButton}
+            >
+              <Pencil className="size-3" aria-hidden /> Edit
+            </button>
+          )}
+          {onRewind && (
+            <button type="button" disabled={locked} onClick={() => onRewind(id)} title={locked ? "Wait for the reply to finish" : "Rewind to before this message and put it back in the box"} className={actionButton}>
+              <Undo2 className="size-3" aria-hidden /> Rewind
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo, onEdit, onRewind, locked = false }: { message: UIMessage; isLast: boolean; streaming: boolean; onAdd: (id: number) => void; onUndo: () => void; canUndo: boolean; onEdit?: (id: string, text: string) => void; onRewind?: (id: string) => void; locked?: boolean }) {
   if (message.role === "user") {
     if (message.parts.some((p) => p.type === "text" && (p.text.startsWith(RETRY_MARK) || p.text.startsWith(CONTINUE_MARK)))) return null;
     const text = message.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(SUMMARY_MARK) && !p.text.startsWith(STEER_READONLY_MARK) ? p.text : "")).join("");
@@ -263,9 +341,7 @@ export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo
     return (
       <div className="space-y-2">
         {summarised && <p className="mx-auto w-fit rounded-full bg-sunk px-2.5 py-0.5 text-[11px] text-ink-3">Earlier messages were summarised to keep things fast. Goals and choices are remembered.</p>}
-      <div className="flex justify-end">
-        <p className="max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent px-3 py-2 text-sm font-medium text-accent-ink">{text}</p>
-      </div>
+        <UserBubble id={message.id} text={text} locked={locked} onEdit={onEdit} onRewind={onRewind} />
       </div>
     );
   }

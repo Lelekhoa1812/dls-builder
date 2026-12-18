@@ -74,6 +74,40 @@ export function loadChat(): UIMessage[] {
   }
 }
 
+// ---- rewind and edit: each sent message keeps the squad as it was just before it ----------------------------------
+
+export const SQUADS_KEY = "dls:ai-chat-squads:v1";
+const SQUADS_LIMIT = 60;
+
+/** The conversation before the message with this id, or null when there is no such message. */
+export function truncateBefore(messages: UIMessage[], id: string): UIMessage[] | null {
+  const i = messages.findIndex((m) => m.id === id);
+  return i >= 0 ? messages.slice(0, i) : null;
+}
+
+/** Keeps only the newest snapshots, so storage and memory stay small. */
+export function trimSnapshots<T>(snaps: Record<string, T>, limit = SQUADS_LIMIT): Record<string, T> {
+  return Object.fromEntries(Object.keys(snaps).slice(-limit).map((k) => [k, snaps[k]]));
+}
+
+export function loadSquadSnapshots<T>(): Record<string, T> {
+  try {
+    const d: unknown = JSON.parse(localStorage.getItem(SQUADS_KEY) || "{}");
+    return d && typeof d === "object" && !Array.isArray(d) ? (d as Record<string, T>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveSquadSnapshots<T>(snaps: Record<string, T>) {
+  try {
+    if (!Object.keys(snaps).length) return localStorage.removeItem(SQUADS_KEY);
+    localStorage.setItem(SQUADS_KEY, JSON.stringify(trimSnapshots(snaps)));
+  } catch {
+    // Storage full or blocked: rewind still works for this visit.
+  }
+}
+
 export function saveChat(messages: UIMessage[]) {
   try {
     if (!messages.length) return localStorage.removeItem(STORAGE_KEY);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { UIMessage } from "ai";
 import { rankCandidates, resolveOne, type Candidate } from "../src/lib/chat/match";
-import { isReadonlySteer, safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, looksUnfinished, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
+import { truncateBefore, trimSnapshots, isReadonlySteer, safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, looksUnfinished, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
 import { trimToolResults } from "../src/lib/chat/context";
 import { assessFormation, describeFormation } from "../src/lib/chat/formation-info";
 import { INSTRUCTIONS } from "../src/lib/chat/prompt";
@@ -241,4 +241,24 @@ test("a steer that says stop or just tell me is read-only; a new instruction is 
   assert.equal(isReadonlySteer("just tell me the weakest link in one line"), true);
   assert.equal(isReadonlySteer("Also swap the left back for a younger one"), false);
   assert.equal(isReadonlySteer("Make the RW faster"), false);
+});
+
+test("rewind keeps only the messages before the chosen one", () => {
+  const msgs = [
+    { id: "a", role: "user", parts: [{ type: "text", text: "build" }] },
+    { id: "b", role: "assistant", parts: [{ type: "text", text: "done" }] },
+    { id: "c", role: "user", parts: [{ type: "text", text: "swap" }] },
+  ] as unknown as UIMessage[];
+  assert.deepEqual(truncateBefore(msgs, "c")?.map((m) => m.id), ["a", "b"]);
+  assert.deepEqual(truncateBefore(msgs, "a"), []);
+  assert.equal(truncateBefore(msgs, "missing"), null);
+});
+
+test("squad snapshots keep only the newest entries", () => {
+  const snaps: Record<string, number> = {};
+  for (let i = 0; i < 65; i++) snaps[`m${i}`] = i;
+  const kept = trimSnapshots(snaps);
+  assert.equal(Object.keys(kept).length, 60);
+  assert.equal(kept.m64, 64);
+  assert.equal(kept.m4, undefined);
 });
