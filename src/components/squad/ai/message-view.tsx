@@ -1,6 +1,6 @@
 "use client";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
-import { AlertTriangle, Check, ChevronRight, Loader2, Pencil, Plus, Sparkles, Undo2 } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Copy, Loader2, Pencil, Plus, Sparkles, Undo2 } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { cn } from "@/lib/utils";
 import { CONTINUE_MARK, RETRY_MARK, STATE_MARK, STEER_READONLY_MARK, SUMMARY_MARK } from "@/lib/chat/history";
@@ -257,6 +257,53 @@ const lastMutating = (parts: UIMessage["parts"]) => {
 
 const actionButton = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-ink-3 hover:bg-hover hover:text-ink disabled:opacity-40";
 
+/** The reply's written text (not the tool cards), joined in order. */
+function replyText(parts: UIMessage["parts"]): string {
+  return parts
+    .flatMap((p) => (p.type === "text" && p.text.trim() ? [p.text.trim()] : []))
+    .join("\n\n");
+}
+
+// Copies the message text; shows "Copied" briefly.
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Older browsers, or the clipboard API blocked: fall back to a selected textarea.
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        const ok = await copyText(text);
+        setState(ok ? "done" : "failed");
+        setTimeout(() => setState("idle"), 1600);
+      }}
+      aria-label="Copy message"
+      title="Copy message"
+      className={actionButton}
+    >
+      {state === "done" ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
+      {state === "done" ? "Copied" : state === "failed" ? "Copy failed" : "Copy"}
+    </button>
+  );
+}
+
 // A sent message: hover (or tap on touch screens) for Edit, which resends from here, and Rewind, which puts the text back in the composer.
 function UserBubble({ id, text, locked, onEdit, onRewind }: { id: string; text: string; locked: boolean; onEdit?: (id: string, text: string) => void; onRewind?: (id: string) => void }) {
   const [editing, setEditing] = useState(false);
@@ -306,8 +353,8 @@ function UserBubble({ id, text, locked, onEdit, onRewind }: { id: string; text: 
   return (
     <div className="group flex flex-col items-end gap-0.5">
       <p className="max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent px-3 py-2 text-sm font-medium text-accent-ink">{text}</p>
-      {(onEdit || onRewind) && (
-        <div className="flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+      <div className="flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+          <CopyButton text={text} />
           {onEdit && (
             <button
               type="button"
@@ -327,8 +374,7 @@ function UserBubble({ id, text, locked, onEdit, onRewind }: { id: string; text: 
               <Undo2 className="size-3" aria-hidden /> Rewind
             </button>
           )}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -346,7 +392,7 @@ export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo
     );
   }
   return (
-    <div className="flex gap-2">
+    <div className="group flex gap-2">
       <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-accent"><Sparkles className="size-3.5" /></span>
       <div className="min-w-0 flex-1 text-sm leading-relaxed text-ink-2">
         {segments(message.parts).map((seg, i) =>
@@ -357,6 +403,11 @@ export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo
           ),
         )}
         {isLast && streaming && message.parts.every((p) => p.type !== "text" || !p.text) && message.parts.length === 0 && <Loader2 className="size-4 animate-spin text-ink-3" />}
+        {!(isLast && streaming) && replyText(message.parts) && (
+          <div className="mt-1 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+            <CopyButton text={replyText(message.parts)} />
+          </div>
+        )}
       </div>
     </div>
   );
