@@ -16,7 +16,7 @@ import { FilterChips, FilterDialog, activeChips, type FilterParams } from "./pic
 import { PitchMarkings, pitchSurface } from "./pitch";
 import { FormationPicker } from "./formation-picker";
 import { AiChatLauncher } from "./ai/ai-launcher";
-import type { BuilderController } from "@/lib/chat/client-tools";
+import type { BuilderController, PickerState } from "@/lib/chat/client-tools";
 
 type Target = { kind: "slot"; index: number } | { kind: "bench"; index: number };
 // Unsaved lineups: one draft for the builder, and one per saved squad so editing one never overwrites another.
@@ -198,6 +198,11 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     setPosFilter(role);
   }
   const [fp, setFp] = useState<FilterParams>({});
+  // The picker's filters, read by the chat so a rewind can put them back.
+  const pickerRef = useRef<PickerState>({ fp: {}, q: "", pos: undefined });
+  useEffect(() => {
+    pickerRef.current = { fp: fp as Record<string, string>, q, pos: posFilter };
+  });
   const [pickerReady, setPickerReady] = useState(false);
   // Keep the picker's filters and typed search on this device, so leaving the builder and coming back keeps them.
   useEffect(() => {
@@ -263,6 +268,13 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       },
       undoLabel: () => undoStack.current[undoStack.current.length - 1]?.label ?? null,
       undoDepth: () => undoStack.current.length,
+      getPicker: () => pickerRef.current,
+      setPicker: (s) => {
+        pickerRef.current = s;
+        setFp(s.fp as FilterParams);
+        setQ(s.q);
+        setPosFilter(s.pos);
+      },
     }),
     [],
   );

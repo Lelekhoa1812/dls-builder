@@ -6,6 +6,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, mirrorSearchToPicker, runClientTool, snapshotSquad, summarise, type BuilderController, type PickerFilters } from "@/lib/chat/client-tools";
 import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import type { SquadState } from "@/lib/dls/squad";
+import type { PickerState } from "@/lib/chat/client-tools";
+
+/** What a rewind puts back: the squad and the picker filters as they were just before a message. */
+type Snap = { squad: SquadState; picker: PickerState | null };
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { MessageView } from "./message-view";
@@ -60,7 +64,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   const steerRef = useRef<string | null>(null);
   const [steer, setSteer] = useState<string | null>(null);
   // The squad as it was just before each sent message, keyed by message id, so Edit and Rewind can put the builder back.
-  const squads = useRef<Record<string, SquadState>>({});
+  const squads = useRef<Record<string, Snap>>({});
   // After a rewind nothing is sent on its own until the user sends again, so no automatic nudge.
   const quiet = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
@@ -95,7 +99,8 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   useEffect(() => {
     const stored = loadChat();
     if (stored.length) setMessages(stored);
-    squads.current = loadSquadSnapshots<SquadState>();
+    // Snapshots saved before the picker was included hold only the squad.
+    squads.current = Object.fromEntries(Object.entries(loadSquadSnapshots<Snap | SquadState>()).map(([k, v]) => [k, "squad" in v ? v : { squad: v, picker: null }]));
     const m = loadMission();
     missionRef.current = m;
     /* eslint-disable react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring must follow hydration */
@@ -152,6 +157,8 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
         if (!isToolUIPart(p) || p.state !== "output-available" || mirrored.current.has(p.toolCallId)) continue;
         const name = getToolName(p);
         if (name !== "search_players" && name !== "suggest_for_slot") continue;
+        // A search that did not run (unmatched name, nothing searched) must not change the picker.
+        if ((p.output as { problem?: unknown } | undefined)?.problem) continue;
         mirrored.current.add(p.toolCallId);
         const input = p.input as PickerFilters & { slot?: number };
         void mirrorSearchToPicker(input, ctl.current, name === "suggest_for_slot" ? input.slot : undefined);
@@ -198,7 +205,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   const sendUser = useCallback(
     (parts: { type: "text"; text: string }[]) => {
       const id = crypto.randomUUID();
-      squads.current = trimSnapshots({ ...squads.current, [id]: ctl.current.getSquad() });
+      squads.current = trimSnapshots({ ...squads.current, [id]: { squad: ctl.current.getSquad(), picker: ctl.current.getPicker?.() ?? null } });
       saveSquadSnapshots(squads.current);
       quiet.current = false;
       void sendMessage({ id, role: "user", parts });
@@ -246,8 +253,9 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
     const before = truncateBefore(messages, id);
     if (!before) return false;
     const snap = squads.current[id];
-    if (snap && JSON.stringify(snapshotSquad(snap)) !== JSON.stringify(snapshotSquad(ctl.current.getSquad()))) {
-      ctl.current.setSquad(snap, "Rewind");
+    if (snap?.picker) ctl.current.setPicker?.(snap.picker);
+    if (snap && JSON.stringify(snapshotSquad(snap.squad)) !== JSON.stringify(snapshotSquad(ctl.current.getSquad()))) {
+      ctl.current.setSquad(snap.squad, "Rewind");
       setUndoLabel(ctl.current.undoLabel());
     }
     steerRef.current = null;

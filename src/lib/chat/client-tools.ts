@@ -7,12 +7,17 @@ import { clientToolInputs, type SquadSnapshot } from "./schemas";
 import { loadMission, saveMission } from "./mission";
 
 /** What the chat needs from the squad builder. The builder implements this against its own state. */
+export type PickerState = { fp: Record<string, string>; q: string; pos?: string };
+
 export type BuilderController = {
   getSquad(): SquadState;
   /** Replace the squad. Pushes an undo step labelled for the chat's Undo button. */
   setSquad(next: SquadState, label: string): void;
   /** Show a filtered list in the player picker. `fp` uses the picker's own parameter names. `keepTarget` sets only the filters, not the open slot or sheet. */
   showInPicker(opts: { fp: Record<string, string>; q?: string; pos?: string; slot?: number; keepTarget?: boolean }): void;
+  /** The picker's current filters, so a rewind can put them back. Optional: a controller without a picker can leave these out. */
+  getPicker?(): PickerState;
+  setPicker?(state: PickerState): void;
   undo(): string | null;
   undoLabel(): string | null;
   undoDepth(): number;
