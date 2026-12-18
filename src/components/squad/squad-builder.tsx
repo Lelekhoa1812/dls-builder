@@ -239,9 +239,14 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
         setSquad(next);
         setTarget(null);
       },
-      showInPicker: ({ fp: nextFp, q: nextQ, pos, slot }) => {
+      showInPicker: ({ fp: nextFp, q: nextQ, pos, slot, keepTarget }) => {
         setFp(nextFp);
         setQ(nextQ ?? "");
+        if (keepTarget) {
+          // Mirrors the assistant's search: filters only, the open slot or sheet stays as it is.
+          if (slot === undefined) setPosFilter(pos);
+          return;
+        }
         if (slot !== undefined) setTarget({ kind: "slot", index: slot });
         else {
           setPosFilter(pos);

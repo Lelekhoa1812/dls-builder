@@ -3,7 +3,7 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addPlayerToSquad, isClientTool, runClientTool, snapshotSquad, summarise, type BuilderController } from "@/lib/chat/client-tools";
+import { addPlayerToSquad, isClientTool, mirrorSearchToPicker, runClientTool, snapshotSquad, summarise, type BuilderController, type PickerFilters } from "@/lib/chat/client-tools";
 import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import type { SquadState } from "@/lib/dls/squad";
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
@@ -136,6 +136,28 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
       void sendMessage({ role: "user", parts: [{ type: "text", text: CONTINUE_TEXT }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
     }
   }, [messages, status, hydrated, setMessages, sendMessage]);
+
+  // Every filter the assistant applies on the server is also set in the picker's own filters, so the UI shows what it searched.
+  // Searches already in the saved chat are not replayed: the picker keeps the filters the user last left.
+  const mirrored = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!mirrored.current) {
+      mirrored.current = new Set(messages.flatMap((m) => m.parts.filter(isToolUIPart).map((p) => p.toolCallId)));
+      return;
+    }
+    for (const m of messages) {
+      if (m.role !== "assistant") continue;
+      for (const p of m.parts) {
+        if (!isToolUIPart(p) || p.state !== "output-available" || mirrored.current.has(p.toolCallId)) continue;
+        const name = getToolName(p);
+        if (name !== "search_players" && name !== "suggest_for_slot") continue;
+        mirrored.current.add(p.toolCallId);
+        const input = p.input as PickerFilters & { slot?: number };
+        void mirrorSearchToPicker(input, ctl.current, name === "suggest_for_slot" ? input.slot : undefined);
+      }
+    }
+  }, [messages, hydrated]);
 
   useEffect(() => {
     if (stick.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;

@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { FORMATIONS, FORMATION_NAMES, slotFit } from "@/lib/dls/formations";
 import { assessFormation } from "./formation-info";
 import { BENCH_SIZE, emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
@@ -10,8 +11,8 @@ export type BuilderController = {
   getSquad(): SquadState;
   /** Replace the squad. Pushes an undo step labelled for the chat's Undo button. */
   setSquad(next: SquadState, label: string): void;
-  /** Show a filtered list in the player picker. `fp` uses the picker's own parameter names. */
-  showInPicker(opts: { fp: Record<string, string>; q?: string; pos?: string; slot?: number }): void;
+  /** Show a filtered list in the player picker. `fp` uses the picker's own parameter names. `keepTarget` sets only the filters, not the open slot or sheet. */
+  showInPicker(opts: { fp: Record<string, string>; q?: string; pos?: string; slot?: number; keepTarget?: boolean }): void;
   undo(): string | null;
   undoLabel(): string | null;
   undoDepth(): number;
@@ -20,6 +21,31 @@ export type BuilderController = {
 export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "undo_change", "swap_slot", "update_mission", "build_squad"] as const;
 export type ClientToolName = (typeof CLIENT_TOOL_NAMES)[number];
 export const isClientTool = (n: string): n is ClientToolName => (CLIENT_TOOL_NAMES as readonly string[]).includes(n);
+
+/** The filter fields the picker understands (the same fields search_players and suggest_for_slot take). */
+export type PickerFilters = Omit<z.infer<typeof clientToolInputs.showInPicker>, "slot" | "reset">;
+
+/** Maps filters to the picker's own parameters, resolving team, country and card names against the stored values. */
+export async function pickerParams(input: PickerFilters): Promise<{ fp: Record<string, string>; pos?: string; unresolved: string[] }> {
+  const res = await resolveStored({ team: input.team, country: input.country, card: input.card });
+  const fp: Record<string, string> = {};
+  const vals = (xs: { value: string | null }[]) => xs.map((x) => x.value).filter((v): v is string => !!v);
+  if (vals(res.team).length) fp.team = vals(res.team).join(",");
+  if (vals(res.country).length) fp.country = vals(res.country).join(",");
+  if (vals(res.card).length) fp.card = vals(res.card).join(",");
+  const unresolved = [...(input.team ?? []).filter((_, i) => !res.team[i]?.value), ...(input.country ?? []).filter((_, i) => !res.country[i]?.value), ...(input.card ?? []).filter((_, i) => !res.card[i]?.value)];
+  for (const k of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "birthYearMin", "birthYearMax", "sort", "dir"] as const) if (input[k] !== undefined) fp[k] = String(input[k]);
+  for (const k of ["market", "special", "retired"] as const) if (input[k] !== undefined) fp[k] = input[k] ? "1" : "0";
+  for (const k of ["secPos", "canPlay", "adaptable"] as const) if (input[k]?.length) fp[k] = input[k]!.join(",");
+  for (const [s, v] of Object.entries(input.minStats ?? {})) if (typeof v === "number" && v > 0) fp[`min_${s}`] = String(v);
+  return { fp, pos: input.pos?.[0], unresolved };
+}
+
+/** Keeps the picker in step with a search the assistant ran on the server, so the UI shows the same filters. */
+export async function mirrorSearchToPicker(input: PickerFilters, c: BuilderController, slot?: number): Promise<void> {
+  const p = await pickerParams(input);
+  c.showInPicker({ fp: p.fp, q: input.q, pos: slot === undefined ? p.pos : undefined, slot, keepTarget: true });
+}
 
 export function snapshotSquad(s: SquadState): SquadSnapshot {
   return { name: s.name, formation: s.formation, slots: s.slots.map((p) => p?.id ?? null), bench: s.bench.map((p) => p.id) };
@@ -222,24 +248,13 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
     }
     case "show_in_picker": {
       const input = clientToolInputs.showInPicker.parse(rawInput);
-      const res = await resolveStored({ team: input.team, country: input.country, card: input.card });
-      const fp: Record<string, string> = {};
-      const vals = (xs: { value: string | null }[]) => xs.map((x) => x.value).filter((v): v is string => !!v);
-      if (vals(res.team).length) fp.team = vals(res.team).join(",");
-      if (vals(res.country).length) fp.country = vals(res.country).join(",");
-      if (vals(res.card).length) fp.card = vals(res.card).join(",");
-      const unresolved = [...(input.team ?? []).filter((_, i) => !res.team[i]?.value), ...(input.country ?? []).filter((_, i) => !res.country[i]?.value), ...(input.card ?? []).filter((_, i) => !res.card[i]?.value)];
-      for (const k of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "birthYearMin", "birthYearMax", "sort", "dir"] as const) if (input[k] !== undefined) fp[k] = String(input[k]);
-      for (const k of ["market", "special", "retired"] as const) if (input[k] !== undefined) fp[k] = input[k] ? "1" : "0";
-      for (const k of ["secPos", "canPlay", "adaptable"] as const) if (input[k]?.length) fp[k] = input[k]!.join(",");
-      for (const [s, v] of Object.entries(input.minStats ?? {})) if (typeof v === "number" && v > 0) fp[`min_${s}`] = String(v);
-      const pos = input.pos?.[0];
-      c.showInPicker({ fp, q: input.q, pos: input.slot === undefined ? pos : undefined, slot: input.slot });
+      const p = await pickerParams(input);
+      c.showInPicker({ fp: p.fp, q: input.q, pos: input.slot === undefined ? p.pos : undefined, slot: input.slot });
       return {
         ok: true,
-        shown: { filters: fp, q: input.q ?? null, position: pos ?? null },
-        ...(input.pos && input.pos.length > 1 ? { note: `The picker takes one position at a time; showing ${pos}. Use search_players for several.` } : {}),
-        ...(unresolved.length ? { unmatchedNames: unresolved } : {}),
+        shown: { filters: p.fp, q: input.q ?? null, position: p.pos ?? null },
+        ...(input.pos && input.pos.length > 1 ? { note: `The picker takes one position at a time; showing ${p.pos}. Use search_players for several.` } : {}),
+        ...(p.unresolved.length ? { unmatchedNames: p.unresolved } : {}),
       };
     }
     case "build_squad": {
