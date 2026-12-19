@@ -156,7 +156,8 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
       for (const p of m.parts) {
         if (!isToolUIPart(p) || p.state !== "output-available" || mirrored.current.has(p.toolCallId)) continue;
         const name = getToolName(p);
-        if (name !== "search_players" && name !== "suggest_for_slot") continue;
+        // plan_lineup and build_squad search every position with the same filters; the picker shows them as all positions.
+        if (name !== "search_players" && name !== "suggest_for_slot" && name !== "plan_lineup" && name !== "build_squad") continue;
         // A search that did not run (unmatched name, nothing searched) must not change the picker.
         if ((p.output as { problem?: unknown } | undefined)?.problem) continue;
         mirrored.current.add(p.toolCallId);

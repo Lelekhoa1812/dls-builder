@@ -262,3 +262,11 @@ test("squad snapshots keep only the newest entries", () => {
   assert.equal(kept.m64, 64);
   assert.equal(kept.m4, undefined);
 });
+
+test("pickerParams maps a plan_lineup filter set to the picker with no position", async () => {
+  const { pickerParams } = await import("../src/lib/chat/client-tools");
+  const p = await pickerParams({ ageMax: 21, ovrMin: 75, sort: "ovr", dir: "desc" } as Parameters<typeof pickerParams>[0]);
+  assert.equal(p.fp.ageMax, "21");
+  assert.equal(p.fp.ovrMin, "75");
+  assert.equal(p.pos, undefined);
+});
