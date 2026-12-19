@@ -1,7 +1,7 @@
 "use client";
 import { Sparkles } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { BuilderController } from "@/lib/chat/client-tools";
 
 // The chat (AI SDK, markdown, tool cards) is only downloaded the first time the button is pressed.
@@ -11,6 +11,15 @@ const Panel = dynamic(() => import("./ai-chat").then((m) => m.AiChatPanel), { ss
 export function AiChatLauncher({ controller }: { controller: BuilderController }) {
   const [open, setOpen] = useState(false);
   const [everOpened, setEverOpened] = useState(false);
+  // Lets the builder reserve the chat's column while it is open, so the picker's filters are not covered.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (open) root.dataset.assistant = "open";
+    else delete root.dataset.assistant;
+    return () => {
+      delete root.dataset.assistant;
+    };
+  }, [open]);
   return (
     <>
       {!open && (
