@@ -160,10 +160,3 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
-
-/* The open squad assistant docks on the right at xl and wider. Reserve its column so the picker's filter row stays visible. */
-@media (min-width: 1280px) {
-  html[data-assistant="open"] .squad-grid {
-    padding-right: 452px;
-  }
-}

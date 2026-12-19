@@ -94,33 +94,33 @@ function BenchNode({ id, player, selected, onSelect, onRemove }: { id: string; p
   const { setNodeRef: dropRef, isOver } = useDroppable({ id });
   const { attributes, listeners, setNodeRef: dragRef, transform, isDragging } = useDraggable({ id, disabled: !player });
   return (
-    <li ref={dropRef} className={cn("relative w-40 shrink-0 snap-start rounded-lg border bg-raised transition-colors lg:w-auto lg:min-w-0", selected ? "border-accent" : isOver ? "border-line-strong" : "border-line")} style={{ zIndex: isDragging ? 30 : undefined }}>
+    <li ref={dropRef} className={cn("relative min-w-0 rounded-xl border bg-raised transition-colors", selected ? "border-accent" : isOver ? "border-line-strong" : "border-line")} style={{ zIndex: isDragging ? 30 : undefined }}>
       <button
         ref={dragRef}
         type="button"
         onClick={onSelect}
         {...attributes}
         {...listeners}
-        className="flex w-full touch-none items-center gap-2 p-1.5 text-left"
+        aria-label={player ? `Substitute: ${player.display_name}, ${player.final_ovr}. Select to replace or drag to swap.` : "Add a substitute"}
+        className={cn("flex min-h-20 w-full items-center gap-2 rounded-xl p-3 text-left hover:bg-hover", player && "min-h-32 touch-none flex-col items-start")}
         style={transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined}
       >
         {player ? (
           <>
-            <PlayerPhoto id={player.id} name={player.display_name} className="size-8 rounded-md bg-panel" />
-            <span className="min-w-0 flex-1">
+            <PlayerPhoto id={player.id} name={player.display_name} className="size-9 shrink-0 rounded-md bg-panel" />
+            <span className="w-full min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold">{player.display_name}</span>
-              <span className="text-[11px] text-ink-3">{player.pos}</span>
+              <span className="mt-1 flex items-center gap-2 text-xs text-ink-3">{player.pos}<Rating value={player.final_ovr} size="sm" /></span>
             </span>
-            <Rating value={player.final_ovr} size="sm" />
           </>
         ) : (
-          <span className="flex h-8 items-center gap-2 px-1 text-sm text-ink-3">
+          <span className="flex min-h-12 items-center gap-2 text-sm text-ink-3">
             <Plus className="size-4" /> Substitute
           </span>
         )}
       </button>
       {player && onRemove && (
-        <button type="button" onClick={onRemove} aria-label={`Remove ${player.display_name} from bench`} className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-panel text-ink-3 ring-1 ring-line hover:text-danger">
+        <button type="button" onClick={onRemove} aria-label={`Remove ${player.display_name} from bench`} className="absolute right-0 top-0 grid size-11 place-items-center rounded-lg text-ink-3 hover:bg-hover hover:text-danger">
           <X className="size-3" />
         </button>
       )}
@@ -547,7 +547,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
 
           <section aria-labelledby="bench-h">
             <h2 id="bench-h" className="mb-2 font-display text-lg font-bold uppercase tracking-wide">Bench <span className="text-ink-3">{squad.bench.length}/{BENCH_SIZE}</span></h2>
-            <ul className="flex snap-x gap-2 overflow-x-auto pb-1 lg:grid lg:grid-cols-8 lg:overflow-visible">
+            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
               {Array.from({ length: BENCH_SIZE }, (_, i) => (
                 <BenchNode
                   key={i}
@@ -562,7 +562,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
           </section>
         </div>
 
-        <aside className="space-y-4 lg:sticky lg:top-[72px] lg:max-h-[calc(100dvh-88px)] lg:overflow-y-auto">
+        <aside className="min-w-0 space-y-4">
           <section className="rounded-xl border border-line bg-panel p-4" aria-labelledby="ratings-h">
             <h2 id="ratings-h" className="sr-only">Squad ratings</h2>
             <div className="grid grid-cols-5 gap-1.5">
@@ -582,6 +582,35 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                 {ratings.fit.out} {ratings.fit.out === 1 ? "player is" : "players are"} out of position and will play below their rating.
               </p>
             )}
+          </section>
+
+          <section className="space-y-2 rounded-xl border border-line bg-panel p-4" aria-labelledby="share-h">
+            <h2 id="share-h" className="font-display text-lg font-bold uppercase tracking-wide">Save &amp; share</h2>
+            <div className="grid grid-cols-[2fr_1fr_1fr] gap-2">
+              <button onClick={save} disabled={busy !== null || ratings.filled === 0} className="flex h-11 items-center justify-center gap-1.5 rounded-lg bg-accent text-sm font-semibold text-accent-ink disabled:opacity-50">
+                {busy === "save" ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save squad
+              </button>
+              <button onClick={copyQuickLink} disabled={ratings.filled === 0} className="flex h-11 items-center justify-center gap-1.5 rounded-lg border border-line-strong text-sm font-semibold hover:bg-hover disabled:opacity-50">
+                <Link2 className="size-4" /> Link
+              </button>
+              <button onClick={exportPng} disabled={busy !== null || ratings.filled === 0} className="flex h-11 items-center justify-center gap-1.5 rounded-lg border border-line-strong text-sm font-semibold hover:bg-hover disabled:opacity-50">
+                {busy === "png" ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} PNG
+              </button>
+            </div>
+            {shareUrl && (
+              <p className="break-all rounded-lg bg-raised px-3 py-2 text-sm">
+                <a href={shareUrl} className="text-accent underline">{shareUrl}</a>
+              </p>
+            )}
+            {me ? (
+              <label className="flex items-start gap-2 text-sm text-ink-2">
+                <input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} className="mt-0.5 size-4 accent-[var(--accent)]" />
+                <span>Also publish to Community as <b className="text-ink">{me}</b> (needs all 11 slots filled)</span>
+              </label>
+            ) : (
+              <p className="text-xs text-ink-3"><a href="/account" className="text-accent underline">Sign in</a> to keep squads in your account and publish them to Community. It is optional.</p>
+            )}
+            <p className="text-xs text-ink-3">Your draft is kept on this device automatically. Saving creates a permanent link anyone can open and remix.</p>
           </section>
 
           {sheetOpen && <button type="button" aria-label="Close player picker" onClick={() => setTarget(null)} className="fixed inset-0 z-[60] bg-black/65 lg:hidden" />}
@@ -643,7 +672,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
               </div>
               <FilterChips chips={chips} onRemove={(c) => fupdate(c.patch)} onReset={resetFilters} />
             </div>
-            <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 lg:max-h-[440px] lg:flex-none" aria-busy={loading}>
+            <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [scrollbar-gutter:stable] lg:max-h-[440px] lg:flex-none lg:overscroll-auto" aria-busy={loading}>
               {list.length === 0 && (
                 <li className="px-3 py-6 text-center text-sm text-ink-3">
                   {loading ? (
@@ -684,35 +713,6 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                 <li className="px-3 py-3 text-center text-xs text-ink-3">Top {list.length} of {total.toLocaleString("en-AU")}. Search or add filters to narrow down.</li>
               )}
             </ul>
-          </section>
-
-          <section className="space-y-2 rounded-xl border border-line bg-panel p-4" aria-labelledby="share-h">
-            <h2 id="share-h" className="font-display text-lg font-bold uppercase tracking-wide">Share</h2>
-            <div className="grid grid-cols-3 gap-2">
-              <button onClick={save} disabled={busy !== null || ratings.filled === 0} className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-accent text-sm font-semibold text-accent-ink disabled:opacity-50">
-                {busy === "save" ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save
-              </button>
-              <button onClick={copyQuickLink} disabled={ratings.filled === 0} className="flex h-10 items-center justify-center gap-1.5 rounded-lg border border-line-strong text-sm font-semibold hover:bg-hover disabled:opacity-50">
-                <Link2 className="size-4" /> Link
-              </button>
-              <button onClick={exportPng} disabled={busy !== null || ratings.filled === 0} className="flex h-10 items-center justify-center gap-1.5 rounded-lg border border-line-strong text-sm font-semibold hover:bg-hover disabled:opacity-50">
-                {busy === "png" ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} PNG
-              </button>
-            </div>
-            {shareUrl && (
-              <p className="break-all rounded-lg bg-raised px-3 py-2 text-sm">
-                <a href={shareUrl} className="text-accent underline">{shareUrl}</a>
-              </p>
-            )}
-            {me ? (
-              <label className="flex items-start gap-2 text-sm text-ink-2">
-                <input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} className="mt-0.5 size-4 accent-[var(--accent)]" />
-                <span>Also publish to Community as <b className="text-ink">{me}</b> (needs all 11 slots filled)</span>
-              </label>
-            ) : (
-              <p className="text-xs text-ink-3"><a href="/account" className="text-accent underline">Sign in</a> to keep squads in your account and publish them to Community. It is optional.</p>
-            )}
-            <p className="text-xs text-ink-3">Your draft is kept on this device automatically. Saving creates a permanent link anyone can open and remix.</p>
           </section>
         </aside>
       </div>

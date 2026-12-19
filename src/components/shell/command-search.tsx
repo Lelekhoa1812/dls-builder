@@ -76,10 +76,10 @@ export function CommandSearch() {
       <button
         type="button"
         onClick={show}
-        className="flex h-9 w-full max-w-72 items-center gap-2 rounded-lg border border-line bg-sunk px-3 text-sm text-ink-3 transition-colors hover:border-line-strong hover:text-ink-2"
+        className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-sunk sm:h-9 sm:w-full sm:max-w-72 sm:shrink sm:px-3 text-sm text-ink-3 transition-colors hover:border-line-strong hover:text-ink-2"
       >
         <Search className="size-4" />
-        <span className="flex-1 text-left">Search players</span>
+        <span className="sr-only sm:not-sr-only sm:flex-1 sm:text-left">Search players</span>
         <kbd className="hidden rounded border border-line px-1.5 text-[11px] font-medium sm:inline">⌘K</kbd>
       </button>
       <dialog

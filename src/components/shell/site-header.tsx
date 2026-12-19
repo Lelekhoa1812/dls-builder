@@ -22,7 +22,7 @@ export function SiteHeader() {
   const path = usePathname();
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-4 px-4 lg:px-6">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-2 px-4 sm:gap-4 lg:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-2" aria-label="DLS Builder home">
           <svg viewBox="0 0 64 64" className="size-8" aria-hidden>
             <rect width="64" height="64" rx="14" fill="var(--accent)" />
@@ -33,7 +33,7 @@ export function SiteHeader() {
             </g>
             <circle cx="32" cy="32" r="3.6" fill="var(--accent-ink)" />
           </svg>
-          <span className="font-display text-xl font-bold uppercase tracking-wide">DLS Builder</span>
+          <span className="hidden font-display text-xl min-[380px]:block font-bold uppercase tracking-wide">DLS Builder</span>
         </Link>
         <nav className="hidden items-center gap-0.5 xl:flex" aria-label="Main">
           {NAV.map((n) => {
@@ -53,12 +53,12 @@ export function SiteHeader() {
             );
           })}
         </nav>
-        <div className="ml-auto flex flex-1 items-center justify-end gap-2">
+        <div className="ml-auto flex min-w-0 flex-1 items-center justify-end sm:gap-2">
           <CommandSearch />
-          <Link href="/favourites" aria-label="Favourites" className="grid size-9 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+          <Link href="/favourites" aria-label="Favourites" className="grid size-11 shrink-0 place-items-center sm:size-9 rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink">
             <Heart className="size-[18px]" />
           </Link>
-          <Link href="/account" aria-label="Account" className="grid size-9 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+          <Link href="/account" aria-label="Account" className="grid size-11 shrink-0 place-items-center sm:size-9 rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink">
             <User className="size-[18px]" />
           </Link>
           <ThemeToggle />
@@ -71,7 +71,7 @@ export function SiteHeader() {
             <Link
               key={n.href}
               href={n.href}
-              className={cn("shrink-0 rounded-md px-3 py-1 text-sm font-medium", on ? "bg-accent-soft text-accent" : "text-ink-2")}
+              className={cn("flex h-11 shrink-0 items-center rounded-md px-3 text-sm font-medium", on ? "bg-accent-soft text-accent" : "text-ink-2")}
             >
               {n.label}
             </Link>

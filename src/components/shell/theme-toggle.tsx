@@ -15,7 +15,7 @@ export function ThemeToggle() {
       type="button"
       onClick={toggle}
       aria-label="Toggle light and dark theme"
-      className="grid size-9 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+      className="grid size-11 shrink-0 place-items-center sm:size-9 rounded-lg text-ink-2 transition-colors hover:bg-hover hover:text-ink"
     >
       <Sun className="size-[18px] [[data-theme=light]_&]:hidden" />
       <Moon className="hidden size-[18px] [[data-theme=light]_&]:block" />
