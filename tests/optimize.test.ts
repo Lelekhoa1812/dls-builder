@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { FORMATIONS } from "../src/lib/dls/formations";
 import { assign, namesSpeedAndOvr, optimizeXi, solveFormation, speOf, type MaxFit } from "../src/lib/chat/optimize";
 import type { PlayerRow } from "../src/lib/dls/types";
 
@@ -231,4 +232,24 @@ test("average OVR uses the decimal OVR the builder shows, not the rounded card O
   const pool = [p];
   const s = solveFormation("4-4-2", pool, 0, "natural", 0);
   assert.equal(s.avgOvr, 88.9);
+});
+
+test("pins seat a card in an exact slot at any fit and nobody else takes it", () => {
+  const pool = [P("GK One", "GK", 80, 60), P("Star Mid", "AM", 90, 70), P("CB A", "CB", 80, 60), P("CB B", "CB", 79, 60), P("CB C", "CB", 78, 60), P("CB D", "CB", 70, 60)];
+  const cb = FORMATIONS["4-3-3"].findIndex((r) => r.role === "CB");
+  const star = pool[1];
+  const out = solveFormation("4-3-3", pool, 0, "natural", 0, { pins: new Map([[cb, star.id]]) });
+  assert.equal(out.slots[cb].player?.id, star.id, "pinned card takes the slot");
+  assert.equal(out.slots[cb].fit, "out", "and is reported out of position");
+  assert.equal(out.slots.filter((s) => s.player?.id === star.id).length, 1, "only once");
+});
+
+test("eligible forbids a card in a slot, and a slot objective changes who wins there", () => {
+  const pool = [P("GK One", "GK", 80, 60), P("Tall Slow", "CB", 80, 60), P("Fast Low", "CB", 70, 95), P("Fast Two", "CB", 69, 94)];
+  const noTall = solveFormation("4-3-3", pool, 0, "natural", 0, { eligible: (_s, _r, p) => p.display_name !== "Tall Slow" });
+  assert.ok(noTall.slots.every((s) => s.player?.display_name !== "Tall Slow"));
+  const cbSlots = FORMATIONS["4-3-3"].map((r, i) => (r.role === "CB" ? i : -1)).filter((i) => i >= 0);
+  const fastCb = solveFormation("4-3-3", pool, 0, "natural", 0, { slotObjective: (slot) => (cbSlots.includes(slot) ? { emphasis: [{ stat: "spe", weight: 1 }] } : undefined) });
+  const names = cbSlots.map((i) => fastCb.slots[i].player?.display_name);
+  assert.ok(names.includes("Fast Low") && names.includes("Fast Two"), names.join());
 });

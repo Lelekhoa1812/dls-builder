@@ -37,3 +37,40 @@ export function webCallsThisTurn(messages: ModelMessage[]) {
   return messages.slice(i + 1).flatMap((m) => (m.role === "assistant" && Array.isArray(m.content) ? m.content.filter((p) => p.type === "tool-call" && (p.toolName === "web_search" || p.toolName === "web_read")) : [])).length;
 }
 
+
+/** Reads that look things up without changing anything or solving anything. */
+const LOOKUPS = new Set(["search_players", "suggest_for_slot", "find_players", "get_players", "analyze_players", "lookup_names", "list_teams", "similar_players", "plan_lineup", "rank_formations", "get_squad", "web_search", "web_read"]);
+/** Calls that move the work forward: they solve, edit the squad, or ask the user. */
+const PROGRESS = new Set(["optimize_xi", "what_if", "build_squad", "apply_lineup", "swap_slot", "set_formation", "remove_players", "autofill_squad", "clear_squad", "undo_change", "ask_user", "update_mission", "position_coverage"]);
+export const STALL_HINT_AT = 5;
+export const STALL_STOP_AT = 9;
+
+/**
+ * How long the run has only been looking things up. Counts lookups since the last call that moved the work on (a solve,
+ * an edit, a question, the coverage view) and whether the last few searches kept returning the very same total, which is
+ * the signature of a model hunting for a candidate its filters can never produce.
+ */
+export function searchStall(messages: ModelMessage[]): { lookups: number; sameTotal: boolean } {
+  const i = messages.map((m) => m.role).lastIndexOf("user");
+  const parts = messages.slice(i + 1).flatMap((m) => (m.role === "tool" && Array.isArray(m.content) ? m.content.filter((p) => p.type === "tool-result") : []));
+  let lookups = 0;
+  const totals: number[] = [];
+  for (const p of parts) {
+    if (PROGRESS.has(p.toolName)) {
+      lookups = 0;
+      totals.length = 0;
+    } else if (LOOKUPS.has(p.toolName)) {
+      lookups++;
+      const t = /"total":(\d+)/.exec(JSON.stringify(p.output))?.[1];
+      if (p.toolName === "search_players" && t) totals.push(Number(t));
+    }
+  }
+  const last = totals.slice(-3);
+  return { lookups, sameTotal: last.length === 3 && last.every((t) => t === last[0]) };
+}
+
+/** The steering line for a stalled run, or null while it is still making progress. */
+export function stallHint(st: { lookups: number; sameTotal: boolean }): string | null {
+  if (st.lookups < STALL_HINT_AT && !(st.sameTotal && st.lookups >= 3)) return null;
+  return `[stall guard, from the server] ${st.lookups} lookups in a row with nothing solved or changed${st.sameTotal ? ", and the last searches all returned the same total (your filters are not narrowing what you think)" : ""}. STOP searching position by position. Call position_coverage ONCE with the user's filters to see which positions have players, then optimize_xi with slotRules (per-slot filters, maxFit, pin) or onlySlots/keepSlots, or tell the user plainly which role cannot be filled and why. Do not repeat a search you have already run.`;
+}

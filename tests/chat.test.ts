@@ -150,7 +150,7 @@ test("tool input schemas accept loose model output", () => {
   assert.equal(ok.minStats?.spe, 85);
   assert.equal(ok.ovrMin, 80);
   assert.throws(() => searchPlayersInput.parse({ pos: ["XX"] }));
-  assert.equal(searchPlayersInput.parse({ limit: 500 }).limit, 25);
+  assert.equal(searchPlayersInput.parse({ limit: 500 }).limit, 50);
   clientToolInputs.askUser.parse({ questions: [{ id: "a", question: "Q?", options: [{ label: "A (Recommended)" }, { label: "B", description: "x" }] }] });
   assert.throws(() => clientToolInputs.askUser.parse({ questions: [{ id: "a", question: "Q?", options: [{ label: "only one" }] }] }));
   assert.throws(() => clientToolInputs.askUser.parse({ questions: [] }));
@@ -202,7 +202,7 @@ test("set_formation re-seats players, and auto picks a formation that fits them"
 });
 
 test("model slips are repaired instead of failing the call", () => {
-  assert.equal(searchPlayersInput.parse({ limit: 50 }).limit, 25, "oversized limit is clamped");
+  assert.equal(searchPlayersInput.parse({ limit: 500 }).limit, 50, "oversized limit is clamped");
   assert.equal(searchPlayersInput.parse({ birthYearMin: 1990, birthYearMax: 1990 }).birthYearMin, 1990);
   const five = Array.from({ length: 5 }, (_, i) => ({ label: `o${i}` }));
   assert.equal(clientToolInputs.askUser.parse({ questions: [{ id: "f", question: "?", options: five }] }).questions[0].options.length, 4);
@@ -358,4 +358,26 @@ test("xiPhase follows solve, apply and a fresh solve; web calls are counted per 
   assert.deepEqual(xiPhase(again as never), { phase: "optimized", solves: 2 });
   assert.equal(xiPhase([...solved, res("apply_lineup", { ok: false })] as never).phase, "optimized", "a failed apply leaves the plan open");
   assert.equal(webCallsThisTurn([userMsg("x"), toolCall("web_search"), toolCall("web_read"), toolCall("find_players")] as never), 2);
+});
+
+test("searchStall counts look-ups since the last solve or edit and flags identical totals; the hint escalates", async () => {
+  const { searchStall, stallHint } = await import("../src/lib/chat/gates");
+  const res = (toolName: string, total?: number) => ({ role: "tool", content: [{ type: "tool-result", toolCallId: "x", toolName, output: { total } }] }) as never;
+  const user = { role: "user", content: "x" } as never;
+  const idle = searchStall([user, res("search_players", 90), res("search_players", 90), res("search_players", 90)]);
+  assert.equal(idle.lookups, 3);
+  assert.ok(idle.sameTotal);
+  assert.ok(stallHint(idle), "same total three times already steers");
+  const moving = searchStall([user, res("search_players", 5), res("search_players", 9), res("optimize_xi"), res("search_players", 3)]);
+  assert.equal(moving.lookups, 1, "a solve resets the count");
+  assert.equal(stallHint(moving), null);
+  assert.ok(stallHint({ lookups: 5, sameTotal: false })?.includes("position_coverage"));
+});
+
+test("swap_slot takes one change or a batch, and refuses an empty call", async () => {
+  const { clientToolInputs } = await import("../src/lib/chat/schemas");
+  assert.ok(clientToolInputs.swapSlot.safeParse({ slot: 3, playerId: 5 }).success);
+  assert.ok(clientToolInputs.swapSlot.safeParse({ swaps: [{ slot: 1, playerId: 2 }, { slot: 2, playerId: 3 }] }).success);
+  assert.ok(clientToolInputs.swapSlot.safeParse({ swaps: '[{"slot":1,"playerId":2}]' }).success, "JSON text is read");
+  assert.ok(!clientToolInputs.swapSlot.safeParse({}).success);
 });

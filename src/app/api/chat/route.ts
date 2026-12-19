@@ -1,5 +1,6 @@
 import { ToolLoopAgent, type ModelMessage, createAgentUIStreamResponse, isStepCount, validateUIMessages, type UIMessage } from "ai";
 import { z } from "zod";
+import { FORMATION_NAMES } from "@/lib/dls/formations";
 import { INSTRUCTIONS } from "@/lib/chat/prompt";
 import { trimToolResults } from "@/lib/chat/context";
 import { STEER_READONLY_MARK, hiddenUserText } from "@/lib/chat/history";
@@ -7,7 +8,7 @@ import { FREEROUTER_MODEL, chatConfigured, getChatModel } from "@/lib/chat/model
 import { squadSnapshotSchema } from "@/lib/chat/schemas";
 import { clientToolDefs, createServerTools, hydrateSquad, newToolContext, type ToolContext } from "@/lib/chat/server-tools";
 import { isChurning, planProgress, playbookHint, withHint } from "@/lib/chat/playbooks";
-import { EDIT_TOOLS, MAX_SOLVES, MAX_WEB_PER_REQUEST, SOLVE_TOOLS, isReadOnlyAsk, webCallsThisTurn, xiPhase } from "@/lib/chat/gates";
+import { EDIT_TOOLS, MAX_SOLVES, MAX_WEB_PER_REQUEST, SOLVE_TOOLS, STALL_STOP_AT, isReadOnlyAsk, searchStall, stallHint, webCallsThisTurn, xiPhase } from "@/lib/chat/gates";
 import { namesSpeedAndOvr } from "@/lib/chat/optimize";
 import { clientFingerprint, limit } from "@/lib/server/ratelimit";
 
@@ -69,6 +70,7 @@ export async function POST(req: Request) {
   if (userText.length > MAX_TEXT) return json(`Messages are limited to ${MAX_TEXT} characters.`, 413, "too_long");
   const toolPartsThisTurn = messages.slice(lastUserIdx + 1).reduce((n, m) => n + m.parts.filter((p) => p.type.startsWith("tool-")).length, 0);
   toolCtx.xiBalanced = namesSpeedAndOvr(typed);
+  toolCtx.namedFormations = FORMATION_NAMES.filter((n) => new RegExp(`(^|[^\\d-])${n.replace(/-/g, "[-\\s]?")}($|[^\\d-])`).test(typed));
   if (toolPartsThisTurn > MAX_TOOL_PARTS_PER_TURN) return json("That took more steps than I allow for one request. Try a narrower ask.", 422, "step_limit");
 
   const startedAt = Date.now();
@@ -81,11 +83,12 @@ export async function POST(req: Request) {
     // Context optimisation inside the tool loop: old, bulky tool results shrink; the newest stay whole.
     prepareStep: ({ messages, stepNumber }) => {
       // Steering for this request only: the playbook for the kind of ask, and what is left of the plan the model wrote.
-      const hint = [playbook, planProgress(messages)].filter(Boolean).join("\n") || null;
+      const stall = searchStall(messages);
+      const hint = [playbook, planProgress(messages), stallHint(stall)].filter(Boolean).join("\n") || null;
       const base = trimToolResults(messages);
       const trimmed = hint ? withHint(base ?? messages, hint) : base;
       // Loop guard: after repeated identical calls, a run that only churns, or near the step budget, make the model answer instead of calling more tools.
-      const wrapUp = steerReadonly || isRepeating(messages) || isChurning(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2 || Date.now() - startedAt > SOFT_DEADLINE_MS;
+      const wrapUp = steerReadonly || isRepeating(messages) || isChurning(messages) || stall.lookups >= STALL_STOP_AT || stepNumber >= MAX_STEPS_PER_REQUEST - 2 || Date.now() - startedAt > SOFT_DEADLINE_MS;
       // Once a build landed this turn, searching again only burns steps: leave edit tools, questions and the summary.
       const built = builtThisTurn(messages);
       // ask_user once per request: after the answer, the model acts on it instead of asking again.
@@ -159,7 +162,7 @@ function isSatisfiedMessage(t: string) {
   return /^\W*(perfect|great|awesome|excellent|brilliant|thanks|thank you|cheers|looks good|all good|that'?s (all|great|perfect)|i'?m (happy|satisfied|done)|i am (happy|satisfied|done)|happy with|done)\b/i.test(x);
 }
 
-const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "web_read", "search_players", "find_players", "get_players", "similar_players", "analyze_players", "player_history", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot", "swap_slot", "undo_change"];
+const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "web_read", "position_coverage", "optimize_xi", "search_players", "find_players", "get_players", "similar_players", "analyze_players", "player_history", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot", "swap_slot", "undo_change"];
 
 /** True when build_squad or autofill_squad succeeded since the user's last message. */
 function builtThisTurn(messages: ModelMessage[]) {

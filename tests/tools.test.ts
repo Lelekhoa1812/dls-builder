@@ -308,3 +308,61 @@ run("exclusions and one-card-per-player: no Brazilians, no club, no card type, a
   const x = await call("optimize_xi", { speedWeight: 0, notCountry: ["Brazil"], formations: ["4-3-3"] });
   assert.ok(x.best.slots.every((s: Any) => s.player?.country !== "Brazil"));
 });
+
+run("search pages: pageInfo walks the whole list, facet counts every match, countOnly returns no rows", async () => {
+  const p1 = await call("search_players", { lastStarts: "A", limit: 50 });
+  assert.ok(p1.total > 50 && p1.pageInfo.hasNext && p1.pageInfo.nextPage === 2);
+  assert.equal(p1.players.length, 50);
+  const p2 = await call("search_players", { lastStarts: "A", limit: 50, page: 2 });
+  assert.ok(p2.players.every((p: Any) => !p1.players.some((q: Any) => q.id === p.id)), "page 2 is new rows");
+  const f = await call("search_players", { lastStarts: "A", countOnly: true, facet: "pos" });
+  assert.equal(f.players.length, 0);
+  assert.equal(f.facet.counts.reduce((n: number, r: Any) => n + r.n, 0), f.total, "facet counts add up to the total");
+});
+
+run("position_coverage shows where a tight filter has players and which roles are thin", async () => {
+  const r = await call("position_coverage", { lastStarts: "A", formation: "4-3-3" });
+  assert.equal(r.positions.length, 15);
+  assert.equal(r.roles.length, 11);
+  assert.ok(r.total > 0 && r.verdict);
+  const none = await call("position_coverage", { lastStarts: "Zzzq", formation: "4-3-3" });
+  assert.equal(none.total, 0);
+  assert.ok(none.roles.every((x: Any) => x.canFill === "nobody"));
+});
+
+run("optimize_xi slotRules: per-role filters, pins, maxFit per slot, and empty slots explain themselves", async () => {
+  // Defence must be tall and strong, the rest unrestricted; one named star is pinned to the left wing.
+  const r = await call("optimize_xi", { speedWeight: 0, formations: ["4-3-3"], slotRules: [{ roles: ["CB"], heightMin: 190 }, { roles: ["LW"], pin: "Mbappe" }] });
+  const cbs = r.best.slots.filter((s: Any) => s.role === "CB");
+  assert.ok(cbs.length === 2 && cbs.every((s: Any) => s.player && s.player.height >= 190), "centre-backs are 190cm+");
+  const lw = r.best.slots.find((s: Any) => s.role === "LW");
+  assert.match(lw.player.name, /Mbapp/);
+  assert.equal(r.rulesApplied.length, 2);
+  assert.ok(r.slotReport.some((s: Any) => s.source === "pinned" || s.source === "requested"));
+  // A rule nobody can meet leaves that slot empty and says why, instead of quietly using someone who breaks it.
+  const hard = await call("optimize_xi", { speedWeight: 0, formations: ["4-3-3"], slotRules: [{ roles: ["CB"], lastStarts: "Zzzq" }] });
+  assert.equal(hard.best.unfilled, 2);
+  assert.ok(hard.diagnosis.length === 2 && /No card at all matches/.test(hard.diagnosis[0].why), JSON.stringify(hard.diagnosis));
+  assert.ok(hard.best.slots.filter((s: Any) => s.role !== "CB").every((s: Any) => s.player), "other roles still filled");
+});
+
+run("optimize_xi onlySlots and keepSlots fix some positions and leave the rest of the squad alone", async () => {
+  const cur = (tools.get_squad as Any) && (await call("get_squad", {}));
+  const seen = new Set<number>();
+  const filled = cur.slots.filter((s: Any) => s.player && !seen.has(s.player.id) && seen.add(s.player.id)).map((s: Any) => s.slot);
+  const keep = await call("optimize_xi", { speedWeight: 0, keepSlots: filled.slice(0, 5) });
+  for (const i of filled.slice(0, 5)) assert.equal(keep.slotReport[i].player, cur.slots[i].player.name, `slot ${i} kept`);
+  assert.equal(keep.best.formation, cur.formation);
+  const only = await call("optimize_xi", { speedWeight: 0, onlySlots: [filled[0]] });
+  const same = only.slotReport.filter((s: Any) => s.slot !== filled[0] && filled.includes(s.slot));
+  assert.ok(same.every((s: Any) => s.player === cur.slots[s.slot].player.name), "everything but the chosen slot is untouched");
+});
+
+run("a formation the user typed is solved even when the model forgets to pass it; a role-less pin warns", async () => {
+  const named = createServerTools({ squad: null, namedFormations: ["4-3-3"] });
+  const r: Any = await (named.optimize_xi as Any).execute({ speedWeight: 0 }, opts);
+  assert.equal(r.allFormations.length, 1);
+  assert.equal(r.best.formation, "4-3-3");
+  const am = await call("optimize_xi", { speedWeight: 0, formations: ["4-3-3"], slotRules: [{ slots: [6], pin: "Isco" }] });
+  assert.ok((am.notes ?? []).some((n: string) => /pin by roles/.test(n)) || am.best.slots[6].fit !== "out", JSON.stringify(am.notes));
+});

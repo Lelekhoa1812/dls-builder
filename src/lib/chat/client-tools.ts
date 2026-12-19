@@ -47,7 +47,7 @@ export async function pickerParams(input: PickerFilters): Promise<{ fp: Record<s
 }
 
 /** Filters the assistant can search by that the picker has no control for. Mirroring such a search would show a list that does not match. */
-const PICKER_CANNOT_SHOW = ["nameStarts", "nameEnds", "firstStarts", "lastStarts", "nameNot", "nameLenMin", "nameLenMax", "weightMin", "weightMax", "jersey", "birthMonth", "hasSecPos", "maxStats", "mix", "retiredOnly", "notTeam", "notCountry", "notCard", "onePerPlayer", "emphasis", "maxPerTeam", "maxPerCountry", "mustInclude", "exclude", "keepCurrent"] as const;
+const PICKER_CANNOT_SHOW = ["nameStarts", "nameEnds", "firstStarts", "lastStarts", "nameNot", "nameLenMin", "nameLenMax", "weightMin", "weightMax", "jersey", "birthMonth", "hasSecPos", "maxStats", "mix", "retiredOnly", "notTeam", "notCountry", "notCard", "onePerPlayer", "emphasis", "maxPerTeam", "maxPerCountry", "mustInclude", "exclude", "keepCurrent", "slotRules", "keepSlots", "onlySlots", "countOnly", "facet"] as const;
 export const pickerCannotShow = (input: object) => PICKER_CANNOT_SHOW.some((k) => (input as Record<string, unknown>)[k] !== undefined);
 
 /** Keeps the picker in step with a search the assistant ran on the server, so the UI shows the same filters. */
@@ -216,27 +216,35 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
       return { ok: true, squad: summarise(s) };
     }
     case "swap_slot": {
-      const { slot, playerId } = clientToolInputs.swapSlot.parse(rawInput);
-      const cur = c.getSquad();
-      const p = (await fetchPlayers([playerId])).get(playerId);
-      if (!p) return { ok: false, error: `Player ${playerId} was not found. Use an id from a search result.` };
-      const displaced = cur.slots[slot];
-      const from = cur.slots.findIndex((x) => x?.id === playerId);
-      const slots = [...cur.slots];
-      let bench = cur.bench.filter((x) => x.id !== playerId);
+      const inp = clientToolInputs.swapSlot.parse(rawInput);
+      const list = inp.swaps?.length ? inp.swaps : [{ slot: inp.slot!, playerId: inp.playerId! }];
+      const found = await fetchPlayers([...new Set(list.map((x) => x.playerId))]);
+      const missing = list.filter((x) => !found.get(x.playerId));
+      if (missing.length) return { ok: false, error: `Player ${missing.map((x) => x.playerId).join(", ")} was not found. Use ids from a search result. Nothing was changed.` };
+      let s = c.getSquad();
       const notes: string[] = [];
-      if (from >= 0) slots[from] = displaced; // already in the XI: the two players trade places
-      else if (displaced) {
-        if (bench.length < BENCH_SIZE) bench = [...bench, displaced];
-        else notes.push(`${displaced.display_name} left the squad (the bench is full)`);
+      const done: { slot: number; role: string; placed: string; displaced: string | null; fit: string }[] = [];
+      for (const { slot, playerId } of list) {
+        const p = found.get(playerId)!;
+        const displaced = s.slots[slot];
+        const from = s.slots.findIndex((x) => x?.id === playerId);
+        const slots = [...s.slots];
+        let bench = s.bench.filter((x) => x.id !== playerId);
+        if (from >= 0) slots[from] = displaced; // already in the XI: the two players trade places
+        else if (displaced) {
+          if (bench.length < BENCH_SIZE) bench = [...bench, displaced];
+          else notes.push(`${displaced.display_name} left the squad (the bench is full)`);
+        }
+        slots[slot] = p;
+        s = { ...s, slots, bench };
+        const role = FORMATIONS[s.formation][slot].role;
+        const fit = slotFit(role, p.pos, p.sec_pos);
+        if (fit === "out") notes.push(`${p.display_name} (${p.pos}) is out of position at ${role}`);
+        done.push({ slot, role, placed: p.display_name, displaced: displaced?.display_name ?? null, fit });
       }
-      slots[slot] = p;
-      const s = { ...cur, slots, bench };
-      const role = FORMATIONS[s.formation][slot].role;
-      const fit = slotFit(role, p.pos, p.sec_pos);
-      if (fit === "out") notes.push(`${p.display_name} (${p.pos}) is out of position at ${role}`);
-      c.setSquad(s, `Slot ${slot}: ${p.display_name}`);
-      return { ok: true, slot, role, placed: p.display_name, displaced: displaced?.display_name ?? null, fit, ...(notes.length ? { warnings: notes } : {}), squad: summarise(s) };
+      c.setSquad(s, done.length === 1 ? `Slot ${done[0].slot}: ${done[0].placed}` : `${done.length} slots changed`);
+      const one = done[0];
+      return { ok: true, ...(done.length === 1 ? { slot: one.slot, role: one.role, placed: one.placed, displaced: one.displaced, fit: one.fit } : { changes: done }), ...(notes.length ? { warnings: notes } : {}), squad: summarise(s) };
     }
     case "undo_change": {
       const { steps } = clientToolInputs.undoChange.parse(rawInput);

@@ -102,16 +102,46 @@ export const filterFields = {
   dir: z.enum(["asc", "desc"]).optional().describe("Default desc (asc for name and age: youngest first)."),
 };
 
+const FACETS = ["pos", "secPos", "team", "country", "card", "foot", "birthYear", "ovr"] as const;
 export const searchPlayersInput = z.object({
   ...filterFields,
-  limit: z.preprocess((v) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Math.min(25, Math.max(1, Math.round(Number(v)))) : v), num(1, 25)).optional().describe("Rows to return, default 10, max 25 (larger values are clamped; use page for more)."),
-  page: num(1, 400).optional(),
+  limit: z.preprocess((v) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Math.min(50, Math.max(1, Math.round(Number(v)))) : v), num(1, 50)).optional().describe("Rows per page, default 10, max 50 (larger values are clamped). Walk the whole list with page; pageInfo says how many pages there are."),
+  page: num(1, 400).optional().describe("1-based page number. The result's pageInfo.nextPage is the next one."),
   withStats: z.boolean().optional().describe("Include the full 0-100 stat line for each row. Default false (saves tokens)."),
+  countOnly: z.boolean().optional().describe("true = return only total and facets, no rows. Cheapest way to size a pool or test a filter."),
+  facet: z.enum(FACETS).optional().describe("Also count ALL matching cards (not just this page) grouped by this field, e.g. facet 'pos' shows how many of the matches play each position. Use it to see where a filter set has depth before building."),
 });
 export type SearchPlayersInput = z.infer<typeof searchPlayersInput>;
 export type FilterInput = Pick<SearchPlayersInput, keyof typeof filterFields>;
 
 export const formationName = z.string().describe(`One of: ${FORMATION_NAMES.join(", ")}.`);
+
+/** A list that may arrive as "[1,2]" text or a lone number. */
+const jsonishList = (v: unknown) => {
+  if (typeof v === "string") {
+    try {
+      const j = JSON.parse(v);
+      return Array.isArray(j) ? j : [j];
+    } catch {
+      return v.split(/[\s,;]+/).filter(Boolean);
+    }
+  }
+  return typeof v === "number" ? [v] : v;
+};
+const ruleFilterFields = Object.fromEntries(Object.entries(filterFields).filter(([k]) => !["pos", "secPos", "canPlay", "adaptable", "sort", "dir", "mix", "q"].includes(k)));
+/**
+ * One per-position rule for optimize_xi / what_if. It covers slots (indexes in the formation) and/or roles (positions, any
+ * formation); its filters REPLACE the same-named top-level filters for those slots; pin seats one named player there.
+ */
+const slotRule = z.object({
+  slots: z.preprocess(jsonishList, z.array(z.coerce.number().int().min(0).max(10))).optional().describe("Exact slot indexes (0 = GK), only when you know the formation (get_formation). To place a named player in a ROLE use roles + pin instead: the formation is then chosen to fit him."),
+  roles: z.preprocess(expandGroups, list(position)).optional().describe("Slot roles this rule covers in ANY formation, e.g. [CB] or [LW,RW]. Group words work."),
+  pin: z.string().max(60).optional().describe("A player (by name) who MUST start here. With one slot he takes exactly that slot, at any fit; with roles he must start in one of those roles. Nobody else is considered for a pinned slot."),
+  speedWeight: num(0, 1).optional().describe("Speed share of the objective for these slots only (0-1), overriding the top-level one."),
+  emphasis: z.array(z.object({ stat: z.enum(["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh", "height"]), weight: num(0, 1) })).max(3).optional().describe("Stats to favour for these slots only, e.g. [{stat:'height',weight:0.5}] for tall centre-backs. Replaces the top-level objective there."),
+  maxFit: z.enum(["natural", "secondary", "adapted"]).optional().describe("Fit limit for these slots only, overriding the top-level maxFit (e.g. adapted for one hard-to-fill role while the rest stay natural)."),
+  ...ruleFilterFields,
+}).describe("Filters here (country, team, card, age, OVR, height, minStats, nameStarts, lastStarts...) apply ONLY to the covered slots and replace the same top-level filter.");
 
 const emphasisStat = z.enum(["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh", "height"]);
 const optimizeFields = {
@@ -136,6 +166,9 @@ const optimizeFields = {
   mustInclude: names.optional().describe("Player names that must start if any slot allows it (found by name in the database)."),
   exclude: names.optional().describe("Player names that must not be used."),
   keepCurrent: z.boolean().optional().describe("true = keep every player already in the user's XI and only optimise the rest."),
+  keepSlots: z.preprocess(jsonishList, z.array(z.coerce.number().int().min(0).max(10)).max(11)).optional().describe("Slot indexes (0-10) whose CURRENT player stays exactly where he is; everything else is optimised. Uses the user's current formation."),
+  onlySlots: z.preprocess(jsonishList, z.array(z.coerce.number().int().min(0).max(10)).max(11)).optional().describe("Re-optimise ONLY these slot indexes (0-10); every other slot keeps its current player. Uses the user's current formation. The way to fix one or two positions without touching the rest."),
+  slotRules: jsonish(z.array(slotRule).max(11)).optional().describe("Per-position control: each rule governs some slots or roles with its OWN filters, fit limit and/or a pinned player. Slots a rule does not cover use the top-level filters. See each field."),
 };
 
 export const serverToolInputs = {
@@ -222,6 +255,11 @@ export const serverToolInputs = {
     ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
   }),
   getSquad: z.object({}),
+  positionCoverage: z.object({
+    ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
+    formation: formationName.optional().describe("Also say which roles of this formation can be filled. Default: the user's current formation."),
+    perPosition: z.coerce.number().int().min(1).max(3).optional().describe("Best natural cards to show per position (default 2)."),
+  }),
   optimizeXi: z.object(optimizeFields),
   planLineup: z.object({
     formation: formationName.optional().describe("Default: the formation currently in the builder."),
@@ -302,9 +340,10 @@ export const clientToolInputs = {
   }),
   clearSquad: z.object({ keepName: z.boolean().optional() }),
   swapSlot: z.object({
-    slot: z.coerce.number().int().min(0).max(10).describe("XI slot index 0-10 to change."),
-    playerId: z.coerce.number().int().positive().describe("Id of the player to put there (from a search or suggest_for_slot result)."),
-  }),
+    slot: z.coerce.number().int().min(0).max(10).optional().describe("XI slot index 0-10 to change."),
+    playerId: z.coerce.number().int().positive().optional().describe("Id of the player to put there (from a search or suggest_for_slot result)."),
+    swaps: jsonish(z.array(z.object({ slot: z.coerce.number().int().min(0).max(10), playerId: z.coerce.number().int().positive() })).min(1).max(11)).optional().describe("Several slot changes in ONE call and one undo step, applied in order: [{slot, playerId}, ...]. Use instead of slot/playerId to fix many positions at once."),
+  }).refine((v) => (v.swaps?.length ?? 0) > 0 || (v.slot != null && v.playerId != null), { message: "Give slot and playerId, or swaps." }),
   undoChange: z.object({ steps: z.coerce.number().int().min(1).max(20).optional().describe("How many changes to undo (default 1). To go back to an earlier point, pass the number of changes made since then.") }),
   autofillSquad: z.object({
     formation: formationName.optional(),

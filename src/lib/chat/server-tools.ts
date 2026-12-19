@@ -6,7 +6,7 @@ import { parseFilters, type PlayerFilters } from "@/lib/dls/filters";
 import { emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import { CARD_TYPES, POSITIONS, cardTypeLabel } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
-import { quickSearch, getFacets, getPlayersByIds, getTeams, searchPlayers, topPerPosition } from "@/lib/server/players";
+import { aggregatePlayers, quickSearch, getFacets, getPlayersByIds, getTeams, searchPlayers, topPerPosition } from "@/lib/server/players";
 import { FILTER_DOCS } from "./filter-docs";
 import { assessFormation, describeFormation, listFormationsCompact } from "./formation-info";
 import { rankCandidates, resolveOne, type Candidate, type Resolution } from "./match";
@@ -376,30 +376,74 @@ export function objectiveFrom(input: { speedWeight?: number; emphasis?: { stat: 
   return { objective: { emphasis }, speedWeight, weightNote };
 }
 
+type OptimizeInput = z.infer<typeof serverToolInputs.optimizeXi>;
+const RULE_META = new Set(["slots", "roles", "pin", "maxFit", "speedWeight", "emphasis"]);
+const FIT_RANK: Record<string, number> = { natural: 0, secondary: 1, adapted: 2 };
+
 /** Whole-XI optimiser over every formation: one exact assignment per formation, so stats, OVR and limits are traded in one objective. */
-export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.optimizeXi>, ctx: ToolContext = { squad: null, webCalls: 0 }) {
-  const { speedWeight: _sw, emphasis: _em, maxFit = "adapted", formations, benchSize = 7, maxPerTeam, maxPerCountry, mustInclude, exclude, keepCurrent, ...rest } = input;
+export async function optimizeXiPlan(input: OptimizeInput, ctx: ToolContext = { squad: null, webCalls: 0 }) {
+  const { speedWeight: _sw, emphasis: _em, maxFit = "adapted", formations, benchSize = 7, maxPerTeam, maxPerCountry, mustInclude, exclude, keepCurrent, keepSlots, onlySlots, slotRules, ...rest } = input;
   void _sw; void _em;
   const { objective, speedWeight, weightNote } = objectiveFrom(input, ctx.xiBalanced);
   const f = rest as FilterInput;
   const resolved = await resolveNames(f);
-  const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value || r.confidence === "ambiguous");
+  const bad = (r: Resolved) => [...r.team, ...r.country, ...r.card, ...r.notTeam, ...r.notCountry, ...r.notCard].filter((x) => !x.value || x.confidence === "ambiguous");
+  const unresolved = bad(resolved);
   if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
-  const names = formations?.length ? formations.filter((x) => x in FORMATIONS) : FORMATION_NAMES;
+
+  const squad = ctx.squad;
+  const rules = (slotRules ?? []).map((r) => ({ ...r, roles: r.roles ? ([] as string[]).concat(r.roles as string[]) : undefined }));
+  const slotAddressed = rules.some((r) => r.slots?.length) || !!keepSlots?.length || !!onlySlots?.length;
+  const squadBound = !!keepSlots?.length || !!onlySlots?.length;
+  const notes: string[] = [];
+  if (squadBound && !squad) return { problem: "keepSlots / onlySlots need the user's current squad, which was not provided. Use slotRules with pin instead." };
+  let names = formations?.length ? formations.filter((x) => x in FORMATIONS) : ctx.namedFormations?.length ? ctx.namedFormations : FORMATION_NAMES;
+  if (!formations?.length && ctx.namedFormations?.length) notes.push(`You named ${ctx.namedFormations.join(", ")}, so only that formation was solved.`);
+  if (squadBound && squad) {
+    if (formations?.length && !(formations.length === 1 && formations[0] === squad.formation)) notes.push(`keepSlots / onlySlots work on the current formation (${squad.formation}), so only that one was solved.`);
+    names = [squad.formation];
+  } else if (slotAddressed && !formations?.length) {
+    if (!squad) return { problem: "Slot indexes in slotRules need a formation: pass formations: [one name] so the indexes mean something." };
+    names = [squad.formation];
+    notes.push(`Slot indexes refer to the current formation (${squad.formation}), so only that one was solved. Use roles instead of slots to compare formations.`);
+  }
   if (!names.length) return { problem: "None of the formations given exist.", available: FORMATION_NAMES };
 
   // Pool: the best cards at EVERY position (by primary and by second position) for OVR and for each emphasised stat, so a
   // fast or tall lower-rated player is never cut and no position is starved by a deeper neighbour.
   const filters = toFilters({ ...f, pos: undefined }, resolved, { limit: 1 });
   const depth = maxPerTeam || maxPerCountry ? 60 : 30;
-  const sorts = [...new Set(["ovr", ...objective.emphasis.map((e) => e.stat)])].slice(0, 4) as ("ovr" | "height" | (typeof STAT_KEYS)[number])[];
-  const pools = await Promise.all(sorts.map((s) => topPerPosition(filters, s === "ovr" ? depth : Math.ceil(depth * 0.7), s)));
-  let pool = [...new Map(pools.flat().map((p) => [p.id, p])).values()];
+  const sorts = [...new Set(["ovr", ...objective.emphasis.map((e) => e.stat), ...rules.flatMap((r) => [...(r.speedWeight ? ["spe"] : []), ...(r.emphasis ?? []).map((e) => e.stat)])])].slice(0, 5) as ("ovr" | "height" | (typeof STAT_KEYS)[number])[];
+  const poolFor = async (flt: PlayerFilters) => (await Promise.all(sorts.map((s) => topPerPosition(flt, s === "ovr" ? depth : Math.ceil(depth * 0.7), s)))).flat();
+  let pool = [...new Map((await poolFor(filters)).map((p) => [p.id, p])).values()];
+
+  // Rule pools: a rule with its own filters gets its own candidate set, built from the base filters overridden by the rule's.
+  type Rule = (typeof rules)[number] & { ids?: Set<number>; applied?: string[]; lim: MaxFit; obj?: Objective };
+  const live: Rule[] = [];
+  for (const r of rules) {
+    const own = Object.fromEntries(Object.entries(r).filter(([k, v]) => !RULE_META.has(k) && v !== undefined && !(Array.isArray(v) && !v.length)));
+    const rule: Rule = { ...r, lim: (r.maxFit ?? maxFit) as MaxFit, ...(r.speedWeight != null || r.emphasis?.length ? { obj: objectiveFrom({ speedWeight: r.speedWeight, emphasis: r.emphasis }).objective } : {}) };
+    if (Object.keys(own).length) {
+      const merged = { ...f, ...own } as FilterInput;
+      const rr = await resolveNames(merged);
+      const badR = bad(rr);
+      if (badR.length) return { problem: `A slot rule could not match: ${badR.map((u) => `"${u.input}"`).join(", ")}.`, didYouMean: badR.map((u) => ({ input: u.input, options: u.alternatives })) };
+      const flt = toFilters({ ...merged, pos: undefined }, rr, { limit: 1 });
+      const found = await poolFor(flt);
+      rule.ids = new Set(found.map((p) => p.id));
+      rule.applied = describeApplied(flt);
+      const have = new Set(pool.map((p) => p.id));
+      pool = [...pool, ...found.filter((p) => !have.has(p.id))];
+    }
+    live.push(rule);
+  }
+  const ruleFor = (slot: number, role: string) => live.find((r) => r.slots?.includes(slot)) ?? live.find((r) => !r.slots?.length && r.roles?.includes(role));
+  const solverFit = ([maxFit, ...live.map((r) => r.lim)] as MaxFit[]).reduce((a, b) => (FIT_RANK[b] > FIT_RANK[a] ? b : a));
 
   // Cards the user named: pulled into the pool (they may sit outside the filters) and locked into the XI.
   const lock = new Set<number>();
-  const notes: string[] = [];
   const missing: string[] = [];
+  const addToPool = (p: PlayerRow) => { if (!pool.some((x) => x.id === p.id)) pool = [...pool, p]; };
   for (const name of mustInclude ?? []) {
     const hit = (await quickSearch(name, { limit: 3 }))[0];
     if (!hit) {
@@ -407,17 +451,61 @@ export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.opti
       continue;
     }
     lock.add(hit.id);
-    if (!pool.some((p) => p.id === hit.id)) pool = [...pool, hit];
+    addToPool(hit);
   }
-  if (keepCurrent && ctx.squad) for (const p of ctx.squad.slots) if (p) { lock.add(p.id); if (!pool.some((x) => x.id === p.id)) pool = [...pool, p]; }
+  if (keepCurrent && squad) for (const p of squad.slots) if (p) { lock.add(p.id); addToPool(p); }
+
+  // Pins: a rule's named player takes one exact slot, or must start in one of the rule's slots/roles.
+  const pins = new Map<number, number>();
+  const pinWhere = new Map<number, { slots?: Set<number>; roles?: Set<string> }>();
+  const pinnedNames: { rule: number; name: string; id: number | null }[] = [];
+  for (const [ri, r] of live.entries()) {
+    if (!r.pin) continue;
+    const hit = (await quickSearch(r.pin, { limit: 3 }))[0];
+    pinnedNames.push({ rule: ri + 1, name: r.pin, id: hit?.id ?? null });
+    if (!hit) {
+      missing.push(r.pin);
+      continue;
+    }
+    addToPool(hit);
+    lock.add(hit.id);
+    if (r.slots?.length === 1) pins.set(r.slots[0], hit.id);
+    else pinWhere.set(hit.id, { slots: r.slots?.length ? new Set(r.slots) : undefined, roles: r.roles?.length ? new Set(r.roles) : undefined });
+  }
+  if (squadBound && squad) {
+    const keep = onlySlots?.length ? Array.from({ length: 11 }, (_, i) => i).filter((i) => !onlySlots.includes(i)) : (keepSlots ?? []);
+    const empty: number[] = [];
+    for (const i of keep) {
+      const p = squad.slots[i];
+      if (!p) { empty.push(i); continue; }
+      if (!pins.has(i) && ![...pins.values()].includes(p.id)) { pins.set(i, p.id); addToPool(p); }
+    }
+    if (empty.length && keepSlots?.length) notes.push(`Slot(s) ${empty.join(", ")} are empty right now, so there was nothing to keep there.`);
+  }
   const ex = (exclude ?? []).map(fold).filter((x) => x.length >= 3);
+  const pinnedSet = new Set(pins.values());
   const excluded = new Set<number>();
-  if (ex.length) for (const p of pool) if (!lock.has(p.id) && ex.some((x) => fold(p.display_name).includes(x))) excluded.add(p.id);
-  const cons: Constraints = { maxPerTeam, maxPerCountry, lock, exclude: excluded };
-  const fit = maxFit as MaxFit;
+  if (ex.length) for (const p of pool) if (!lock.has(p.id) && !pinnedSet.has(p.id) && ex.some((x) => fold(p.display_name).includes(x))) excluded.add(p.id);
+
+  const fitOk = (lim: MaxFit, fit: Fit) => fit !== "out" && FIT_RANK[fit] <= FIT_RANK[lim];
+  const eligible = (slot: number, role: string, p: PlayerRow) => {
+    const where = pinWhere.get(p.id);
+    if (where && ((where.slots && !where.slots.has(slot)) || (where.roles && !where.roles.has(role)))) return false;
+    if (lock.has(p.id)) return true;
+    const r = ruleFor(slot, role);
+    if (!fitOk(r?.lim ?? (maxFit as MaxFit), slotFit(role, p.pos, p.sec_pos))) return false;
+    return !r?.ids || r.ids.has(p.id);
+  };
+  const slotObjective = live.some((r) => r.obj) ? (slot: number, role: string) => ruleFor(slot, role)?.obj : undefined;
+  const cons: Constraints = { maxPerTeam, maxPerCountry, lock, exclude: excluded, pins, ...(live.length || pinWhere.size ? { eligible } : {}), ...(slotObjective ? { slotObjective } : {}) };
+  const fit = solverFit;
   const { best, ranking } = optimizeXi(pool, names, objective, fit, benchSize, cons);
   if (missing.length) notes.push(`Not found in the database, so not included: ${missing.join(", ")}.`);
   if (best.lockedUnplaced.length) notes.push(`${best.lockedUnplaced.length} requested player(s) have no legal slot in ${best.formation} (try another formation or maxFit adapted): ${best.lockedUnplaced.map((id) => pool.find((p) => p.id === id)?.display_name).join(", ")}.`);
+  for (const sl of best.slots) {
+    const pid = sl.player ? (sl.player as PlayerRow).id : null;
+    if (pid != null && sl.fit === "out") notes.push(`${(sl.player as PlayerRow).display_name} is pinned at slot ${sl.slot} (${sl.role}), out of position. To seat a pinned player naturally, pin by roles (slotRules [{roles:["${(sl.player as PlayerRow).pos}"], pin:"name"}]) and let the formation fit him.`);
+  }
   if (maxPerTeam != null) notes.push(`At most ${maxPerTeam} per club (cards with no club are not counted against a club).`);
   if (maxPerCountry != null) notes.push(`At most ${maxPerCountry} per nationality.`);
   if (excluded.size) notes.push(`Excluded: ${exclude!.join(", ")}.`);
@@ -431,17 +519,41 @@ export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.opti
         const base = solveFormation(best.formation, pool, 0, fit, 0, cons);
         return [{ label: "pure OVR", avgOvr: base.avgOvr, avgSpe: base.avgSpe, unfilled: base.unfilled }, { label: "as requested", avgOvr: best.avgOvr, avgSpe: best.avgSpe, unfilled: best.unfilled }];
       })();
-  const cur = ctx.squad && ctx.squad.slots.some(Boolean) ? squadRatings(ctx.squad) : null;
+  const cur = squad && squad.slots.some(Boolean) ? squadRatings(squad) : null;
   const inXi = new Set(best.slots.filter((s) => s.player).map((s) => (s.player as PlayerRow).id));
-  const curIds = new Set((ctx.squad?.slots ?? []).filter((p): p is PlayerRow => !!p).map((p) => p.id));
+  const curIds = new Set((squad?.slots ?? []).filter((p): p is PlayerRow => !!p).map((p) => p.id));
   const fitCounts = (sl: typeof best.slots) => sl.reduce<Record<string, number>>((m, s) => (s.fit ? { ...m, [s.fit]: (m[s.fit] ?? 0) + 1 } : m), {});
+
+  // Per-slot account of the winning XI: who, why, and how many cards could have taken the slot. Empty slots say what blocked them.
+  const candidatesFor = (slot: number, role: string) => new Set(pool.filter((p) => !excluded.has(p.id) && (pins.get(slot) === p.id || (!pinnedSet.has(p.id) && eligible(slot, role, p)))).map((p) => p.display_name.toLowerCase())).size;
+  const slotReport = best.slots.map((s) => {
+    const r = ruleFor(s.slot, s.role);
+    const ri = r ? live.indexOf(r) + 1 : 0;
+    const pid = s.player ? (s.player as PlayerRow).id : null;
+    const source = pid != null && pins.get(s.slot) === pid ? (squadBound && squad?.slots[s.slot]?.id === pid && !live.some((x) => x.pin && x.slots?.includes(s.slot)) ? "kept" : "pinned") : pid != null && lock.has(pid) ? "requested" : ri ? `rule ${ri}` : "filters";
+    return { slot: s.slot, role: s.role, player: s.player ? (s.player as PlayerRow).display_name : null, fit: s.fit, source, candidates: candidatesFor(s.slot, s.role), ...(ri ? { rule: ri } : {}) };
+  });
+  const diagnosis = best.slots
+    .filter((s) => !s.player)
+    .map((s) => {
+      const r = ruleFor(s.slot, s.role);
+      const lim = r?.lim ?? (maxFit as MaxFit);
+      const n = r?.ids?.size ?? null;
+      const why =
+        r?.ids && n === 0 ? `No card at all matches the filters of rule ${live.indexOf(r) + 1}${r.applied ? ` (${r.applied.slice(0, 4).join("; ")})` : ""}. Relax that filter or pin a player.`
+        : r?.ids && n! > 0 ? `${n} card(s) match rule ${live.indexOf(r) + 1}'s filters, but none can play ${s.role} within maxFit ${lim}. Try slotRules [{slots:[${s.slot}], maxFit:"adapted"}], another formation, or a looser filter for this slot.`
+        : `No card in the pool can play ${s.role} within maxFit ${lim}. Raise maxFit, relax a filter, or pick another formation.`;
+      return { slot: s.slot, role: s.role, why };
+    });
+  const rulesApplied = live.map((r, i) => ({ rule: i + 1, covers: [r.slots?.length ? `slots ${r.slots.join(",")}` : null, r.roles?.length ? `roles ${r.roles.join(",")}` : null].filter(Boolean).join(" and ") || "all slots", maxFit: r.lim, ...(r.ids ? { matchingCards: r.ids.size, filters: r.applied } : {}), ...(r.pin ? { pin: pinnedNames.find((x) => x.rule === i + 1)?.id ? r.pin : `${r.pin} (not found)` } : {}) }));
   return {
     speedWeight,
     ...(weightNote ? { weightNote } : {}),
     objective: objective.emphasis.length ? objective.emphasis.map((e) => `${e.stat}${e.groups?.length ? `(${e.groups.join("/")})` : ""} ${e.weight}`).join(", ") + ", rest OVR" : "pure decimal OVR",
-    maxFit: fit,
+    maxFit,
     poolSize: pool.length,
     applied: describeApplied(filters),
+    ...(rulesApplied.length ? { rulesApplied } : {}),
     best: {
       formation: best.formation,
       avgOvr: best.avgOvr,
@@ -451,7 +563,9 @@ export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.opti
       slots: best.slots.map((s) => ({ slot: s.slot, role: s.role, fit: s.fit, player: s.player ? compactPlayer(s.player) : null })),
       bench: best.bench.map((p) => compactPlayer(p)),
     },
-    ...(cur ? { vsCurrent: { currentFormation: ctx.squad!.formation, currentOverall: r1(cur.overall), bestOverall: best.avgOvr, gain: best.avgOvr != null && cur.overall != null ? Math.round((best.avgOvr - cur.overall) * 10) / 10 : null, newPlayers: best.slots.filter((s) => s.player && !curIds.has((s.player as PlayerRow).id)).length, kept: [...inXi].filter((id) => curIds.has(id)).length } } : {}),
+    ...(live.length || squadBound || pins.size ? { slotReport } : {}),
+    ...(diagnosis.length ? { diagnosis } : {}),
+    ...(cur ? { vsCurrent: { currentFormation: squad!.formation, currentOverall: r1(cur.overall), bestOverall: best.avgOvr, gain: best.avgOvr != null && cur.overall != null ? Math.round((best.avgOvr - cur.overall) * 10) / 10 : null, newPlayers: best.slots.filter((s) => s.player && !curIds.has((s.player as PlayerRow).id)).length, kept: [...inXi].filter((id) => curIds.has(id)).length } } : {}),
     ranking: ranking.slice(0, 6).map((r) => ({ formation: r.formation, avgOvr: r.avgOvr, avgSpe: r.avgSpe, unfilled: r.unfilled, fit: fitCounts(r.slots) })),
     allFormations: ranking.map((r) => `${r.formation}: ${r.avgOvr ?? "-"}${r.unfilled ? ` (${r.unfilled} empty)` : ""}`),
     tradeoff,
@@ -463,14 +577,14 @@ export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.opti
       replace: true,
     },
     note: best.unfilled
-      ? "Some slots stay empty with these filters. Tell the user which, and loosen the limits only if they allow it."
+      ? "Some slots stay empty with these rules. Read diagnosis for each empty slot: loosen only that slot's rule (slotRules), pin a player, or tell the user what is impossible. Do not keep searching."
       : "Pass apply to apply_lineup once. Report avgOvr (the builder's own squad overall) and avgSpe, the formation ranking, and the tradeoff.",
   };
 }
 
 // ---- tools -------------------------------------------------------------------------------------------------------
 
-export type ToolContext = { squad: SquadState | null; /** Set by the route: the request asks for speed and OVR together. */ xiBalanced?: boolean; /** Web calls made so far in this request (search + read). */ webCalls?: number };
+export type ToolContext = { squad: SquadState | null; /** Formations the user typed in this request: the optimiser solves only these when the model passes none. */ namedFormations?: string[]; /** Set by the route: the request asks for speed and OVR together. */ xiBalanced?: boolean; /** Web calls made so far in this request (search + read). */ webCalls?: number };
 export const MAX_WEB_CALLS = 6;
 export const newToolContext = (squad: SquadState | null): ToolContext => ({ squad, webCalls: 0 });
 
@@ -493,21 +607,25 @@ export function createServerTools(ctx: ToolContext) {
             didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })),
           };
         }
-        const filters = toFilters(input, resolved, { limit: input.limit, page: input.page });
-        const res = await searchPlayers(filters);
+        const filters = toFilters(input, resolved, { limit: input.countOnly ? 1 : input.limit, page: input.countOnly ? 1 : input.page });
+        const [res, facet] = await Promise.all([searchPlayers(filters), input.facet ? aggregatePlayers(filters, input.facet, { limit: 30, order: "n" }) : null]);
         const statSort = (STAT_KEYS as readonly string[]).includes(filters.sort ?? "") ? [filters.sort as string] : [];
         const statMins = STAT_KEYS.filter((s) => filters[`min_${s}` as keyof PlayerFilters] != null);
+        const per = filters.limit ?? 10;
+        const pages = Math.max(1, Math.ceil(res.total / per));
         return {
           total: res.total,
           page: res.page,
-          returned: res.items.length,
-          players: res.items.map((p) => compactPlayer(p, { stats: input.withStats, extra: input.withStats ? [] : [...new Set([...statSort, ...statMins])] })),
+          returned: input.countOnly ? 0 : res.items.length,
+          pageInfo: { page: res.page, perPage: per, totalPages: pages, hasNext: res.page < pages, ...(res.page < pages ? { nextPage: res.page + 1 } : {}) },
+          players: input.countOnly ? [] : res.items.map((p) => compactPlayer(p, { stats: input.withStats, extra: input.withStats ? [] : [...new Set([...statSort, ...statMins])] })),
+          ...(facet ? { facet: { by: input.facet, groups: facet.groups, counts: facet.rows.map((r) => ({ [String(input.facet)]: r.key ?? "none", n: r.n, best: r.bestName })) } } : {}),
           applied: describeApplied(filters),
           resolved: [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard]
             .filter((r) => r.value && r.input !== r.value)
             .map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence, ...(r.alternatives.length ? { alternatives: r.alternatives } : {}) })),
           ...(res.total === 0 ? await relaxHints(input, resolved) : {}),
-          ...(res.total > res.page * (filters.limit ?? 10) ? { more: "Ask for the next page or narrow the filters." } : {}),
+          ...(!input.countOnly && res.page < pages ? { more: `${res.total - res.page * per} more: pass page ${res.page + 1}, or narrow the filters. Never repeat a page you already have.` } : {}),
         };
       },
     }),
@@ -695,7 +813,7 @@ export const clientToolDefs = {
     inputSchema: clientToolInputs.removePlayers,
   }),
   swap_slot: tool({
-    description: "Put ONE player into ONE XI slot (the previous occupant goes to the bench; if the player is already in the XI the two trade places). Use this for any single-player change (swap, upgrade, replace the weakest, fastest winger) instead of apply_lineup or build_squad. Returns the new squad and the overall change.",
+    description: "Put ONE player into ONE XI slot, or pass swaps [{slot, playerId}, ...] to fix SEVERAL positions in one call and one undo step (the previous occupant goes to the bench; if the player is already in the XI the two trade places). Use this for any single-player change (swap, upgrade, replace the weakest, fastest winger) instead of apply_lineup or build_squad. Returns the new squad and the overall change.",
     inputSchema: clientToolInputs.swapSlot,
   }),
   undo_change: tool({

@@ -28,6 +28,12 @@ export type Constraints = {
   lock?: Set<number>;
   /** Card ids that may not be used. */
   exclude?: Set<number>;
+  /** Per-slot gate: false forbids this card in this slot (a rule's filters, a per-slot fit limit, a pin tied to some roles). */
+  eligible?: (slot: number, role: string, p: PlayerRow) => boolean;
+  /** Slot index -> card id that MUST sit in that slot, at any fit (out of position costs OUT_PENALTY). Nobody else may take the slot. */
+  pins?: Map<number, number>;
+  /** A different objective for some slots (a rule's own speed or stat emphasis). Return undefined to use the XI-wide one. */
+  slotObjective?: (slot: number, role: string) => Objective | undefined;
 };
 
 const PENALTY: Record<Exclude<Fit, "out">, number> = { natural: 0, secondary: 2, adapted: 5 };
@@ -38,6 +44,9 @@ const FORBID = 1e6;
 const UNFILLED = 200;
 /** Added to a locked player's value so the solver seats him whenever a legal slot exists. */
 const LOCK_BONUS = 500;
+/** Added to a pinned card so it always takes its slot, and the cost of seating a pinned card out of position. */
+const PIN_BONUS = 5000;
+export const OUT_PENALTY = 12;
 
 export type SlotResult = { slot: number; role: string; player: PlayerRow | null; fit: Fit | null; value: number | null };
 
@@ -219,17 +228,26 @@ export function solveFormation(formation: string, pool: PlayerRow[], objective: 
   const roles = FORMATIONS[formation];
   if (!roles) throw new Error(`Unknown formation ${formation}`);
   const obj = toObjective(objective);
-  const lock = cons.lock ?? new Set<number>();
-  const players = dedupeByPerson(pool, obj, lock).filter((p) => !cons.exclude?.has(p.id));
+  const pinIds = new Set(cons.pins?.values() ?? []);
+  const lock = new Set([...(cons.lock ?? []), ...pinIds]);
+  const players = dedupeByPerson(pool, obj, lock).filter((p) => !cons.exclude?.has(p.id) || pinIds.has(p.id));
   const allowed = new Set(ALLOWED[maxFit]);
-  const cost: number[][] = roles.map((r) =>
+  const pins = cons.pins ?? new Map<number, number>();
+  const pinnedIds = new Set(pins.values());
+  const cost: number[][] = roles.map((r, i) =>
     Array.from({ length: Math.max(players.length, roles.length) }, (_, j) => {
       const p = players[j];
       if (!p) return FORBID;
       const fit = slotFit(r.role, p.pos, p.sec_pos);
+      const pin = pins.get(i);
+      const so = cons.slotObjective?.(i, r.role) ?? obj;
+      // A pinned slot takes its card at any fit and nobody else; a pinned card sits nowhere else.
+      if (pin != null) return p.id === pin ? -(baseValue(p, so, groupOfRole(r.role)) - (fit === "out" ? OUT_PENALTY : PENALTY[fit]) + PIN_BONUS) : FORBID;
+      if (pinnedIds.has(p.id)) return FORBID;
       // A card the user asked for may be seated by any legal fit, even when the rest of the XI must be natural.
       if (fit === "out" || (!allowed.has(fit) && !lock.has(p.id))) return FORBID;
-      return -(valueOf(p, fit, obj, groupOfRole(r.role)) + (lock.has(p.id) ? LOCK_BONUS : 0));
+      if (cons.eligible && !cons.eligible(i, r.role, p)) return FORBID;
+      return -(valueOf(p, fit, so, groupOfRole(r.role)) + (lock.has(p.id) ? LOCK_BONUS : 0));
     }),
   );
   const cols = cost[0].length;
@@ -278,7 +296,8 @@ export function solveFormation(formation: string, pool: PlayerRow[], objective: 
       return { slot: i, role: r.role, player: null, fit: null, value: null };
     }
     const fit = slotFit(r.role, p.pos, p.sec_pos);
-    const value = valueOf(p, fit, obj, groupOfRole(r.role));
+    const so = cons.slotObjective?.(i, r.role) ?? obj;
+    const value = fit === "out" ? baseValue(p, so, groupOfRole(r.role)) - OUT_PENALTY : valueOf(p, fit, so, groupOfRole(r.role));
     used.add(p.id);
     score += value;
     return { slot: i, role: r.role, player: p, fit, value };

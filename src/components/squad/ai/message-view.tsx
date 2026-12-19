@@ -83,7 +83,8 @@ export function Markdown({ text }: { text: string }) {
 type Player = { id: number; name: string; pos: string; ovr: number; team?: string | null; card?: string; fit?: string; ovrChange?: number | null; [k: string]: unknown };
 
 const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i: Record<string, unknown>) => string }> = {
-  search_players: { run: "Searching players", done: (o) => (o.problem ? "Couldn't match a name" : `Found ${Number(o.total ?? 0).toLocaleString("en-AU")} ${o.total === 1 ? "player" : "players"}`) },
+  search_players: { run: "Searching players", done: (o) => (o.problem ? "Couldn't match a name" : `Found ${Number(o.total ?? 0).toLocaleString("en-AU")} ${o.total === 1 ? "player" : "players"}${(o.pageInfo as { totalPages?: number; page?: number } | undefined)?.totalPages && (o.pageInfo as { totalPages: number }).totalPages > 1 ? ` (page ${(o.pageInfo as { page: number }).page} of ${(o.pageInfo as { totalPages: number }).totalPages})` : ""}`) },
+  position_coverage: { run: "Checking which positions have players", done: (o) => (o.problem ? "Couldn't match a name" : `Covered ${Number(o.total ?? 0).toLocaleString("en-AU")} players across positions`) },
   get_players: { run: "Looking up players", done: (o) => `Looked up ${(o.players as unknown[] | undefined)?.length ?? 0} players` },
   web_search: { run: "Searching the web", done: (o) => o.error ? "Web search unavailable" : `Found ${(o.results as unknown[] | undefined)?.length ?? 0} web results` },
   web_read: { run: "Reading a web page", done: (o) => (o.error ? "Couldn't read the page" : `Read ${String(o.title || "a web page").slice(0, 50)}`) },
@@ -108,7 +109,7 @@ const LABELS: Record<string, { run: string; done: (o: Record<string, unknown>, i
   apply_lineup: { run: "Updating your squad", done: () => "Updated your squad" },
   set_formation: { run: "Switching formation", done: (_o, i) => `Switched to ${i.formation}` },
   remove_players: { run: "Removing players", done: () => "Removed players" },
-  swap_slot: { run: "Swapping a player", done: (o) => o.ok === false ? "Could not swap" : `${String(o.placed ?? "Player")} → ${String(o.role ?? "slot")}` },
+  swap_slot: { run: "Swapping a player", done: (o) => o.ok === false ? "Could not swap" : Array.isArray(o.changes) ? `Changed ${o.changes.length} slots` : `${String(o.placed ?? "Player")} → ${String(o.role ?? "slot")}` },
   undo_change: { run: "Undoing", done: (o) => o.ok === false ? "Nothing to undo" : `Undid ${(o.undone as string[] | undefined)?.join(", ") ?? "the last change"}` },
   clear_squad: { run: "Clearing the squad", done: () => "Cleared the squad" },
   autofill_squad: { run: "Filling the best XI", done: () => "Filled the best XI" },

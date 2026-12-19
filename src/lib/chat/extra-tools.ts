@@ -1,7 +1,9 @@
 import "server-only";
 import { tool } from "ai";
 import type { z } from "zod";
-import { aggregatePlayers, getSimilar, getVersionHistory, getPlayersByIds, quickSearch } from "@/lib/server/players";
+import { aggregatePlayers, getSimilar, getVersionHistory, getPlayersByIds, quickSearch, topPerPosition } from "@/lib/server/players";
+import { FORMATIONS, slotFit } from "@/lib/dls/formations";
+import { POSITIONS } from "@/lib/dls/stats";
 import { getChangesForPlayers, getVersionDetail, listVersions } from "@/lib/server/versions";
 import type { PlayerRow } from "@/lib/dls/types";
 import type { SquadState } from "@/lib/dls/squad";
@@ -24,7 +26,7 @@ type NameRes = { value: string | null; input: string; alternatives: string[] };
 type Ctx = { squad: SquadState | null; xiBalanced?: boolean; webCalls?: number };
 const MAX_WEB = 6;
 
-const SERVER_TOOLS = ["search_players", "web_search", "web_read", "find_players", "get_players", "lookup_names", "list_teams", "explain_filters", "list_formations", "get_formation", "rank_formations", "get_squad", "plan_lineup", "optimize_xi", "what_if", "suggest_for_slot", "analyze_players", "player_history", "similar_players", "version_movers", "plan_task"];
+const SERVER_TOOLS = ["search_players", "web_search", "web_read", "find_players", "get_players", "lookup_names", "list_teams", "explain_filters", "list_formations", "get_formation", "rank_formations", "get_squad", "plan_lineup", "optimize_xi", "what_if", "suggest_for_slot", "position_coverage", "analyze_players", "player_history", "similar_players", "version_movers", "plan_task"];
 const KNOWN_TOOLS = new Set<string>([...SERVER_TOOLS, ...CLIENT_TOOL_NAMES, "ask_user"]);
 const EDIT_TOOLS = new Set(["apply_lineup", "build_squad", "autofill_squad", "set_formation", "swap_slot", "remove_players", "clear_squad"]);
 
@@ -109,6 +111,45 @@ export function createExtraTools(ctx: Ctx, h: Helpers) {
             ? d.newCards.filter((c) => !posSet || posSet.has(c.pos)).slice(0, n).map((c) => ({ id: c.id, name: c.name, pos: c.pos, ovr: c.finalOvr, card: c.cardType, team: c.teamName, country: c.country }))
             : (dir === "up" ? d.upgrades : d.downgrades).filter((c) => !posSet || posSet.has(c.pos)).slice(0, n).map((c) => ({ id: c.id, name: c.name, pos: c.pos, ovrDelta: c.ovrDelta, statDelta: c.statDelta, team: c.teamName, country: c.country }));
         return { version: d.version.label, key, totals: d.totals, direction: dir, rows, note: "Only the top movers per version are stored, so a position filter can leave fewer rows than asked." };
+      },
+    }),
+
+    position_coverage: tool({
+      description:
+        "Where does this filter set have players? For EVERY position it counts the matching cards that play it naturally (primary), as a second position, and by adapting, names the best natural cards, and says which roles of a formation can be filled and how. One call replaces a dozen position-by-position searches: use it BEFORE building an XI under a tight rule (a name letter, a club, a country, a stat floor) to see which roles are thin or impossible, then pin, loosen or pick a formation with optimize_xi slotRules.",
+      inputSchema: serverToolInputs.positionCoverage,
+      execute: async (input) => {
+        const { formation, perPosition, ...rest } = input;
+        const f = rest as FilterInput;
+        const resolved = await h.resolveNames(f);
+        const bad = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value);
+        if (bad.length) return { problem: `Could not match: ${bad.map((u) => `"${u.input}"`).join(", ")}.`, didYouMean: bad.map((u) => ({ input: u.input, options: u.alternatives })) };
+        const filters = toFilters({ ...f, pos: undefined }, resolved, { limit: 1 });
+        const per = perPosition ?? 2;
+        const [byPos, bySec, top, total] = await Promise.all([aggregatePlayers(filters, "pos", { limit: 30 }), aggregatePlayers(filters, "secPos", { limit: 30 }), topPerPosition(filters, per, "ovr"), aggregatePlayers(filters, "pos", { limit: 1 })]);
+        const prim = new Map(byPos.rows.map((r) => [String(r.key), r.n]));
+        const sec = new Map(bySec.rows.map((r) => [String(r.key), r.n]));
+        const positions = POSITIONS.map((pos) => {
+          const adapted = [...prim].filter(([q]) => q !== pos && slotFit(pos, q) === "adapted").reduce((n, [, c]) => n + c, 0);
+          const best = top.filter((p) => p.pos === pos).sort((a, b) => Number(b.ovr_exact ?? b.final_ovr) - Number(a.ovr_exact ?? a.final_ovr)).slice(0, per).map((p) => h.compactPlayer(p));
+          return { pos, natural: prim.get(pos) ?? 0, secondary: sec.get(pos) ?? 0, adaptable: adapted, best };
+        });
+        const name = formation && formation in FORMATIONS ? formation : ctx.squad?.formation ?? "4-3-3";
+        const roles = (FORMATIONS[name] ?? []).map((r, i) => {
+          const c = positions.find((x) => x.pos === r.role)!;
+          const can = c.natural > 0 ? "natural" : c.secondary > 0 ? "secondary" : c.adaptable > 0 ? "adapted only" : "nobody";
+          return { slot: i, role: r.role, canFill: can, natural: c.natural, secondary: c.secondary, adaptable: c.adaptable };
+        });
+        const thin = roles.filter((r) => r.natural < 2).map((r) => `${r.slot}:${r.role} (${r.canFill}, ${r.natural} natural)`);
+        return {
+          total: total.total,
+          applied: applied(filters),
+          positions,
+          formation: name,
+          roles,
+          ...(thin.length ? { thin } : {}),
+          verdict: roles.every((r) => r.natural >= 1) ? "Every role has a natural player: optimize_xi will fill the XI." : roles.some((r) => r.canFill === "nobody") ? "Some roles have nobody who can play them under these filters: say so, offer a looser rule for those slots only (optimize_xi slotRules with maxFit adapted or a pin), or another formation." : "Some roles need secondary or adapted players: optimize_xi with maxFit secondary or adapted can fill them.",
+        };
       },
     }),
 

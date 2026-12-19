@@ -12,7 +12,7 @@ const PLAYBOOKS: Playbook[] = [
   {
     id: "name-shape",
     test: /\b(starts?|starting|begins?|beginning)\s+with\b|\bfirst letter\b|\binitials?\b|\b(ends?|ending)\s+(in|with)\b|\bnames?\s+(that\s+)?(start|begin|end)|\bshort(est)?\s+names?\b|\blong(est)?\s+names?\b|\bnot named\b/i,
-    hint: "NAME SHAPE: the q filter is a CONTAINS search, never use it for 'starts with'. Use nameStarts (display name as shown), firstStarts, lastStarts, nameEnds, nameNot, nameLenMin/Max. Say which name part you matched (display name unless told otherwise), give the total, and combine with the rest of the ask (position, OVR, sort).",
+    hint: "NAME SHAPE: q is a CONTAINS search, never use it for 'starts with'. Use nameStarts (display name), firstStarts, lastStarts, nameEnds, nameNot, nameLenMin/Max, and say which name part you matched. For a whole XI: position_coverage once, then optimize_xi with the name filter (a role with no match is reported in diagnosis: loosen that slot with slotRules or pin a player, never loop on searches). To list players, page with page/pageInfo or use facet 'pos'.",
   },
   {
     id: "outside-database",
@@ -22,7 +22,7 @@ const PLAYBOOKS: Playbook[] = [
   {
     id: "best-xi",
     test: /\b(xi|team|squad|line-?up|eleven)\b(?=[^]*\b(best|strong(est)?|highest|top|max(imum|imi[sz]e)?|optimal|optimi[sz]e[ds]?|dream|ultimate|perfect|fastest|quickest|tallest|as (good|strong|fast) as possible|clinical|tall|fast)\b)|\b(best|strongest|highest|max|optimal|dream|ultimate|perfect)\b[^.?!]{0,50}\b(xi|team|squad|line-?up|eleven)\b|\b(any|every|all|which|best) formations?\b/i,
-    hint: "WHOLE XI: call optimize_xi ONCE with every formation (omit formations unless they named some), then apply_lineup with its apply object. Express their limits as parameters: country/team/age/market filters, maxFit (natural/secondary/adapted), maxPerTeam or maxPerCountry for 'one per club/country', mustInclude / exclude for named players, emphasis for 'tall defenders', 'strong attack', 'creative midfield', speedWeight for pace. Report avgOvr, the formation ranking (allFormations), fit mix and what any rule cost.",
+    hint: "WHOLE XI: call optimize_xi ONCE with every formation (omit formations unless they named some), then apply_lineup with its apply object. Express their limits as parameters: country/team/age/market filters, maxFit (natural/secondary/adapted), maxPerTeam or maxPerCountry for 'one per club/country', mustInclude / exclude for named players, emphasis for 'tall defenders', 'strong attack', 'creative midfield', speedWeight for pace. Per-position needs go in slotRules (e.g. CBs over 188 cm, one pinned star, a looser fit for one role); to change only some slots use onlySlots. Report avgOvr, the formation ranking (allFormations), fit mix and what any rule cost.",
   },
   {
     id: "caps",
