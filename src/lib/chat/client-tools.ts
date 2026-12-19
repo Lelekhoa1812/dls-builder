@@ -46,8 +46,14 @@ export async function pickerParams(input: PickerFilters): Promise<{ fp: Record<s
   return { fp, pos: input.pos?.[0], unresolved };
 }
 
+/** Filters the assistant can search by that the picker has no control for. Mirroring such a search would show a list that does not match. */
+const PICKER_CANNOT_SHOW = ["nameStarts", "nameEnds", "firstStarts", "lastStarts", "nameNot", "nameLenMin", "nameLenMax", "weightMin", "weightMax", "jersey", "birthMonth", "hasSecPos", "maxStats", "mix", "retiredOnly", "notTeam", "notCountry", "notCard", "onePerPlayer", "emphasis", "maxPerTeam", "maxPerCountry", "mustInclude", "exclude", "keepCurrent"] as const;
+export const pickerCannotShow = (input: object) => PICKER_CANNOT_SHOW.some((k) => (input as Record<string, unknown>)[k] !== undefined);
+
 /** Keeps the picker in step with a search the assistant ran on the server, so the UI shows the same filters. */
 export async function mirrorSearchToPicker(input: PickerFilters, c: BuilderController, slot?: number): Promise<void> {
+  // A search the picker cannot express is left out: the picker keeps the last list it can show, and the chat carries the results.
+  if (pickerCannotShow(input)) return;
   // If the name lookup fails, still apply the filters that need no lookup, so the picker never keeps a stale set.
   let p: Awaited<ReturnType<typeof pickerParams>>;
   try {

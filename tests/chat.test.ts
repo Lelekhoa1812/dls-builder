@@ -121,7 +121,7 @@ test("trimToolResults shrinks only old tool results and only when large", () => 
 test("static system prompt has nothing per-request and documents the loop, questions and filters", () => {
   assert.ok(!/\d{4}-\d{2}-\d{2}/.test(INSTRUCTIONS), "no dates");
   for (const k of ["ask_user", "update_mission", "get_squad", "explain_filters", "AND", "OR", "Free Agent"]) assert.ok(INSTRUCTIONS.includes(k), k);
-  assert.ok(INSTRUCTIONS.length < 20500);
+  assert.ok(INSTRUCTIONS.length < 21500, `prompt is ${INSTRUCTIONS.length} chars`);
 });
 
 test("formation descriptions cover all formations", () => {
@@ -269,4 +269,93 @@ test("pickerParams maps a plan_lineup filter set to the picker with no position"
   assert.equal(p.fp.ageMax, "21");
   assert.equal(p.fp.ovrMin, "75");
   assert.equal(p.pos, undefined);
+});
+
+import { isChurning, planProgress, playbookHint, withHint } from "../src/lib/chat/playbooks";
+
+const toolCall = (toolName: string, input: unknown = {}) => ({ role: "assistant" as const, content: [{ type: "tool-call" as const, toolCallId: Math.random().toString(36), toolName, input }] });
+const userMsg = (text: string) => ({ role: "user" as const, content: text });
+
+test("playbooks steer name-shape, outside-database, whole-XI, cap, compare and analytics asks", () => {
+  assert.match(playbookHint("players whose name starts with A")!, /nameStarts/);
+  assert.match(playbookHint("show me bald players")!, /web_search/);
+  assert.match(playbookHint("who is the best team I can build in any formation")!, /optimize_xi/);
+  assert.match(playbookHint("best XI with one player per club")!, /maxPerTeam/);
+  assert.match(playbookHint("compare an XI with and without Brazilians")!, /what_if/);
+  assert.match(playbookHint("how many players over 90 per country")!, /analyze_players/);
+  assert.match(playbookHint("who got buffed in the last update")!, /version_movers/);
+  assert.match(playbookHint("find me dribblers under 23")!, /mix/);
+  assert.equal(playbookHint("hello there"), null);
+  assert.equal(playbookHint(""), null);
+});
+
+test("a message with many limits is told to plan first, a simple one is not", () => {
+  const long = "Build only Spanish players born after 1995, no Premier League clubs, on the market, a fast 3-5-2, then compare with a 4-3-3 and tell me the cost of each rule";
+  assert.match(playbookHint(long)!, /plan_task/);
+  assert.ok(!(playbookHint("find fast wingers") ?? "").includes("plan_task"));
+});
+
+test("withHint adds the steering text to the newest user message only", () => {
+  const msgs = [userMsg("first"), toolCall("search_players"), userMsg("second")] as never;
+  const out = withHint(msgs, "HINT") as { role: string; content: unknown }[];
+  assert.equal(JSON.stringify(out[0]), JSON.stringify((msgs as never[])[0]));
+  assert.ok(JSON.stringify(out[2]).includes("HINT") && JSON.stringify(out[2]).includes("second"));
+  assert.equal(withHint(msgs, null), msgs);
+});
+
+test("planProgress ticks steps off in order and lists what is left", () => {
+  const plan = toolCall("plan_task", { goal: "g", intent: "build_xi", steps: [{ do: "solve", tool: "optimize_xi" }, { do: "apply", tool: "apply_lineup" }, { do: "check", tool: "get_squad" }] });
+  assert.match(planProgress([userMsg("x"), plan] as never)!, /Still to do[^]*1\. solve/);
+  const mid = planProgress([userMsg("x"), plan, toolCall("optimize_xi")] as never)!;
+  assert.match(mid, /done: 1/);
+  assert.ok(!/1\. solve/.test(mid) && /2\. apply/.test(mid));
+  assert.match(planProgress([userMsg("x"), plan, toolCall("optimize_xi"), toolCall("apply_lineup"), toolCall("get_squad")] as never)!, /every planned step/);
+  assert.equal(planProgress([userMsg("x"), toolCall("search_players")] as never), null);
+});
+
+test("isChurning catches a run that spins on one tool or two, and ignores legitimate repeated edits", () => {
+  const many = (names: string[]) => [userMsg("x"), ...names.map((n) => toolCall(n, { n: Math.random() }))] as never;
+  assert.equal(isChurning(many(Array(10).fill("find_players"))), true);
+  assert.equal(isChurning(many([...Array(8)].flatMap(() => ["web_search", "find_players"]))), true);
+  assert.equal(isChurning(many(Array(12).fill("swap_slot"))), false, "one swap per slot is normal");
+  assert.equal(isChurning(many(["search_players", "get_players", "find_players", "analyze_players", "optimize_xi"])), false);
+});
+
+test("apply_lineup repairs slots that arrive with the bench and replace flag glued on", () => {
+  const glued = { formation: "4-3-3", slots: '[{"slot":0,"playerId":5},{"slot":1,"playerId":6}],{"bench": [7,8], "replace": true}' };
+  const r = clientToolInputs.applyLineup.parse(glued);
+  assert.deepEqual(r.slots, [{ slot: 0, playerId: 5 }, { slot: 1, playerId: 6 }]);
+  assert.deepEqual(r.bench, [7, 8]);
+  assert.equal(r.replace, true);
+  // a clean call is untouched
+  const clean = clientToolInputs.applyLineup.parse({ slots: [{ slot: 0, playerId: 5 }], bench: [7] });
+  assert.equal(clean.slots?.length, 1);
+});
+
+test("bracketed list text from a model is read as a list", () => {
+  const r = searchPlayersInput.parse({ pos: "[LW, RW, CF, SS]", team: '["Real Madrid", "Barcelona"]', notCountry: "[Brazil]" });
+  assert.deepEqual(r.pos, ["LW", "RW", "CF", "SS"]);
+  assert.deepEqual(r.team, ["Real Madrid", "Barcelona"]);
+  assert.deepEqual(r.notCountry, ["Brazil"]);
+});
+
+import { isReadOnlyAsk, webCallsThisTurn, xiPhase } from "../src/lib/chat/gates";
+
+test("lookups are read-only, anything that changes the squad is not", () => {
+  for (const t of ["Show me bald players", "Players like Rodri but younger than 25", "Who are the 5 fastest forwards?", "Which country has the most 85+ players?", "How many CBs are over 90?", "Find me players whose name starts with A"]) assert.equal(isReadOnlyAsk(t), true, t);
+  for (const t of ["Build me a team", "Find the fastest winger and put him on the left", "Show me the best XI", "Swap my weakest player", "What formation should I use for my squad?", "make it faster", "Find me a striker and add him"]) assert.equal(isReadOnlyAsk(t), false, t);
+});
+
+test("xiPhase follows solve, apply and a fresh solve; web calls are counted per request", () => {
+  const res = (toolName: string, output: unknown) => ({ role: "tool" as const, content: [{ type: "tool-result" as const, toolCallId: "x", toolName, output: { type: "json" as const, value: output } }] });
+  const base = [userMsg("go")];
+  assert.deepEqual(xiPhase(base as never), { phase: null, solves: 0 });
+  const solved = [...base, res("optimize_xi", { apply: { slots: [] } })];
+  assert.deepEqual(xiPhase(solved as never), { phase: "optimized", solves: 1 });
+  const applied = [...solved, res("apply_lineup", { ok: true })];
+  assert.equal(xiPhase(applied as never).phase, "applied");
+  const again = [...applied, res("what_if", { apply: {} })];
+  assert.deepEqual(xiPhase(again as never), { phase: "optimized", solves: 2 });
+  assert.equal(xiPhase([...solved, res("apply_lineup", { ok: false })] as never).phase, "optimized", "a failed apply leaves the plan open");
+  assert.equal(webCallsThisTurn([userMsg("x"), toolCall("web_search"), toolCall("web_read"), toolCall("find_players")] as never), 2);
 });

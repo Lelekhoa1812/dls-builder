@@ -140,3 +140,95 @@ test("namesSpeedAndOvr is true only when a request asks for both speed and OVR",
   assert.equal(namesSpeedAndOvr("Build the highest OVR XI"), false);
   assert.equal(namesSpeedAndOvr("quick wingers with good overall rating"), true);
 });
+
+// ---- v2: caps, emphasis, locks, decimal OVR ---------------------------------------------------------------------
+
+import { assignCapped, ovrOf } from "../src/lib/chat/optimize";
+const T = (name: string, pos: string, ovr: number, team: string | null, country = "X", extra: Partial<PlayerRow> = {}): PlayerRow =>
+  ({ ...P(name, pos, ovr, 60), team_name: team, country, ovr_exact: ovr, height: 180, ...extra } as PlayerRow);
+
+test("assignCapped matches brute force when a group may take at most one row", () => {
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let trial = 0; trial < 60; trial++) {
+    const n = 2 + Math.floor(rnd() * 3);
+    const m = n + 1 + Math.floor(rnd() * 3);
+    const cost = Array.from({ length: n }, () => Array.from({ length: m }, () => -Math.round(rnd() * 100)));
+    const group = Array.from({ length: m }, () => (rnd() < 0.25 ? null : `g${Math.floor(rnd() * 3)}`));
+    const ans = assignCapped(cost, group, 1);
+    const total = ans.reduce((s, j, i) => s + (j >= 0 ? cost[i][j] : 200), 0);
+    // brute force over injective assignments that respect the cap, leaving a row empty costs 200 (the solver's price)
+    let best = Infinity;
+    const used = new Array(m).fill(false);
+    const go = (i: number, acc: number, seen: Set<string>) => {
+      if (i === n) return void (best = Math.min(best, acc));
+      go(i + 1, acc + 200, seen);
+      for (let j = 0; j < m; j++) {
+        if (used[j]) continue;
+        const g = group[j];
+        if (g != null && seen.has(g)) continue;
+        used[j] = true;
+        go(i + 1, acc + cost[i][j], g == null ? seen : new Set([...seen, g]));
+        used[j] = false;
+      }
+    };
+    go(0, 0, new Set());
+    assert.equal(Math.round(total), Math.round(best), `trial ${trial}`);
+    const clubs = ans.filter((j) => j >= 0 && group[j] != null).map((j) => group[j]);
+    assert.equal(new Set(clubs).size, clubs.length, "no club twice");
+  }
+});
+
+test("maxPerTeam keeps every club to the cap, and cards with no club are not capped together", () => {
+  const pool = [
+    T("GK", "GK", 80, "A"), T("LB", "LB", 79, "A"), T("CB1", "CB", 90, "A"), T("CB2", "CB", 89, "A"), T("RB", "RB", 78, "B"),
+    T("CM1", "CM", 85, "A"), T("CM2", "CM", 84, "B"), T("CM3", "CM", 83, "Free Agent"), T("LW", "LW", 88, "Free Agent"), T("CF", "CF", 88, "A"), T("RW", "RW", 80, "C"),
+    T("CB3", "CB", 70, "D"), T("LB2", "LB", 60, "E"),
+  ];
+  const free = solveFormation("4-3-3", pool, 0, "natural", 0);
+  const capped = solveFormation("4-3-3", pool, 0, "natural", 0, { maxPerTeam: 1 });
+  const clubs = capped.slots.filter((s) => s.player && s.player.team_name !== "Free Agent").map((s) => s.player!.team_name);
+  assert.equal(new Set(clubs).size, clubs.length, "one per club");
+  assert.ok(capped.score <= free.score, "a limit never raises the score");
+  assert.ok(free.slots.filter((s) => s.player?.team_name === "A").length > 1, "unconstrained uses club A repeatedly");
+});
+
+test("maxPerCountry keeps every nationality to the cap", () => {
+  const pool = ["GK", "CB", "CB", "LB", "RB", "CM", "CM", "CM", "LW", "RW", "CF", "CF", "CB", "CM"].map((pos, i) => T(`${pos}${i}`, pos, 90 - i, "T" + i, i % 3 === 0 ? "Brazil" : `C${i}`));
+  const s = solveFormation("4-3-3", pool, 0, "natural", 0, { maxPerCountry: 2 });
+  const counts = new Map<string, number>();
+  for (const x of s.slots) if (x.player) counts.set(x.player.country!, (counts.get(x.player.country!) ?? 0) + 1);
+  assert.ok([...counts.values()].every((c) => c <= 2), JSON.stringify([...counts]));
+});
+
+test("emphasis on height for defenders picks the taller defender without touching the attack", () => {
+  const pool = [
+    T("Short CB", "CB", 85, "A", "X", { height: 172 }), T("Tall CB", "CB", 80, "B", "X", { height: 196 }),
+    T("Short CB2", "CB", 84, "C", "X", { height: 171 }), T("Tall CB2", "CB", 79, "D", "X", { height: 195 }),
+    T("GK", "GK", 80, "E"), T("LB", "LB", 80, "F"), T("RB", "RB", 80, "G"), T("CM", "CM", 80, "H"), T("CM2", "CM", 80, "I"), T("CM3", "CM", 80, "J"),
+    T("Short CF", "CF", 88, "K", "X", { height: 168 }), T("Tall CF", "CF", 80, "L", "X", { height: 198 }), T("LW", "LW", 80, "M"), T("RW", "RW", 80, "N"),
+  ];
+  const s = solveFormation("4-3-3", pool, { emphasis: [{ stat: "height", weight: 0.6, groups: ["DEF"] }] }, "natural", 0);
+  const names = s.slots.filter((x) => x.player).map((x) => x.player!.display_name);
+  assert.ok(names.includes("Tall CB") && names.includes("Tall CB2"), "tall defenders chosen");
+  assert.ok(names.includes("Short CF") && !names.includes("Tall CF"), "attack still by OVR");
+});
+
+test("a locked player is seated when a legal slot exists, and a formation that cannot seat him ranks lower", () => {
+  const pool = [T("Star CF", "CF", 60, "A"), ...["GK", "CB", "CB", "LB", "RB", "CM", "CM", "CM", "LW", "RW", "CF", "CF"].map((pos, i) => T(`${pos}${i}`, pos, 85, `T${i}`))];
+  const star = pool[0];
+  const s = solveFormation("4-3-3", pool, 0, "natural", 0, { lock: new Set([star.id]) });
+  assert.ok(s.slots.some((x) => x.player?.id === star.id), "star starts although weaker");
+  const { ranking } = optimizeXi(pool, ["4-3-3", "4-1-4-1"], 0, "adapted", 0, { lock: new Set([star.id]) });
+  assert.ok(ranking.every((r) => r.lockedUnplaced.length === 0));
+  const gone = solveFormation("4-3-3", pool, 0, "natural", 0, { exclude: new Set([pool[1].id]) });
+  assert.ok(gone.slots.every((x) => x.player?.id !== pool[1].id), "excluded player never used");
+});
+
+test("average OVR uses the decimal OVR the builder shows, not the rounded card OVR", () => {
+  const p = T("Decimal", "CF", 88, "A", "X", { ovr_exact: 88.9 });
+  assert.equal(ovrOf(p), 88.9);
+  const pool = [p];
+  const s = solveFormation("4-4-2", pool, 0, "natural", 0);
+  assert.equal(s.avgOvr, 88.9);
+});

@@ -27,6 +27,14 @@ _Written: 2026-12-19. Focus for next session: general continuation, with the ope
   - `src/lib/chat/schemas.ts`: `optimizeXi` input schema.
 - Git/environment: branch `main`, clean tree at `5aea88f`, remote `origin` = `github.com/Lelekhoa1812/dls-builder`. Dev server was started with preview `dev` on port 3100 (stop it with preview_stop if no longer needed). Tests run with `npm test` (52 pass).
 
+
+### Chat assistant hardening (uncommitted, this session)
+- Filters: name starts/ends, name length, first/last name, weight, jersey, birth month, secondary position, max stats, weighted `mix` sort, exclusions (`notTeam/notCountry/notCard`), `onePerPlayer`.
+- New tools: `web_read`, `analyze_players`, `player_history`, `similar_players`, `version_movers`, `what_if`, `plan_task`; `web_search` is budgeted (6 per context, 4 per request) and links names to DB cards (`src/lib/chat/web.ts`).
+- Optimiser (`optimize.ts`): exact per-formation Hungarian plus min-cost flow for per-club/country caps; locks, excludes, emphasis stats; `optimize_xi` / `what_if` solve every formation. Default objective is speed/OVR balanced (0.5); pass `speedWeight: 0` for pure OVR (about 88.8 vs 88.2 balanced).
+- Harness: playbooks (`playbooks.ts`), per-request tool gates (`gates.ts`: read-only asks withhold edit tools, solve/apply phases, web budget), plan progress hints.
+- Known: after a client "[retry]" nudge the model can wander (swap_slot loops) because the XI phase resets; FreeRouter 429s under parallel load.
+
 ## 3. Key Decisions & Rationale
 - Whole-XI builds use an exact assignment per formation, not greedy slot filling. Why: the greedy planner could not trade speed against OVR and could not compare formations. Source: `src/lib/chat/optimize.ts`, `tests/optimize.test.ts` (brute-force check of `assign`).
 - The objective is `speedWeight x SPE + (1 - speedWeight) x OVR - fit penalty` (natural 0, secondary 2, adapted 5). Why: one linear objective makes the tradeoff table (weights 0, 0.5, 1) meaningful.

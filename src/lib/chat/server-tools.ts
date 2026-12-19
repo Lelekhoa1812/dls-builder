@@ -6,11 +6,13 @@ import { parseFilters, type PlayerFilters } from "@/lib/dls/filters";
 import { emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import { CARD_TYPES, POSITIONS, cardTypeLabel } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
-import { quickSearch, getFacets, getPlayersByIds, getTeams, searchPlayers } from "@/lib/server/players";
+import { quickSearch, getFacets, getPlayersByIds, getTeams, searchPlayers, topPerPosition } from "@/lib/server/players";
 import { FILTER_DOCS } from "./filter-docs";
 import { assessFormation, describeFormation, listFormationsCompact } from "./formation-info";
 import { rankCandidates, resolveOne, type Candidate, type Resolution } from "./match";
-import { optimizeXi, solveFormation, type MaxFit } from "./optimize";
+import { optimizeXi, ovrOf, solveFormation, type Constraints, type Emphasis, type MaxFit, type Objective } from "./optimize";
+import { createExtraTools } from "./extra-tools";
+import { webSearch } from "./web";
 import { STAT_KEYS, clientToolInputs, searchPlayersInput, serverToolInputs, type FilterInput, type SquadSnapshot } from "./schemas";
 
 const ageOf = (p: PlayerRow) => (p.birth_year ? new Date().getFullYear() - p.birth_year : null);
@@ -59,16 +61,19 @@ const COUNTRY_ALT: Record<string, string[]> = {
   "South Korea": ["korea"], England: ["uk"], "Republic of Ireland": ["ireland", "eire"],
 };
 
-type Resolved = { team: Resolution[]; country: Resolution[]; card: Resolution[] };
+type Resolved = { team: Resolution[]; country: Resolution[]; card: Resolution[]; notTeam: Resolution[]; notCountry: Resolution[]; notCard: Resolution[] };
 
 export async function resolveNames(f: FilterInput): Promise<Resolved> {
-  const need = (f.team?.length ?? 0) + (f.country?.length ?? 0) + (f.card?.length ?? 0) > 0;
-  if (!need) return { team: [], country: [], card: [] };
+  const need = (f.team?.length ?? 0) + (f.country?.length ?? 0) + (f.card?.length ?? 0) + (f.notTeam?.length ?? 0) + (f.notCountry?.length ?? 0) + (f.notCard?.length ?? 0) > 0;
+  if (!need) return { team: [], country: [], card: [], notTeam: [], notCountry: [], notCard: [] };
   const c = await candidateLists();
   return {
     team: (f.team ?? []).map((x) => resolveOne(x, c.teams)),
     country: (f.country ?? []).map((x) => resolveOne(x, c.countries)),
     card: (f.card ?? []).map((x) => resolveOne(x, c.cards)),
+    notTeam: (f.notTeam ?? []).map((x) => resolveOne(x, c.teams)),
+    notCountry: (f.notCountry ?? []).map((x) => resolveOne(x, c.countries)),
+    notCard: (f.notCard ?? []).map((x) => resolveOne(x, c.cards)),
   };
 }
 
@@ -90,9 +95,16 @@ function toFilters(f: FilterInput, resolved: Resolved, extra: { limit?: number; 
   if (t.length) set("team", t);
   if (c.length) set("country", c);
   if (k.length) set("card", k);
-  for (const key of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "birthYearMin", "birthYearMax", "sort", "dir"] as const) set(key, f[key]);
-  for (const key of ["market", "special", "retired", "retiredOnly"] as const) if (f[key] !== undefined) raw[key] = f[key] ? "1" : "0";
+  const nt = vals(resolved.notTeam), nc = vals(resolved.notCountry), nk = vals(resolved.notCard);
+  if (nt.length) set("notTeam", nt);
+  if (nc.length) set("notCountry", nc);
+  if (nk.length) set("notCard", nk);
+  if (f.onePerPlayer) raw.onePerPlayer = "1";
+  for (const key of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "birthYearMin", "birthYearMax", "sort", "dir", "weightMin", "weightMax", "jersey", "birthMonth", "nameStarts", "nameEnds", "firstStarts", "lastStarts", "nameLenMin", "nameLenMax", "mix"] as const) set(key, f[key]);
+  if (f.nameNot?.length) set("nameNot", f.nameNot);
+  for (const key of ["market", "special", "retired", "retiredOnly", "hasSecPos"] as const) if (f[key] !== undefined) raw[key] = f[key] ? "1" : "0";
   for (const [s, v] of Object.entries(f.minStats ?? {})) if (typeof v === "number" && v > 0) set(`min_${s}`, v);
+  for (const [s, v] of Object.entries(f.maxStats ?? {})) if (typeof v === "number" && v >= 0) set(`max_${s}`, v);
   set("limit", extra.limit ?? 10);
   set("page", extra.page ?? 1);
   return parseFilters(raw);
@@ -108,9 +120,23 @@ function describeApplied(f: PlayerFilters): string[] {
   if (f.card.length) out.push(`card type is ${f.card.join(" or ")}`);
   if (f.team.length) out.push(`team is ${f.team.join(" or ")}`);
   if (f.country.length) out.push(`nationality is ${f.country.join(" or ")}`);
+  if (f.notTeam?.length) out.push(`team is NOT ${f.notTeam.join(" or ")}`);
+  if (f.notCountry?.length) out.push(`nationality is NOT ${f.notCountry.join(" or ")}`);
+  if (f.notCard?.length) out.push(`card type is NOT ${f.notCard.join(" or ")}`);
+  if (f.onePerPlayer) out.push("one card per player (the best by the sort)");
   if (f.foot) out.push(`${f.foot} footed`);
   if (f.ovrMin != null || f.ovrMax != null) out.push(`OVR ${f.ovrMin ?? 0} to ${f.ovrMax ?? 100}`);
   if (f.heightMin != null || f.heightMax != null) out.push(`height ${f.heightMin ?? "any"} to ${f.heightMax ?? "any"} cm`);
+  if (f.weightMin != null || f.weightMax != null) out.push(`weight ${f.weightMin ?? "any"} to ${f.weightMax ?? "any"} kg`);
+  if (f.nameStarts) out.push(`display name starts with "${f.nameStarts}"`);
+  if (f.nameEnds) out.push(`display name ends with "${f.nameEnds}"`);
+  if (f.firstStarts) out.push(`first name starts with "${f.firstStarts}"`);
+  if (f.lastStarts) out.push(`last name starts with "${f.lastStarts}"`);
+  if (f.nameNot?.length) out.push(`name contains none of: ${f.nameNot.join(", ")}`);
+  if (f.nameLenMin != null || f.nameLenMax != null) out.push(`name length ${f.nameLenMin ?? 1} to ${f.nameLenMax ?? "any"} characters`);
+  if (f.jersey != null) out.push(`shirt number ${f.jersey}`);
+  if (f.birthMonth != null) out.push(`born in month ${f.birthMonth}`);
+  if (f.hasSecPos !== undefined) out.push(f.hasSecPos ? "has a second position" : "has no second position");
   if (f.birthYearMin != null || f.birthYearMax != null) out.push(f.birthYearMin === f.birthYearMax ? `born in ${f.birthYearMin}` : `born ${f.birthYearMin ?? "any"} to ${f.birthYearMax ?? "any"}`);
   if (f.ageMin != null || f.ageMax != null) out.push(`age ${f.ageMin ?? "any"} to ${f.ageMax ?? "any"}`);
   if (f.market !== undefined) out.push(f.market ? "on the transfer market" : "not on the transfer market");
@@ -121,8 +147,11 @@ function describeApplied(f: PlayerFilters): string[] {
   for (const s of STAT_KEYS) {
     const v = f[`min_${s}` as keyof PlayerFilters] as number | undefined;
     if (v != null) out.push(`${s.toUpperCase()} at least ${v}`);
+    const hi = f[`max_${s}` as keyof PlayerFilters] as number | undefined;
+    if (hi != null) out.push(`${s.toUpperCase()} at most ${hi}`);
   }
-  out.push(`sorted by ${f.sort ?? "ovr"} ${f.dir ?? (f.sort === "name" || f.sort === "age" ? "asc" : "desc")}`);
+  if (f.mix) out.push(`sorted by weighted stat mix ${f.mix.replace(/:/g, "x").replace(/,/g, " + ")} (desc)`);
+  else out.push(`sorted by ${f.sort ?? "ovr"} ${f.dir ?? (f.sort === "name" || f.sort === "age" ? "asc" : "desc")}`);
   return out;
 }
 
@@ -138,6 +167,9 @@ async function relaxations(f: FilterInput, resolved: Resolved): Promise<{ drop: 
   if (f.team?.length) add("team", { team: undefined });
   if (f.country?.length) add("country", { country: undefined });
   if (f.card?.length) add("card", { card: undefined });
+  if (f.notTeam?.length) add("notTeam", { notTeam: undefined });
+  if (f.notCountry?.length) add("notCountry", { notCountry: undefined });
+  if (f.notCard?.length) add("notCard", { notCard: undefined });
   if (f.foot) add("foot", { foot: undefined });
   if (f.ovrMin != null) add("ovrMin", { ovrMin: undefined });
   if (f.ovrMax != null) add("ovrMax", { ovrMax: undefined });
@@ -146,6 +178,14 @@ async function relaxations(f: FilterInput, resolved: Resolved): Promise<{ drop: 
   if (f.ageMin != null || f.ageMax != null) add("age", { ageMin: undefined, ageMax: undefined });
   if (f.market !== undefined) add("market", { market: undefined });
   if (f.special !== undefined) add("special", { special: undefined });
+  if (f.nameStarts) add("nameStarts", { nameStarts: undefined });
+  if (f.nameEnds) add("nameEnds", { nameEnds: undefined });
+  if (f.firstStarts) add("firstStarts", { firstStarts: undefined });
+  if (f.lastStarts) add("lastStarts", { lastStarts: undefined });
+  if (f.weightMin != null || f.weightMax != null) add("weight", { weightMin: undefined, weightMax: undefined });
+  if (f.jersey != null) add("jersey", { jersey: undefined });
+  if (f.birthMonth != null) add("birthMonth", { birthMonth: undefined });
+  for (const [s, v] of Object.entries(f.maxStats ?? {})) if (typeof v === "number") add(`maxStats.${s}`, { maxStats: { ...f.maxStats, [s]: undefined } });
   for (const [s, v] of Object.entries(f.minStats ?? {})) {
     if (typeof v === "number" && v > 0) add(`minStats.${s}`, { minStats: { ...f.minStats, [s]: undefined } });
   }
@@ -210,14 +250,27 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     void _f;
     const f = rest as FilterInput;
     const resolved = await resolveNames(f);
-    const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value || r.confidence === "ambiguous");
+    const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value || r.confidence === "ambiguous");
     if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"${u.value ? " (ambiguous, could be " + [u.value, ...u.alternatives].slice(0, 3).join(" / ") + ")" : ""}`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
     const groups = [["GK"], ["CB", "LB", "RB", "LWB", "RWB"], ["DM", "CM", "AM", "LM", "RM"], ["LW", "RW", "SS", "CF"]];
     const { roleFilters, ...base } = f as FilterInput & { roleFilters?: { pos: string[] }[] };
     const baseF = base as FilterInput;
     const covered = new Set((roleFilters ?? []).flatMap((r) => r.pos));
-    const pages = await Promise.all(groups.map((pos) => searchPlayers(toFilters({ ...baseF, pos: pos as FilterInput["pos"] }, resolved, { limit: 60 }))));
-    const pool = [...new Map(pages.flatMap((p) => p.items).map((p) => [p.id, p])).values()];
+    // Plain builds (no per-position rules, sorted by OVR or one stat) are solved exactly across the whole pool; the rest keep the greedy planner.
+    const sortKey = f.sort as string | undefined;
+    const statSort = sortKey && (STAT_KEYS as readonly string[]).includes(sortKey) ? (sortKey as (typeof STAT_KEYS)[number]) : null;
+    const exact = !roleFilters?.length && !f.mix && (!sortKey || sortKey === "ovr" || sortKey === "total" || !!statSort);
+    let pages: { items: PlayerRow[] }[];
+    let pool: PlayerRow[];
+    if (exact) {
+      const filters = toFilters({ ...baseF, pos: undefined }, resolved, { limit: 1 });
+      const lists = await Promise.all([topPerPosition(filters, 40, "ovr"), ...(statSort ? [topPerPosition(filters, 25, statSort)] : [])]);
+      pool = [...new Map(lists.flat().map((p) => [p.id, p])).values()];
+      pages = groups.map((g) => ({ items: pool.filter((p) => g.includes(p.pos)).sort((a, b) => ovrOf(b) - ovrOf(a)) }));
+    } else {
+      pages = await Promise.all(groups.map((pos) => searchPlayers(toFilters({ ...baseF, pos: pos as FilterInput["pos"] }, resolved, { limit: 60 }))));
+      pool = [...new Map(pages.flatMap((p) => p.items).map((p) => [p.id, p])).values()];
+    }
     // Per-position rules: their own search per rule, used only for the roles they name.
     const rolePools = new Map<string, PlayerRow[]>();
     await Promise.all(
@@ -241,13 +294,23 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     const candidates = (i: number) => rolePools.get(roles[i].role) ?? pool;
     const chosen: (PlayerRow | null)[] = roles.map(() => null);
     const order = roles.map((r, i) => ({ i, n: candidates(i).filter((p) => p.pos === r.role).length })).sort((a, b) => a.n - b.n);
-    for (const pass of passes) {
-      for (const { i } of order) {
-        if (chosen[i]) continue;
-        const pick = candidates(i).find((p) => free(p) && slotFit(roles[i].role, p.pos, p.sec_pos) === pass);
-        if (pick) {
-          chosen[i] = pick;
-          take(pick);
+    if (exact) {
+      const solved = solveFormation(formation, pool, statSort ? { emphasis: [{ stat: statSort, weight: 0.7 }] } : { emphasis: [] }, maxFit ?? "adapted", 0);
+      solved.slots.forEach((sl, i) => {
+        if (sl.player) {
+          chosen[i] = sl.player;
+          take(sl.player);
+        }
+      });
+    } else {
+      for (const pass of passes) {
+        for (const { i } of order) {
+          if (chosen[i]) continue;
+          const pick = candidates(i).find((p) => free(p) && slotFit(roles[i].role, p.pos, p.sec_pos) === pass);
+          if (pick) {
+            chosen[i] = pick;
+            take(pick);
+          }
         }
       }
     }
@@ -286,7 +349,7 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
       formation,
       poolSize: pool.length,
       applied: describeApplied(toFilters(f, resolved, { limit: 1 })),
-      resolved: [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => r.value && r.input !== r.value).map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence })),
+      resolved: [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => r.value && r.input !== r.value).map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence })),
       proposal: roles.map((r, i) => (chosen[i] ? { slot: i, role: r.role, ...compactPlayer(chosen[i]!), fit: slotFit(r.role, chosen[i]!.pos, chosen[i]!.sec_pos) } : { slot: i, role: r.role, player: null })),
       bench: bench.map((p) => compactPlayer(p)),
       clubs: [...new Set([...chosen, ...bench].filter(Boolean).map((p) => p!.team_name))],
@@ -297,46 +360,102 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     };
 }
 
-/** Whole-XI optimiser over every formation: one exact assignment per formation, so speed and OVR are traded in one objective. */
-export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.optimizeXi>, ctx: ToolContext = { squad: null }) {
-  const { speedWeight: asked = 0.5, maxFit = "adapted", formations, benchSize = 7, ...rest } = input;
+/** Folded text for matching typed names against card names. */
+const fold = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[øØ]/g, "o").toLowerCase().trim();
+
+/** Turns the optimiser's inputs into an objective (speed share plus other emphasised stats). */
+export function objectiveFrom(input: { speedWeight?: number; emphasis?: { stat: string; weight: number; groups?: string[] }[] }, balanced = false): { objective: Objective; speedWeight: number; weightNote?: string } {
+  const asked = input.speedWeight ?? (input.emphasis?.length ? 0 : 0.5);
   // A request that names both speed and OVR is balanced: a speed-only weight would throw the OVR away.
-  const speedWeight = ctx.xiBalanced && asked === 1 ? 0.5 : asked;
+  const speedWeight = balanced && asked === 1 ? 0.5 : asked;
   const weightNote = speedWeight !== asked ? "speedWeight raised from 1 to 0.5: the request also asks for OVR." : undefined;
+  const emphasis: Emphasis[] = [
+    ...(speedWeight > 0 ? [{ stat: "spe" as const, weight: speedWeight }] : []),
+    ...(input.emphasis ?? []).map((e) => ({ stat: e.stat as Emphasis["stat"], weight: e.weight, groups: e.groups as Emphasis["groups"] })),
+  ];
+  return { objective: { emphasis }, speedWeight, weightNote };
+}
+
+/** Whole-XI optimiser over every formation: one exact assignment per formation, so stats, OVR and limits are traded in one objective. */
+export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.optimizeXi>, ctx: ToolContext = { squad: null, webCalls: 0 }) {
+  const { speedWeight: _sw, emphasis: _em, maxFit = "adapted", formations, benchSize = 7, maxPerTeam, maxPerCountry, mustInclude, exclude, keepCurrent, ...rest } = input;
+  void _sw; void _em;
+  const { objective, speedWeight, weightNote } = objectiveFrom(input, ctx.xiBalanced);
   const f = rest as FilterInput;
   const resolved = await resolveNames(f);
-  const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value || r.confidence === "ambiguous");
-  if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; name the clubs yourself (list_teams helps).` };
-  // Two sorts per position group (by OVR and by speed) so a fast, lower-rated player is never cut from the pool.
-  const groups = [["GK"], ["CB", "LB", "RB", "LWB", "RWB"], ["DM", "CM", "AM", "LM", "RM"], ["LW", "RW", "SS", "CF"]];
-  const pages = await Promise.all(
-    groups.flatMap((pos) => (["ovr", "spe"] as const).map((sort) => searchPlayers(toFilters({ ...f, pos: pos as FilterInput["pos"], sort, dir: "desc" } as FilterInput, resolved, { limit: 80 })))),
-  );
-  const pool = [...new Map(pages.flatMap((p) => p.items).map((p) => [p.id, p])).values()];
+  const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value || r.confidence === "ambiguous");
+  if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
   const names = formations?.length ? formations.filter((x) => x in FORMATIONS) : FORMATION_NAMES;
   if (!names.length) return { problem: "None of the formations given exist.", available: FORMATION_NAMES };
+
+  // Pool: the best cards at EVERY position (by primary and by second position) for OVR and for each emphasised stat, so a
+  // fast or tall lower-rated player is never cut and no position is starved by a deeper neighbour.
+  const filters = toFilters({ ...f, pos: undefined }, resolved, { limit: 1 });
+  const depth = maxPerTeam || maxPerCountry ? 60 : 30;
+  const sorts = [...new Set(["ovr", ...objective.emphasis.map((e) => e.stat)])].slice(0, 4) as ("ovr" | "height" | (typeof STAT_KEYS)[number])[];
+  const pools = await Promise.all(sorts.map((s) => topPerPosition(filters, s === "ovr" ? depth : Math.ceil(depth * 0.7), s)));
+  let pool = [...new Map(pools.flat().map((p) => [p.id, p])).values()];
+
+  // Cards the user named: pulled into the pool (they may sit outside the filters) and locked into the XI.
+  const lock = new Set<number>();
+  const notes: string[] = [];
+  const missing: string[] = [];
+  for (const name of mustInclude ?? []) {
+    const hit = (await quickSearch(name, { limit: 3 }))[0];
+    if (!hit) {
+      missing.push(name);
+      continue;
+    }
+    lock.add(hit.id);
+    if (!pool.some((p) => p.id === hit.id)) pool = [...pool, hit];
+  }
+  if (keepCurrent && ctx.squad) for (const p of ctx.squad.slots) if (p) { lock.add(p.id); if (!pool.some((x) => x.id === p.id)) pool = [...pool, p]; }
+  const ex = (exclude ?? []).map(fold).filter((x) => x.length >= 3);
+  const excluded = new Set<number>();
+  if (ex.length) for (const p of pool) if (!lock.has(p.id) && ex.some((x) => fold(p.display_name).includes(x))) excluded.add(p.id);
+  const cons: Constraints = { maxPerTeam, maxPerCountry, lock, exclude: excluded };
   const fit = maxFit as MaxFit;
-  const { best, ranking } = optimizeXi(pool, names, speedWeight, fit, benchSize);
-  const tradeoff = [0, 0.5, 1].map((w) => {
-    const s = solveFormation(best.formation, pool, w, fit, 0);
-    return { speedWeight: w, avgOvr: s.avgOvr, avgSpe: s.avgSpe, unfilled: s.unfilled };
-  });
+  const { best, ranking } = optimizeXi(pool, names, objective, fit, benchSize, cons);
+  if (missing.length) notes.push(`Not found in the database, so not included: ${missing.join(", ")}.`);
+  if (best.lockedUnplaced.length) notes.push(`${best.lockedUnplaced.length} requested player(s) have no legal slot in ${best.formation} (try another formation or maxFit adapted): ${best.lockedUnplaced.map((id) => pool.find((p) => p.id === id)?.display_name).join(", ")}.`);
+  if (maxPerTeam != null) notes.push(`At most ${maxPerTeam} per club (cards with no club are not counted against a club).`);
+  if (maxPerCountry != null) notes.push(`At most ${maxPerCountry} per nationality.`);
+  if (excluded.size) notes.push(`Excluded: ${exclude!.join(", ")}.`);
+  const onlySpeed = objective.emphasis.every((e) => e.stat === "spe" && !e.groups?.length);
+  const tradeoff = onlySpeed
+    ? [0, 0.5, 1].map((w) => {
+        const sv = solveFormation(best.formation, pool, w, fit, 0, cons);
+        return { speedWeight: w, avgOvr: sv.avgOvr, avgSpe: sv.avgSpe, unfilled: sv.unfilled };
+      })
+    : (() => {
+        const base = solveFormation(best.formation, pool, 0, fit, 0, cons);
+        return [{ label: "pure OVR", avgOvr: base.avgOvr, avgSpe: base.avgSpe, unfilled: base.unfilled }, { label: "as requested", avgOvr: best.avgOvr, avgSpe: best.avgSpe, unfilled: best.unfilled }];
+      })();
+  const cur = ctx.squad && ctx.squad.slots.some(Boolean) ? squadRatings(ctx.squad) : null;
+  const inXi = new Set(best.slots.filter((s) => s.player).map((s) => (s.player as PlayerRow).id));
+  const curIds = new Set((ctx.squad?.slots ?? []).filter((p): p is PlayerRow => !!p).map((p) => p.id));
+  const fitCounts = (sl: typeof best.slots) => sl.reduce<Record<string, number>>((m, s) => (s.fit ? { ...m, [s.fit]: (m[s.fit] ?? 0) + 1 } : m), {});
   return {
     speedWeight,
     ...(weightNote ? { weightNote } : {}),
+    objective: objective.emphasis.length ? objective.emphasis.map((e) => `${e.stat}${e.groups?.length ? `(${e.groups.join("/")})` : ""} ${e.weight}`).join(", ") + ", rest OVR" : "pure decimal OVR",
     maxFit: fit,
     poolSize: pool.length,
-    applied: describeApplied(toFilters(f, resolved, { limit: 1 })),
+    applied: describeApplied(filters),
     best: {
       formation: best.formation,
       avgOvr: best.avgOvr,
       avgSpe: best.avgSpe,
       unfilled: best.unfilled,
+      fit: fitCounts(best.slots),
       slots: best.slots.map((s) => ({ slot: s.slot, role: s.role, fit: s.fit, player: s.player ? compactPlayer(s.player) : null })),
       bench: best.bench.map((p) => compactPlayer(p)),
     },
-    ranking: ranking.slice(0, 5).map((r) => ({ formation: r.formation, score: r.score, avgOvr: r.avgOvr, avgSpe: r.avgSpe, unfilled: r.unfilled })),
+    ...(cur ? { vsCurrent: { currentFormation: ctx.squad!.formation, currentOverall: r1(cur.overall), bestOverall: best.avgOvr, gain: best.avgOvr != null && cur.overall != null ? Math.round((best.avgOvr - cur.overall) * 10) / 10 : null, newPlayers: best.slots.filter((s) => s.player && !curIds.has((s.player as PlayerRow).id)).length, kept: [...inXi].filter((id) => curIds.has(id)).length } } : {}),
+    ranking: ranking.slice(0, 6).map((r) => ({ formation: r.formation, avgOvr: r.avgOvr, avgSpe: r.avgSpe, unfilled: r.unfilled, fit: fitCounts(r.slots) })),
+    allFormations: ranking.map((r) => `${r.formation}: ${r.avgOvr ?? "-"}${r.unfilled ? ` (${r.unfilled} empty)` : ""}`),
     tradeoff,
+    ...(notes.length ? { notes } : {}),
     apply: {
       formation: best.formation,
       slots: best.slots.filter((s) => s.player).map((s) => ({ slot: s.slot, playerId: (s.player as PlayerRow).id })),
@@ -345,68 +464,26 @@ export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.opti
     },
     note: best.unfilled
       ? "Some slots stay empty with these filters. Tell the user which, and loosen the limits only if they allow it."
-      : "Pass apply to apply_lineup once. Report avgOvr and avgSpe, and show the tradeoff: speedWeight 1 is fastest, 0 is highest OVR.",
+      : "Pass apply to apply_lineup once. Report avgOvr (the builder's own squad overall) and avgSpe, the formation ranking, and the tradeoff.",
   };
-}
-
-// ---- web research (FreeRouter /search) ----------------------------------------------------------------------------
-
-const SEARCH_MODELS = (process.env.FREEROUTER_SEARCH_MODELS?.trim() || "exa/search,tavily/search").split(",").map((m) => m.trim()).filter(Boolean);
-
-export async function webSearch(query: string, numResults: number, recentDays?: number) {
-  // "Latest / new" questions should not return year-old pages just because the model guessed an old year.
-  if (!recentDays && /\b(latest|newest|recent|current|new|update[sd]?|this season|now)\b/i.test(query)) recentDays = 400;
-  query = query.replace(/\b20(1\d|2\d)\b/g, (y) => (Number(y) < new Date().getFullYear() - 1 ? "" : y)).replace(/\s+/g, " ").trim();
-  const key = process.env.FREEROUTER_API_KEY;
-  if (!key) return { error: "Web search is not configured on this server." };
-  const base = (process.env.FREEROUTER_BASE_URL?.trim() || "https://free-router-mauve.vercel.app/v1").replace(/\/$/, "");
-  let lastError = "no search provider answered";
-  // Each provider is tried with the date filter first, then without it: a narrow recent window often matches nothing.
-  const attempts = SEARCH_MODELS.flatMap((model) => (recentDays ? [{ model, dated: true }, { model, dated: false }] : [{ model, dated: false }]));
-  for (const { model, dated } of attempts) {
-    try {
-      const res = await fetch(`${base}/search`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          model,
-          query: query.slice(0, 300),
-          num_results: numResults,
-          contents: "highlights",
-          ...(dated && recentDays ? { start_published_date: new Date(Date.now() - recentDays * 864e5).toISOString().slice(0, 10) } : {}),
-        }),
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!res.ok) { lastError = `${model} answered ${res.status}`; continue; }
-      const body = (await res.json()) as { data?: { title?: string; url?: string; published_date?: string | null; highlights?: string[]; text?: string }[] };
-      const results = (body.data ?? []).slice(0, numResults).map((r) => ({
-        title: r.title ?? "",
-        url: r.url ?? "",
-        published: r.published_date?.slice(0, 10) ?? null,
-        excerpt: (r.highlights?.join(" … ") ?? r.text ?? "").replace(/\s+/g, " ").slice(0, 700),
-      }));
-      if (!results.length) { lastError = `${model} found nothing`; continue; }
-      return { query, today: new Date().toISOString().slice(0, 10), provider: model, results, note: "External pages: unverified. Cite the source URL; prefer the database for player stats." };
-    } catch (e) {
-      lastError = `${model}: ${e instanceof Error ? e.message : "failed"}`;
-    }
-  }
-  return { error: `Web search failed (${lastError}). Say you could not look it up rather than guessing.` };
 }
 
 // ---- tools -------------------------------------------------------------------------------------------------------
 
-export type ToolContext = { squad: SquadState | null; /** Set by the route: the request asks for speed and OVR together. */ xiBalanced?: boolean };
+export type ToolContext = { squad: SquadState | null; /** Set by the route: the request asks for speed and OVR together. */ xiBalanced?: boolean; /** Web calls made so far in this request (search + read). */ webCalls?: number };
+export const MAX_WEB_CALLS = 6;
+export const newToolContext = (squad: SquadState | null): ToolContext => ({ squad, webCalls: 0 });
 
 export function createServerTools(ctx: ToolContext) {
   return {
+    ...createExtraTools(ctx, { compactPlayer, describeApplied, toFilters, resolveNames, optimizeXiPlan, describeSquad, hydrate: hydrateSquad }),
     search_players: tool({
       description:
         "Search the full DLS player database with any combination of filters. Returns rows plus `applied` (how every parameter was interpreted), `resolved` (how team/country/card text was matched to stored names) and, when nothing matches, `relax` (which single filter to drop to get results). Use it to find or compare individual players. To fill a whole lineup do NOT search position by position: call build_squad once. Call it as many times as needed, refining filters between calls.",
       inputSchema: searchPlayersInput,
       execute: async (input) => {
         const resolved = await resolveNames(input);
-        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value);
+        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value);
         if (unresolved.length) {
           return {
             total: 0,
@@ -426,7 +503,7 @@ export function createServerTools(ctx: ToolContext) {
           returned: res.items.length,
           players: res.items.map((p) => compactPlayer(p, { stats: input.withStats, extra: input.withStats ? [] : [...new Set([...statSort, ...statMins])] })),
           applied: describeApplied(filters),
-          resolved: [...resolved.team, ...resolved.country, ...resolved.card]
+          resolved: [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard]
             .filter((r) => r.value && r.input !== r.value)
             .map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence, ...(r.alternatives.length ? { alternatives: r.alternatives } : {}) })),
           ...(res.total === 0 ? await relaxHints(input, resolved) : {}),
@@ -438,7 +515,11 @@ export function createServerTools(ctx: ToolContext) {
     web_search: tool({
       description: "Search the public web (via FreeRouter) for things the database and your knowledge cannot answer: real-world football facts, transfers, new DLS cards or updates, formation/meta guides, release news. Returns titles, URLs, dates and highlights. Only public football/DLS questions; never send the user's personal details. Do not guess a year in the query; for latest, new or recent pass recentDays (e.g. 180) and check each published date against the today field in the result. Treat results as unverified claims: cite the source and say when the database disagrees.",
       inputSchema: serverToolInputs.webSearch,
-      execute: async ({ query, numResults, recentDays }) => webSearch(query, numResults ?? 4, recentDays),
+      execute: async ({ query, numResults, recentDays, domains }) => {
+        ctx.webCalls = (ctx.webCalls ?? 0) + 1;
+        if (ctx.webCalls > MAX_WEB_CALLS) return { error: `Web search budget for this request is used up (${MAX_WEB_CALLS}). Answer with what you found, or say what is still unknown.` };
+        return webSearch(query, { numResults: numResults ?? 4, recentDays, domains });
+      },
     }),
 
     find_players: tool({
@@ -579,7 +660,7 @@ export function createServerTools(ctx: ToolContext) {
         void _s; void _a;
         const f = rest as FilterInput;
         const resolved = await resolveNames(f);
-        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value);
+        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value);
         if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
         const filters = toFilters({ ...f, pos: positions as FilterInput["pos"] }, resolved, { limit: 60 });
         const res = await searchPlayers(filters);

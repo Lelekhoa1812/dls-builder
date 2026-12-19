@@ -139,4 +139,6 @@ scenarios.s4 = async () => {
   await turn("What standing rules have I given you so far?");
 };
 const which = process.argv[2] ?? "s1";
-await scenarios[which]();
+// `say "prompt" "prompt"...` runs free-form turns in one conversation (pressure-testing arbitrary requests).
+if (which === "say") for (const t of process.argv.slice(3)) await turn(t);
+else await scenarios[which]();

@@ -198,3 +198,113 @@ run("web_search returns cited results or a clear error (never throws)", async ()
   assert.ok(r.results.length >= 1 && r.results.length <= 3);
   assert.ok(r.results.every((x: Any) => /^https?:\/\//.test(x.url) && x.excerpt.length <= 700));
 });
+
+run("name-shape filters: starts, ends, first, last, not, length are exact and accent-insensitive", async () => {
+  const a = await call("search_players", { nameStarts: "A", limit: 25 });
+  assert.ok(a.total > 100);
+  assert.ok(a.players.every((p: Any) => /^a/i.test(p.name.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))), "all start with A");
+  const o = await call("search_players", { nameStarts: "Ø", limit: 10 });
+  assert.ok(o.total > 0 && o.players.every((p: Any) => /^[oø]/i.test(p.name)), "Ø folds to O");
+  const e = await call("search_players", { nameEnds: "inho", limit: 25 });
+  assert.ok(e.total >= 5 && e.players.every((p: Any) => /inho$/i.test(p.name)));
+  const l = await call("search_players", { lastStarts: "Silva", limit: 10 });
+  assert.ok(l.total > 3 && l.players.every((p: Any) => /silva/i.test(p.name)));
+  const n = await call("search_players", { q: "silva", nameNot: ["david", "bernardo"], limit: 25 });
+  assert.ok(n.total > 0 && n.players.every((p: Any) => !/david|bernardo/i.test(p.name)));
+  const short = await call("search_players", { nameLenMax: 4, limit: 25 });
+  assert.ok(short.total > 0 && short.players.every((p: Any) => p.name.length <= 4));
+  assert.ok(a.applied.includes('display name starts with "A"'));
+  // a typed wildcard is literal, not a pattern
+  const pct = await call("search_players", { nameStarts: "%", limit: 5 });
+  assert.equal(pct.total, 0);
+});
+
+run("max stats, weight, shirt number, birth month, second-position flag and weighted-stat sort work", async () => {
+  const slow = await call("search_players", { pos: ["CB"], maxStats: { spe: 65 }, ovrMin: 70, limit: 10, withStats: true });
+  assert.ok(slow.total > 0 && slow.players.every((p: Any) => p.stats.spe <= 65.9), "max speed respected");
+  const mix = await call("search_players", { pos: ["LW"], mix: "spe:1,acc:1", limit: 8, withStats: true });
+  const score = mix.players.map((p: Any) => p.stats.spe + p.stats.acc);
+  assert.deepEqual(score, [...score].sort((a: number, b: number) => b - a), "sorted by speed plus acceleration");
+  assert.ok(mix.applied.some((a: string) => a.includes("weighted stat mix")));
+  const bad = await call("search_players", { pos: ["LW"], mix: "spe:1;DROP TABLE players", limit: 2 });
+  assert.ok(bad.total > 0, "a malformed mix is ignored, never reaches SQL");
+  const dec = await call("search_players", { birthMonth: 12, limit: 5 });
+  assert.ok(dec.total > 100 && dec.players.length === 5);
+  const heavy = await call("search_players", { weightMin: 90, limit: 5 });
+  assert.ok(heavy.total > 0);
+  const none = await call("search_players", { hasSecPos: false, limit: 5 });
+  const some = await call("search_players", { hasSecPos: true, limit: 5 });
+  assert.ok(none.players.every((p: Any) => !p.sec) && some.players.every((p: Any) => !!p.sec));
+  const j = await call("search_players", { jersey: 10, limit: 5 });
+  assert.ok(j.total > 10);
+});
+
+run("analyze_players groups and counts, and plan_task flags unknown tools and edits before data", async () => {
+  const g = await call("analyze_players", { groupBy: "pos", ovrMin: 85, stat: "spe", limit: 20 });
+  assert.ok(g.matching > 0 && g.rows.length > 3);
+  assert.equal(g.rows.reduce((s: number, r: Any) => s + r.n, 0), g.matching, "group sizes add up to the matches");
+  assert.ok(g.rows.every((r: Any) => r.avgStat != null && r.bestName));
+  const c = await call("analyze_players", { groupBy: "country", ovrMin: 80, orderBy: "avgOvr", minCount: 5, limit: 5 });
+  assert.ok(c.rows.every((r: Any) => r.n >= 5));
+  const bad = await call("plan_task", { goal: "build", intent: "build_xi", steps: [{ do: "put on pitch", tool: "apply_lineup" }, { do: "magic", tool: "teleport" }] });
+  assert.equal(bad.accepted, false);
+  assert.ok(bad.warnings.some((w: string) => w.includes("teleport")) && bad.warnings.some((w: string) => w.includes("before any search")));
+  const good = await call("plan_task", { goal: "best XI", intent: "build_xi", steps: [{ do: "solve", tool: "optimize_xi" }, { do: "apply", tool: "apply_lineup" }] });
+  assert.equal(good.accepted, true);
+});
+
+run("optimize_xi: caps, locks, emphasis and the builder's own overall all line up", async () => {
+  const r = await call("optimize_xi", { speedWeight: 0, formations: ["4-3-3", "3-5-2"], mustInclude: ["Messi"], exclude: ["Haaland"] });
+  assert.ok(r.best.slots.some((s: Any) => s.player?.name === "Lionel Messi"), "locked player starts");
+  assert.ok(r.best.slots.every((s: Any) => s.player?.name !== "Erling Haaland"));
+  assert.equal(r.allFormations.length, 2);
+  // the reported average is the mean of decimal OVR, which is what the builder shows after applying
+  const rows = await getPlayersByIds(r.apply.slots.map((s: Any) => s.playerId));
+  const mean = rows.reduce((s, p) => s + Number(p.ovr_exact ?? p.final_ovr), 0) / rows.length;
+  assert.ok(Math.abs(mean - r.best.avgOvr) <= 0.06, `${mean} vs ${r.best.avgOvr}`);
+  const cap = await call("optimize_xi", { speedWeight: 0, maxPerCountry: 1, formations: ["4-3-3"] });
+  const countries = cap.best.slots.filter((s: Any) => s.player).map((s: Any) => s.player.country);
+  assert.equal(new Set(countries).size, countries.length, "every country once");
+  assert.ok(cap.best.avgOvr <= r.best.avgOvr + 0.5);
+  const tall = await call("optimize_xi", { emphasis: [{ stat: "height", weight: 0.5, groups: ["DEF"] }], formations: ["4-3-3"] });
+  const base = await call("optimize_xi", { speedWeight: 0, formations: ["4-3-3"] });
+  const dh = (x: Any) => { const d = x.best.slots.filter((s: Any) => ["CB", "LB", "RB"].includes(s.role) && s.player); return d.reduce((a: number, s: Any) => a + (s.player.height ?? 0), 0) / d.length; };
+  assert.ok(dh(tall) > dh(base), "taller defence when asked");
+});
+
+run("what_if solves each option and reports the best", async () => {
+  const r = await call("what_if", { strategies: [{ label: "free", speedWeight: 0, formations: ["4-3-3"] }, { label: "natural only", speedWeight: 0, maxFit: "natural", formations: ["4-3-3"] }] });
+  assert.equal(r.options.length, 2);
+  assert.ok(r.options.every((o: Any) => o.avgOvr != null && o.apply?.slots?.length));
+  const free = r.options.find((o: Any) => o.label === "free");
+  const nat = r.options.find((o: Any) => o.label === "natural only");
+  assert.ok(free.avgOvr >= nat.avgOvr, "a looser rule never scores lower");
+});
+
+run("web names link back to cards: full names beat bare words, club words are not read as players", async () => {
+  const { linkPlayers } = await import("../src/lib/chat/web");
+  const found = await linkPlayers(["Lionel Messi and Cristiano Ronaldo met Roberto Baggio. Arjen Robben is bald."]);
+  const names = found.map((x) => x.name);
+  assert.ok(names.includes("Lionel Messi") && names.includes("Cristiano Ronaldo") && names.includes("Arjen Robben"), names.join());
+  assert.ok(!names.includes("Roberto"), "the first name of Roberto Baggio is not the mononym card Roberto");
+});
+
+run("exclusions and one-card-per-player: no Brazilians, no club, no card type, and a person appears once", async () => {
+  const r = await call("search_players", { pos: ["CB"], notCountry: ["Brazil"], ovrMin: 80, limit: 25 });
+  assert.ok(r.total > 5 && r.players.every((p: Any) => p.country !== "Brazil"));
+  assert.ok(r.applied.includes("nationality is NOT Brazil"));
+  const t = await call("search_players", { notTeam: ["real madrid"], team: ["real madrid", "barcelona"], limit: 25 });
+  assert.ok(t.total > 0 && t.players.every((p: Any) => p.team === "Barcelona"), "team minus team leaves the other");
+  const k = await call("search_players", { notCard: ["normal"], limit: 25 });
+  assert.ok(k.players.every((p: Any) => p.card !== "normal"));
+  const dup = await call("search_players", { q: "yamal", limit: 25 });
+  const one = await call("search_players", { q: "yamal", onePerPlayer: true, limit: 25 });
+  assert.ok(dup.total > 1 && one.total === new Set(dup.players.map((p: Any) => p.name)).size, `cards ${dup.total} people ${one.total}`);
+  const top = await call("search_players", { pos: ["LW", "RW"], sort: "spe", onePerPlayer: true, limit: 25 });
+  const names = top.players.map((p: Any) => p.name);
+  assert.equal(new Set(names).size, names.length, "no repeats");
+  const bad = await call("search_players", { notCountry: ["Atlantis"] });
+  assert.ok(bad.problem && bad.total === 0, "an unknown excluded name is reported, not ignored");
+  const x = await call("optimize_xi", { speedWeight: 0, notCountry: ["Brazil"], formations: ["4-3-3"] });
+  assert.ok(x.best.slots.every((s: Any) => s.player?.country !== "Brazil"));
+});

@@ -1,14 +1,34 @@
-import { FORMATIONS, slotFit, type Fit } from "@/lib/dls/formations";
+import { FORMATIONS, positionGroup, slotFit, type Fit } from "@/lib/dls/formations";
 import type { PlayerRow } from "@/lib/dls/types";
 
 /**
- * Whole-XI optimiser. For one formation it finds the assignment of players to slots that maximises
- * the total value, where value = speedWeight * SPE + (1 - speedWeight) * OVR - fit penalty.
- * This is an exact assignment (Hungarian algorithm), so no slot is filled greedily and no player is
- * used twice. Fit penalties keep natural positions preferred over secondary and adapted ones.
+ * Whole-XI optimiser. For one formation it finds the assignment of players to slots that maximises the total
+ * value, where a player's value in a slot is
+ *
+ *   (1 - W) x OVR + sum(weight x emphasised stat) - fit penalty        (W = the weights that apply to that slot)
+ *
+ * It is an exact assignment (Hungarian algorithm, or min-cost flow when a per-club or per-country cap applies), so no
+ * slot is filled greedily and no player is used twice. Fit penalties keep natural positions preferred over secondary
+ * and adapted ones. OVR is the decimal OVR the builder itself averages, so the numbers match get_squad after applying.
  */
 
 export type MaxFit = "natural" | "secondary" | "adapted";
+export type Group = "GK" | "DEF" | "MID" | "ATT";
+export type EmphasisStat = "spe" | "acc" | "sta" | "str" | "con" | "pas" | "sho" | "tac" | "gkr" | "gkh" | "height";
+/** Pull the XI towards a stat. `groups` limits it to some lines, e.g. height for defenders only. */
+export type Emphasis = { stat: EmphasisStat; weight: number; groups?: Group[] };
+export type Objective = { emphasis: Emphasis[] };
+
+export type Constraints = {
+  /** At most this many players from one club (cards with no club are not counted against any club). */
+  maxPerTeam?: number;
+  /** At most this many players of one nationality. */
+  maxPerCountry?: number;
+  /** Card ids that must start if any legal slot exists for them. */
+  lock?: Set<number>;
+  /** Card ids that may not be used. */
+  exclude?: Set<number>;
+};
 
 const PENALTY: Record<Exclude<Fit, "out">, number> = { natural: 0, secondary: 2, adapted: 5 };
 const ALLOWED: Record<MaxFit, Fit[]> = { natural: ["natural"], secondary: ["natural", "secondary"], adapted: ["natural", "secondary", "adapted"] };
@@ -16,27 +36,50 @@ const ALLOWED: Record<MaxFit, Fit[]> = { natural: ["natural"], secondary: ["natu
 const FORBID = 1e6;
 /** Score deducted for an empty slot, so a formation that can be filled always beats one that cannot. */
 const UNFILLED = 200;
+/** Added to a locked player's value so the solver seats him whenever a legal slot exists. */
+const LOCK_BONUS = 500;
 
 export type SlotResult = { slot: number; role: string; player: PlayerRow | null; fit: Fit | null; value: number | null };
 
 export type Solved = {
   formation: string;
+  /** The speed share of the objective (0 when speed is not emphasised). Kept for the callers that only know speed. */
   speedWeight: number;
   slots: SlotResult[];
   bench: PlayerRow[];
   /** Total objective, including the empty-slot penalty. Compare formations on this. */
   score: number;
   unfilled: number;
+  /** Mean of the decimal OVR of the XI, the same figure the builder shows as the squad overall. */
   avgOvr: number | null;
   avgSpe: number | null;
+  /** Locked cards that no legal slot could take in this formation. */
+  lockedUnplaced: number[];
 };
 
 /** SPE on the same 0-100 scale as OVR. The stored stat is ten times the displayed value. */
 export const speOf = (p: PlayerRow) => (p.stats?.spe ?? 0) / 10;
+/** The decimal OVR the builder averages, falling back to the card OVR. */
+export const ovrOf = (p: PlayerRow) => Number(p.ovr_exact ?? p.final_ovr);
+const statScore = (p: PlayerRow, stat: EmphasisStat) => {
+  if (stat === "height") return Math.min(100, Math.max(0, ((p.height ?? 175) - 160) * 2.5));
+  return ((p.stats as Record<string, number | undefined>)?.[stat] ?? 0) / 10;
+};
 
-export function valueOf(p: PlayerRow, fit: Fit, speedWeight: number): number {
+const toObjective = (o: number | Objective): Objective => (typeof o === "number" ? { emphasis: o > 0 ? [{ stat: "spe", weight: o }] : [] } : o);
+
+/** Player value in a slot of line `group`, before the fit penalty. */
+export function baseValue(p: PlayerRow, obj: Objective, group?: Group): number {
+  const used = obj.emphasis.filter((e) => e.weight > 0 && (!group || !e.groups?.length || e.groups.includes(group)));
+  const total = Math.min(1, used.reduce((s, e) => s + e.weight, 0));
+  if (!used.length) return ovrOf(p);
+  const norm = total / used.reduce((s, e) => s + e.weight, 0);
+  return (1 - total) * ovrOf(p) + used.reduce((s, e) => s + e.weight * norm * statScore(p, e.stat), 0);
+}
+
+export function valueOf(p: PlayerRow, fit: Fit, speedWeightOrObj: number | Objective, group?: Group): number {
   const penalty = fit === "out" ? Infinity : PENALTY[fit];
-  return speedWeight * speOf(p) + (1 - speedWeight) * p.final_ovr - penalty;
+  return baseValue(p, toObjective(speedWeightOrObj), group) - penalty;
 }
 
 /** Hungarian algorithm (minimum cost). Returns, for each row, the column it is assigned to. Rows must not outnumber columns. */
@@ -89,34 +132,140 @@ export function assign(cost: number[][]): number[] {
   return ans;
 }
 
-/** One card per real person: the same player can exist as several cards. Keeps the card that scores best for this objective. */
-export function dedupeByPerson(pool: PlayerRow[], speedWeight: number): PlayerRow[] {
+/**
+ * Minimum-cost assignment of rows to columns where columns belong to groups and a group may take at most `cap` rows
+ * (min-cost flow, successive shortest paths). A cost of FORBID or more means "not allowed"; a row that has nothing
+ * legal is left unassigned (-1). Ungrouped columns (group null) are uncapped.
+ */
+export function assignCapped(cost: number[][], group: (string | null)[], cap: number): number[] {
+  const n = cost.length;
+  const m = group.length;
+  const gid = new Map<string, number>();
+  for (const g of group) if (g != null && !gid.has(g)) gid.set(g, gid.size);
+  const S = 0;
+  const slotNode = (i: number) => 1 + i;
+  const playerNode = (j: number) => 1 + n + j;
+  const groupNode = (g: number) => 1 + n + m + g;
+  const T = 1 + n + m + gid.size;
+  type Edge = { to: number; cap: number; cost: number };
+  const edges: Edge[] = [];
+  const adj: number[][] = Array.from({ length: T + 1 }, () => []);
+  const add = (a: number, b: number, c: number, w: number) => {
+    adj[a].push(edges.length);
+    edges.push({ to: b, cap: c, cost: w });
+    adj[b].push(edges.length);
+    edges.push({ to: a, cap: 0, cost: -w });
+    return edges.length - 2;
+  };
+  const slotEdges: { j: number; e: number }[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    add(S, slotNode(i), 1, 0);
+    add(slotNode(i), T, 1, UNFILLED); // leaving a slot empty is allowed, at a price
+    for (let j = 0; j < m; j++) if (cost[i][j] < FORBID / 2) slotEdges[i].push({ j, e: add(slotNode(i), playerNode(j), 1, cost[i][j]) });
+  }
+  for (let j = 0; j < m; j++) {
+    const g = group[j];
+    if (g == null) add(playerNode(j), T, 1, 0);
+    else add(playerNode(j), groupNode(gid.get(g)!), 1, 0);
+  }
+  for (let g = 0; g < gid.size; g++) add(groupNode(g), T, cap, 0);
+  for (let f = 0; f < n; f++) {
+    const dist = new Array<number>(T + 1).fill(Infinity);
+    const inQ = new Array<boolean>(T + 1).fill(false);
+    const prev = new Array<number>(T + 1).fill(-1);
+    dist[S] = 0;
+    const q = [S];
+    while (q.length) {
+      const a = q.shift()!;
+      inQ[a] = false;
+      for (const id of adj[a]) {
+        const e = edges[id];
+        if (e.cap > 0 && dist[a] + e.cost < dist[e.to] - 1e-9) {
+          dist[e.to] = dist[a] + e.cost;
+          prev[e.to] = id;
+          if (!inQ[e.to]) {
+            inQ[e.to] = true;
+            q.push(e.to);
+          }
+        }
+      }
+    }
+    if (dist[T] === Infinity) break;
+    for (let v = T; v !== S; v = edges[prev[v] ^ 1].to) {
+      edges[prev[v]].cap -= 1;
+      edges[prev[v] ^ 1].cap += 1;
+    }
+  }
+  return slotEdges.map((list) => list.find(({ e }) => edges[e].cap === 0)?.j ?? -1);
+}
+
+/** One card per real person: the same player can exist as several cards. Keeps the card that scores best (a locked card always wins). */
+export function dedupeByPerson(pool: PlayerRow[], obj: number | Objective, lock?: Set<number>): PlayerRow[] {
+  const o = toObjective(obj);
   const best = new Map<string, PlayerRow>();
   for (const p of pool) {
     const key = p.display_name.toLowerCase();
     const cur = best.get(key);
-    if (!cur || speedWeight * speOf(p) + (1 - speedWeight) * p.final_ovr > speedWeight * speOf(cur) + (1 - speedWeight) * cur.final_ovr) best.set(key, p);
+    if (!cur) best.set(key, p);
+    else if (lock?.has(cur.id)) continue;
+    else if (lock?.has(p.id) || baseValue(p, o) > baseValue(cur, o)) best.set(key, p);
   }
   return [...best.values()];
 }
 
-export function solveFormation(formation: string, pool: PlayerRow[], speedWeight: number, maxFit: MaxFit, benchSize = 7): Solved {
+const groupOfRole = (role: string): Group => positionGroup(role);
+
+export function solveFormation(formation: string, pool: PlayerRow[], objective: number | Objective, maxFit: MaxFit, benchSize = 7, cons: Constraints = {}): Solved {
   const roles = FORMATIONS[formation];
   if (!roles) throw new Error(`Unknown formation ${formation}`);
-  const players = dedupeByPerson(pool, speedWeight);
+  const obj = toObjective(objective);
+  const lock = cons.lock ?? new Set<number>();
+  const players = dedupeByPerson(pool, obj, lock).filter((p) => !cons.exclude?.has(p.id));
   const allowed = new Set(ALLOWED[maxFit]);
-  // Pad with dummy columns so the matrix is never wider than tall for the solver (rows = slots).
-  const cols = Math.max(players.length, roles.length);
   const cost: number[][] = roles.map((r) =>
-    Array.from({ length: cols }, (_, j) => {
+    Array.from({ length: Math.max(players.length, roles.length) }, (_, j) => {
       const p = players[j];
       if (!p) return FORBID;
       const fit = slotFit(r.role, p.pos, p.sec_pos);
-      if (fit === "out" || !allowed.has(fit)) return FORBID;
-      return -valueOf(p, fit, speedWeight);
+      // A card the user asked for may be seated by any legal fit, even when the rest of the XI must be natural.
+      if (fit === "out" || (!allowed.has(fit) && !lock.has(p.id))) return FORBID;
+      return -(valueOf(p, fit, obj, groupOfRole(r.role)) + (lock.has(p.id) ? LOCK_BONUS : 0));
     }),
   );
-  const ans = assign(cost);
+  const cols = cost[0].length;
+  const capped = cons.maxPerTeam != null || cons.maxPerCountry != null;
+  let ans: number[];
+  if (capped) {
+    // One exact flow handles the tighter of the two caps; the other is enforced on the result below.
+    const byTeam = cons.maxPerTeam != null && (cons.maxPerCountry == null || cons.maxPerTeam <= cons.maxPerCountry);
+    const cap = byTeam ? cons.maxPerTeam! : cons.maxPerCountry!;
+    const group = Array.from({ length: cols }, (_, j) => {
+      const p = players[j];
+      if (!p) return null;
+      // "Free Agent" is a label for cards with no club, not a club, so those cards are not capped together.
+      return byTeam ? (p.team_name && p.team_name !== "Free Agent" ? p.team_name : null) : p.country;
+    });
+    ans = assignCapped(cost, group, cap);
+    // Second dimension (rare: both caps given): drop the weakest offenders until the other cap holds, then refill.
+    const other = byTeam ? cons.maxPerCountry : cons.maxPerTeam;
+    if (other != null) {
+      const key = (p: PlayerRow) => (byTeam ? p.country : p.team_name && p.team_name !== "Free Agent" ? p.team_name : null);
+      for (let guard = 0; guard < 40; guard++) {
+        const counts = new Map<string, number[]>();
+        ans.forEach((j, i) => {
+          const p = j >= 0 && j < players.length ? players[j] : null;
+          const k = p ? key(p) : null;
+          if (k) counts.set(k, [...(counts.get(k) ?? []), i]);
+        });
+        const over = [...counts.values()].find((rows) => rows.length > other);
+        if (!over) break;
+        const worst = over.sort((a, b) => cost[b][ans[b]] - cost[a][ans[a]])[0];
+        cost[worst][ans[worst]] = FORBID;
+        ans = assignCapped(cost, group, cap);
+      }
+    }
+  } else ans = assign(cost);
+
   const used = new Set<number>();
   let score = 0;
   let unfilled = 0;
@@ -129,37 +278,47 @@ export function solveFormation(formation: string, pool: PlayerRow[], speedWeight
       return { slot: i, role: r.role, player: null, fit: null, value: null };
     }
     const fit = slotFit(r.role, p.pos, p.sec_pos);
-    const value = valueOf(p, fit, speedWeight);
+    const value = valueOf(p, fit, obj, groupOfRole(r.role));
     used.add(p.id);
     score += value;
     return { slot: i, role: r.role, player: p, fit, value };
   });
-  // Bench: a goalkeeper first if one is left, then the best remaining by the same objective.
-  const rest = players.filter((p) => !used.has(p.id)).sort((a, b) => speedWeight * speOf(b) + (1 - speedWeight) * b.final_ovr - (speedWeight * speOf(a) + (1 - speedWeight) * a.final_ovr));
-  const bench: PlayerRow[] = [];
-  const gk = rest.find((p) => p.pos === "GK");
-  if (gk && benchSize > 0) bench.push(gk);
-  for (const p of rest) {
-    if (bench.length >= benchSize) break;
-    if (!bench.includes(p)) bench.push(p);
-  }
+  const lockedUnplaced = [...lock].filter((id) => players.some((p) => p.id === id) && !used.has(id));
+  const bench = pickBench(players.filter((p) => !used.has(p.id)), obj, benchSize);
   const filled = slots.filter((s) => s.player).map((s) => s.player as PlayerRow);
   const avg = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null);
   return {
     formation,
-    speedWeight,
+    speedWeight: obj.emphasis.filter((e) => e.stat === "spe" && !e.groups?.length).reduce((s, e) => s + e.weight, 0),
     slots,
     bench,
     score: Math.round(score * 100) / 100,
     unfilled,
-    avgOvr: avg(filled.map((p) => p.final_ovr)),
+    avgOvr: avg(filled.map(ovrOf)),
     avgSpe: avg(filled.map(speOf)),
+    lockedUnplaced,
   };
 }
 
+/** A goalkeeper first, then cover for each line (two defenders, two midfielders, one attacker) and finally the best left. */
+function pickBench(rest: PlayerRow[], obj: Objective, size: number): PlayerRow[] {
+  if (size <= 0) return [];
+  const ranked = [...rest].sort((a, b) => baseValue(b, obj) - baseValue(a, obj));
+  const bench: PlayerRow[] = [];
+  const take = (p: PlayerRow | undefined) => {
+    if (p && !bench.includes(p) && bench.length < size) bench.push(p);
+  };
+  take(ranked.find((p) => p.pos === "GK"));
+  for (const [g, n] of [["DEF", 2], ["MID", 2], ["ATT", 1]] as const) for (const p of ranked.filter((x) => positionGroup(x.pos) === g).slice(0, n)) take(p);
+  for (const p of ranked) take(p);
+  return bench;
+}
+
 /** Solves every formation in the list and ranks them by the objective. */
-export function optimizeXi(pool: PlayerRow[], formations: string[], speedWeight: number, maxFit: MaxFit, benchSize = 7): { best: Solved; ranking: Solved[] } {
-  const ranking = formations.map((f) => solveFormation(f, pool, speedWeight, maxFit, benchSize)).sort((a, b) => b.score - a.score);
+export function optimizeXi(pool: PlayerRow[], formations: string[], objective: number | Objective, maxFit: MaxFit, benchSize = 7, cons: Constraints = {}): { best: Solved; ranking: Solved[] } {
+  const lockCount = (s: Solved) => (cons.lock?.size ?? 0) - s.lockedUnplaced.length;
+  // A formation that seats more of the cards the user asked for wins first; the objective decides among equals.
+  const ranking = formations.map((f) => solveFormation(f, pool, objective, maxFit, benchSize, cons)).sort((a, b) => lockCount(b) - lockCount(a) || b.score - a.score);
   return { best: ranking[0], ranking };
 }
 

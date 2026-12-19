@@ -16,7 +16,8 @@ const expandGroups = (v: unknown) =>
   Array.isArray(v) || typeof v === "string"
     ? ([] as unknown[])
         .concat(v)
-        .flatMap((x) => (typeof x === "string" ? x.split(/\s*[,;/|]\s*|\s+/).filter(Boolean) : [x]))
+        // "[LW, RW]" and '"LW","RW"' arrive as text: drop the brackets and quotes before splitting.
+        .flatMap((x) => (typeof x === "string" ? x.replace(/[[\]"']/g, " ").split(/\s*[,;/|]\s*|\s+/).filter(Boolean) : [x]))
         .flatMap((x) => (typeof x === "string" && GROUPS[x.trim().toUpperCase()]) || [x])
     : v;
 const list = <T extends z.ZodType>(item: T) => z.union([z.array(item), item.transform((v) => [v] as z.infer<T>[])]);
@@ -43,7 +44,7 @@ const jsonish = <T extends z.ZodType>(schema: T) =>
   }, schema);
 /** Models sometimes join several names into one comma-separated string and repeat names; split and de-duplicate. */
 const names = z.preprocess((v) => {
-  const parts = ([] as unknown[]).concat(v ?? []).flatMap((x) => (typeof x === "string" ? x.split(/\s*[,;\n]\s*/) : [x])).map((x) => (typeof x === "string" ? x.trim() : x)).filter((x) => x !== "");
+  const parts = ([] as unknown[]).concat(v ?? []).flatMap((x) => (typeof x === "string" ? x.replace(/^\s*\[|\]\s*$/g, "").split(/\s*[,;\n]\s*/) : [x])).map((x) => (typeof x === "string" ? x.trim().replace(/^["']|["']$/g, "").trim() : x)).filter((x) => x !== "");
   return v === undefined ? undefined : [...new Set(parts)];
 }, z.array(z.string()));
 export const STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
@@ -57,6 +58,10 @@ export const filterFields = {
   card: names.optional().describe("Card type(s) by label or key, e.g. 'Dream Star 26', 'classic', 'normal'. Resolved against the real list."),
   team: names.optional().describe("Club or national team names as the user says them ('Real Madrid', 'man city', 'Brazil'). Resolved to stored names; check `resolved` in the result."),
   country: names.optional().describe("Player nationality, e.g. 'Brazil'. Different from `team`: a Brazilian can play for a club."),
+  notTeam: names.optional().describe("Exclude these clubs or national teams ('no Premier League' means listing every Premier League club: list_teams league 'Premier'). Resolved like team."),
+  notCountry: names.optional().describe("Exclude these nationalities ('no Brazilians' = notCountry ['Brazil'])."),
+  notCard: names.optional().describe("Exclude these card types ('no legends' = notCard ['classic'])."),
+  onePerPlayer: z.boolean().optional().describe("true = one card per real person (the best by the sort), so a player with several cards does not fill the list."),
   foot: z.enum(["Left", "Right", "Both"]).optional(),
   ovrMin: num(0, 100).optional().describe("Minimum card OVR (integer, 0-100, inclusive)."),
   ovrMax: num(0, 100).optional(),
@@ -66,6 +71,24 @@ export const filterFields = {
   ageMax: num(14, 60).optional(),
   birthYearMin: num(1950, 2015).optional().describe("Born in or after this year. Use for \"born in 1990\" (birthYearMin 1990 AND birthYearMax 1990) instead of guessing ages; you do not know the current year."),
   birthYearMax: num(1950, 2015).optional().describe("Born in or before this year."),
+  nameStarts: z.string().max(30).optional().describe("The card's DISPLAY name (as shown, e.g. 'Nico Williams') starts with this text, accent-insensitive. Use for 'name starts with A' / 'first letter B'. For first or last name only use firstStarts / lastStarts."),
+  firstStarts: z.string().max(30).optional().describe("First name starts with this. Single-name players (Rodri, Neymar) have a first name equal to the whole name."),
+  lastStarts: z.string().max(30).optional().describe("Last name starts with this."),
+  nameEnds: z.string().max(30).optional().describe("Display name ends with this ('ends in -inho', 'ending with son')."),
+  nameNot: names.optional().describe("Words the name must NOT contain (each excluded). Use for 'not named Silva'."),
+  nameLenMin: num(1, 60).optional().describe("Minimum characters in the display name (for 'short names' use nameLenMax)."),
+  nameLenMax: num(1, 60).optional(),
+  weightMin: num(30, 150).optional().describe("Kilograms."),
+  weightMax: num(30, 150).optional(),
+  jersey: num(0, 99).optional().describe("Shirt number. Only about half the cards have one."),
+  birthMonth: num(1, 12).optional().describe("Born in this calendar month (1-12). Only cards with a known birth month match."),
+  hasSecPos: z.boolean().optional().describe("true = has a second position, false = has none."),
+  maxStats: z
+    .object(Object.fromEntries(STAT_KEYS.map((k) => [k, num(0, 100).optional()])) as Record<(typeof STAT_KEYS)[number], z.ZodOptional<z.ZodCoercedNumber<unknown>>>)
+    .partial()
+    .optional()
+    .describe("Maximum value per stat (0-100): hidden gems with low speed, slow strong defenders, { spe: 60 }."),
+  mix: z.string().max(120).optional().describe("Sort by a weighted sum of stats instead of one key, 'stat:weight' comma separated, e.g. 'spe:1,acc:1' (pace), 'con:1,pas:1,sho:0.5' (playmaking). Overrides sort."),
   market: z.boolean().optional().describe("Transfer-market flag. true = only cards currently on the market (buyable), false = only cards not on it. Omit = both."),
   special: z.boolean().optional().describe("Card class. true = special cards only (any card type except 'normal': champion, dream star, classic, team of the year...), false = normal/standard cards only. Omit = both. For one specific special card type use `card` instead."),
   retired: z.boolean().optional().describe("Retired/removed cards are hidden by default. Pass true to include them ALONGSIDE current players."),
@@ -90,12 +113,87 @@ export type FilterInput = Pick<SearchPlayersInput, keyof typeof filterFields>;
 
 export const formationName = z.string().describe(`One of: ${FORMATION_NAMES.join(", ")}.`);
 
+const emphasisStat = z.enum(["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh", "height"]);
+const optimizeFields = {
+  ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
+  speedWeight: num(0, 1).optional().describe("How much speed counts against OVR. 1 = fastest, 0 = highest OVR, 0.5 = balanced. If the request names speed AND OVR (fastest and max OVR, quick but strong), use 0.5. Use 1 only when OVR is not mentioned; use 0 only when speed is not mentioned."),
+  emphasis: z
+    .array(
+      z.object({
+        stat: emphasisStat.describe("Stat to favour. height favours tall players."),
+        weight: num(0, 1).describe("Share of the objective, 0-1 (the rest stays OVR)."),
+        groups: z.array(z.enum(["GK", "DEF", "MID", "ATT"])).optional().describe("Only for these lines, e.g. ['DEF'] for tall defenders."),
+      }),
+    )
+    .max(4)
+    .optional()
+    .describe("Other goals beyond speed: strong defence (str, DEF), tall XI (height), creative midfield (pas+con, MID), clinical attack (sho, ATT). Combine freely."),
+  maxFit: z.enum(["natural", "secondary", "adapted"]).optional().describe("Default adapted (natural, second and close-neighbour positions). natural = only listed positions, secondary = also a listed second position."),
+  formations: z.array(formationName).optional().describe("Formations to try. Default: every formation in the game."),
+  benchSize: num(0, 8).optional(),
+  maxPerTeam: z.coerce.number().int().min(1).max(11).optional().describe("At most this many players from one club (1 = every player from a different club). Cards with no club do not count as one club."),
+  maxPerCountry: z.coerce.number().int().min(1).max(11).optional().describe("At most this many players of one nationality (1 = a different country for every player)."),
+  mustInclude: names.optional().describe("Player names that must start if any slot allows it (found by name in the database)."),
+  exclude: names.optional().describe("Player names that must not be used."),
+  keepCurrent: z.boolean().optional().describe("true = keep every player already in the user's XI and only optimise the rest."),
+};
+
 export const serverToolInputs = {
   getPlayers: z.object({ ids: jsonish(z.array(z.coerce.number().int().positive()).min(1).max(10)) }),
   webSearch: z.object({
     query: z.string().min(3).max(300).describe("A public football / Dream League Soccer question or topic to look up on the web. Never include the user's personal details."),
     numResults: z.coerce.number().int().min(1).max(8).optional().describe("Default 4."),
     recentDays: z.coerce.number().int().min(1).max(3650).optional().describe("Only pages published in the last N days (for news, new cards, updates)."),
+    domains: z.array(z.string().max(60)).max(5).optional().describe("Only these sites, e.g. ['wikipedia.org','transfermarkt.com','planetfootball.com']."),
+  }),
+  webRead: z.object({
+    url: z.string().url().max(500).describe("A public page URL, normally one returned by web_search."),
+    focus: names.optional().describe("Only keep passages mentioning these words (e.g. ['bald','shaved head']). Strongly recommended for long pages."),
+  }),
+  analyzePlayers: z.object({
+    ...filterFields,
+    groupBy: z.enum(["pos", "secPos", "team", "country", "card", "foot", "birthYear", "ovr"]).describe("What to group the matching cards by."),
+    stat: z.enum(STAT_KEYS).optional().describe("Also average this stat (0-100) per group."),
+    orderBy: z.enum(["n", "avgOvr", "maxOvr", "avgStat", "key"]).optional().describe("Default n (group size)."),
+    dir: z.enum(["asc", "desc"]).optional(),
+    minCount: z.coerce.number().int().min(1).max(500).optional().describe("Hide groups smaller than this (for averages that need a sample)."),
+    limit: z.coerce.number().int().min(1).max(60).optional(),
+  }),
+  playerHistory: z.object({
+    id: z.coerce.number().int().positive().optional(),
+    name: z.string().max(60).optional().describe("Name to look up when you do not have an id."),
+  }),
+  similarPlayers: z.object({
+    id: z.coerce.number().int().positive().optional(),
+    name: z.string().max(60).optional(),
+  }),
+  versionMovers: z.object({
+    version: z.string().max(12).optional().describe("Version key like v052026. Default: the newest game version."),
+    direction: z.enum(["up", "down", "new"]).optional().describe("up = biggest OVR gains (default), down = biggest drops, new = cards new in that version."),
+    pos: z.preprocess(expandGroups, list(position)).optional(),
+    limit: z.coerce.number().int().min(1).max(25).optional(),
+  }),
+  whatIf: z.object({
+    strategies: z
+      .array(
+        z.object({
+          label: z.string().max(40).describe("Short name for this option, e.g. 'no club limit' or 'max 2 per club'."),
+          ...optimizeFields,
+        }),
+      )
+      .min(2)
+      .max(5)
+      .describe("2-5 alternative plans to solve side by side. Each takes the same inputs as optimize_xi."),
+  }),
+  planTask: z.object({
+    goal: z.string().max(240).describe("What the user wants, in one sentence."),
+    intent: z.enum(["build_xi", "improve_squad", "find_players", "compare", "formation_advice", "explain", "research", "mixed"]).describe("The kind of job."),
+    steps: z
+      .array(z.object({ do: z.string().max(160).describe("One action, naming the tool."), tool: z.string().max(40).optional(), why: z.string().max(140).optional() }))
+      .min(1)
+      .max(10),
+    constraints: z.array(z.string().max(120)).max(10).optional().describe("Every limit the user gave (club, country, age, market, formation, speed vs OVR)."),
+    risks: z.array(z.string().max(120)).max(6).optional().describe("What could go wrong or be impossible, and the fallback."),
   }),
   findPlayers: z.object({
     names: names.pipe(z.array(z.string().min(2).max(60)).min(1).max(30)).describe("Player names as the user typed them, up to 30 (e.g. ['Messi','Mbappe','Dani Alves']). Accent-insensitive substring match on the name, so give a surname or full name; a misspelling returns not found, then retry that one with a shorter fragment."),
@@ -124,13 +222,7 @@ export const serverToolInputs = {
     ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
   }),
   getSquad: z.object({}),
-  optimizeXi: z.object({
-    ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
-    speedWeight: num(0, 1).optional().describe("How much speed counts against OVR. 1 = fastest, 0 = highest OVR, 0.5 = balanced. If the request names speed AND OVR (fastest and max OVR, quick but strong), use 0.5. Use 1 only when OVR is not mentioned; use 0 only when speed is not mentioned."),
-    maxFit: z.enum(["natural", "secondary", "adapted"]).optional().describe("Default adapted (natural, second and close-neighbour positions). natural = only listed positions, secondary = also a listed second position."),
-    formations: z.array(formationName).optional().describe("Formations to try. Default: every formation in the game."),
-    benchSize: num(0, 8).optional(),
-  }),
+  optimizeXi: z.object(optimizeFields),
   planLineup: z.object({
     formation: formationName.optional().describe("Default: the formation currently in the builder."),
     ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
@@ -156,9 +248,40 @@ export const serverToolInputs = {
   }),
 };
 
+/**
+ * Models copying an apply object sometimes glue the bench into the slots string: slots: "[{...}],{\"bench\": [1,2], \"replace\": true}".
+ * Split that back into its parts instead of failing the call.
+ */
+function repairApplyLineup(v: unknown): unknown {
+  if (!v || typeof v !== "object" || typeof (v as { slots?: unknown }).slots !== "string") return v;
+  const input = v as Record<string, unknown>;
+  const str = (input.slots as string).trim();
+  if (!str.startsWith("[")) return v;
+  let depth = 0;
+  let inStr = false;
+  let end = -1;
+  for (let i = 0; i < str.length && end < 0; i++) {
+    const c = str[i];
+    if (inStr) {
+      if (c === "\\") i++;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === "[") depth++;
+    else if (c === "]" && --depth === 0) end = i;
+  }
+  if (end < 0 || end === str.length - 1) return v;
+  const rest = str.slice(end + 1);
+  const out: Record<string, unknown> = { ...input, slots: str.slice(0, end + 1) };
+  const bench = rest.match(/"bench"\s*:\s*(\[[^\]]*\])/);
+  if (bench && input.bench === undefined) out.bench = bench[1];
+  const replace = rest.match(/"replace"\s*:\s*(true|false)/);
+  if (replace && input.replace === undefined) out.replace = replace[1] === "true";
+  return out;
+}
+
 /** Builder-side tools. They have no server `execute`; the browser runs them against the live builder. */
 export const clientToolInputs = {
-  applyLineup: z.object({
+  applyLineup: z.preprocess(repairApplyLineup, z.object({
     formation: formationName.optional().describe("Switch to this formation first (keeps players where possible)."),
     name: z.string().max(48).optional().describe("Squad name."),
     slots: jsonish(z.array(z.object({ slot: z.coerce.number().int().min(0).max(10), playerId: z.coerce.number().int().positive() })).max(11))
@@ -166,7 +289,7 @@ export const clientToolInputs = {
       .describe("Players to place on the pitch by slot index (0 = GK). Use slot indexes from the formation, not roles."),
     bench: jsonish(z.array(z.coerce.number().int().positive()).transform((a) => [...new Set(a)].slice(0, 8))).optional().describe("Player ids for the bench, in order."),
     replace: z.boolean().optional().describe("true = start from an empty squad first. Default false: merge into the current squad."),
-  }),
+  })),
   buildSquad: serverToolInputs.planLineup,
   setFormation: z.object({
     formation: z.string().describe(`One of: ${FORMATION_NAMES.join(", ")}, or "auto" to pick whichever formation best fits the players already in the squad.`),

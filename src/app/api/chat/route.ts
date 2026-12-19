@@ -5,7 +5,9 @@ import { trimToolResults } from "@/lib/chat/context";
 import { STEER_READONLY_MARK, hiddenUserText } from "@/lib/chat/history";
 import { FREEROUTER_MODEL, chatConfigured, getChatModel } from "@/lib/chat/model";
 import { squadSnapshotSchema } from "@/lib/chat/schemas";
-import { clientToolDefs, createServerTools, hydrateSquad, type ToolContext } from "@/lib/chat/server-tools";
+import { clientToolDefs, createServerTools, hydrateSquad, newToolContext, type ToolContext } from "@/lib/chat/server-tools";
+import { isChurning, planProgress, playbookHint, withHint } from "@/lib/chat/playbooks";
+import { EDIT_TOOLS, MAX_SOLVES, MAX_WEB_PER_REQUEST, SOLVE_TOOLS, isReadOnlyAsk, webCallsThisTurn, xiPhase } from "@/lib/chat/gates";
 import { namesSpeedAndOvr } from "@/lib/chat/optimize";
 import { clientFingerprint, limit } from "@/lib/server/ratelimit";
 
@@ -37,7 +39,7 @@ export async function POST(req: Request) {
 
   const squadState = await hydrateSquad(parsed.data.squad).catch(() => null);
 
-  const toolCtx: ToolContext = { squad: squadState };
+  const toolCtx: ToolContext = newToolContext(squadState);
   const serverTools = createServerTools(toolCtx);
   const tools = { ...serverTools, ...clientToolDefs };
 
@@ -70,14 +72,20 @@ export async function POST(req: Request) {
   if (toolPartsThisTurn > MAX_TOOL_PARTS_PER_TURN) return json("That took more steps than I allow for one request. Try a narrower ask.", 422, "step_limit");
 
   const startedAt = Date.now();
+  const playbook = steerReadonly ? null : playbookHint(typed);
+  // A pure lookup never edits the squad or asks a question: take those tools away rather than hoping the model holds back.
+  const readOnly = !steerReadonly && isReadOnlyAsk(typed);
   const agent = new ToolLoopAgent({
     model: await getChatModel(),
     instructions: INSTRUCTIONS,
     // Context optimisation inside the tool loop: old, bulky tool results shrink; the newest stay whole.
     prepareStep: ({ messages, stepNumber }) => {
-      const trimmed = trimToolResults(messages);
-      // Loop guard: after repeated identical calls, or near the step budget, make the model answer instead of calling more tools.
-      const wrapUp = steerReadonly || isRepeating(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2 || Date.now() - startedAt > SOFT_DEADLINE_MS;
+      // Steering for this request only: the playbook for the kind of ask, and what is left of the plan the model wrote.
+      const hint = [playbook, planProgress(messages)].filter(Boolean).join("\n") || null;
+      const base = trimToolResults(messages);
+      const trimmed = hint ? withHint(base ?? messages, hint) : base;
+      // Loop guard: after repeated identical calls, a run that only churns, or near the step budget, make the model answer instead of calling more tools.
+      const wrapUp = steerReadonly || isRepeating(messages) || isChurning(messages) || stepNumber >= MAX_STEPS_PER_REQUEST - 2 || Date.now() - startedAt > SOFT_DEADLINE_MS;
       // Once a build landed this turn, searching again only burns steps: leave edit tools, questions and the summary.
       const built = builtThisTurn(messages);
       // ask_user once per request: after the answer, the model acts on it instead of asking again.
@@ -88,15 +96,20 @@ export async function POST(req: Request) {
       if (stepNumber === 0 && lastIsUser(messages) && isRememberMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       // A whole-XI plan from optimize_xi is final: apply it once, then only report. No second search or build for the same XI.
       const xi = xiPhase(messages);
+      // Tools withheld for the whole request: edits on a pure lookup, and the web once its budget is spent.
+      const without = new Set<string>([...(readOnly ? EDIT_TOOLS : []), ...(webCallsThisTurn(messages) >= MAX_WEB_PER_REQUEST ? ["web_search", "web_read"] : [])]);
+      const pick = (names: string[]) => names.filter((n) => !without.has(n)) as never;
       return {
         ...(trimmed ? { messages: trimmed } : {}),
-        ...(wrapUp || xi === "applied"
+        ...(wrapUp || xi.phase === "applied"
           ? { toolChoice: "none" as const }
-          : xi === "optimized"
-            ? { activeTools: ["apply_lineup"] as never }
+          : xi.phase === "optimized"
+            ? { activeTools: pick(xi.solves >= MAX_SOLVES ? ["apply_lineup"] : ["apply_lineup", ...SOLVE_TOOLS]) }
           : built || asked
-            ? { activeTools: (built ? POST_BUILD_TOOLS : Object.keys(tools)).filter((n) => !(asked && n === "ask_user")) as never }
-            : {}),
+            ? { activeTools: pick((built ? POST_BUILD_TOOLS : Object.keys(tools)).filter((n) => !(asked && n === "ask_user"))) }
+            : without.size
+              ? { activeTools: pick(Object.keys(tools)) }
+              : {}),
       };
     },
     tools,
@@ -146,7 +159,7 @@ function isSatisfiedMessage(t: string) {
   return /^\W*(perfect|great|awesome|excellent|brilliant|thanks|thank you|cheers|looks good|all good|that'?s (all|great|perfect)|i'?m (happy|satisfied|done)|i am (happy|satisfied|done)|happy with|done)\b/i.test(x);
 }
 
-const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "search_players", "find_players", "get_players", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot", "swap_slot", "undo_change"];
+const POST_BUILD_TOOLS = ["build_squad", "rank_formations", "get_squad", "get_formation", "web_search", "web_read", "search_players", "find_players", "get_players", "similar_players", "analyze_players", "player_history", "apply_lineup", "set_formation", "remove_players", "rename_squad", "show_in_picker", "ask_user", "update_mission", "suggest_for_slot", "swap_slot", "undo_change"];
 
 /** True when build_squad or autofill_squad succeeded since the user's last message. */
 function builtThisTurn(messages: ModelMessage[]) {
@@ -157,15 +170,6 @@ function builtThisTurn(messages: ModelMessage[]) {
       Array.isArray(m.content) &&
       m.content.some((p) => p.type === "tool-result" && ["build_squad", "autofill_squad"].includes(p.toolName) && JSON.stringify(p.output).includes('"ok":true')),
   );
-}
-
-/** Where the whole-XI plan stands this turn: optimize_xi succeeded, then apply_lineup applied it. */
-function xiPhase(messages: ModelMessage[]): "optimized" | "applied" | null {
-  const lastUser = messages.map((m) => m.role).lastIndexOf("user");
-  const results = messages.slice(lastUser + 1).flatMap((m) => (m.role === "tool" && Array.isArray(m.content) ? m.content.filter((p) => p.type === "tool-result") : []));
-  const i = results.findIndex((p) => p.toolName === "optimize_xi" && JSON.stringify(p.output).includes('"apply":{'));
-  if (i < 0) return null;
-  return results.slice(i + 1).some((p) => p.toolName === "apply_lineup" && JSON.stringify(p.output).includes('"ok":true')) ? "applied" : "optimized";
 }
 
 /** True when the last three tool calls were the same tool with the same input. */

@@ -10,13 +10,19 @@ export const LIST_COLUMNS = `id::int as id, display_name, name, fname, lname, po
   dynamic_level, has_photo, retired`;
 
 const SORT_SQL: Record<string, string> = {
-  ovr: "ovr_exact", total: "total_stat", name: "display_name", age: "birth_year", height: "height", newest: "id",
+  ovr: "ovr_exact", total: "total_stat", name: "display_name", age: "birth_year", height: "height", weight: "weight", newest: "id",
   spe: "spe", acc: "acc", sta: "sta", str: "str", con: "con", pas: "pas", sho: "sho", tac: "tac", gkr: "gkr", gkh: "gkh",
 };
 
 export const asciiFold = (s: string) =>
   s.replace(/[øØ]/g, "o").replace(/[æÆ]/g, "ae").replace(/ß/g, "ss").replace(/[đĐ]/g, "d").replace(/[łŁ]/g, "l")
     .normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+
+/** Escapes LIKE wildcards so a typed "_" or "%" is matched literally. */
+const likeEscape = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
+/** SQL for "this text, lower-cased and accent-folded" so a typed "A" matches "Álvaro" and "Ø" matches "Ødegaard". */
+const fold = (col: string) => `lower(unaccent(${col}))`;
+const ALL_STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
 
 function buildWhere(f: PlayerFilters) {
   const where: string[] = ["not hidden"];
@@ -40,6 +46,10 @@ function buildWhere(f: PlayerFilters) {
   if (f.card.length) where.push(`card_type = any(${p(f.card)})`);
   if (f.team.length) where.push(`team_name = any(${p(f.team)})`);
   if (f.country.length) where.push(`country = any(${p(f.country)})`);
+  // Exclusions. A card with no club or country is not "in" an excluded one, so nulls are kept.
+  if (f.notCard?.length) where.push(`card_type <> all(${p(f.notCard)})`);
+  if (f.notTeam?.length) where.push(`coalesce(team_name, '') <> all(${p(f.notTeam)})`);
+  if (f.notCountry?.length) where.push(`coalesce(country, '') <> all(${p(f.notCountry)})`);
   if (f.foot) where.push(`foot = ${p(f.foot)}`);
   if (f.ovrMin != null) where.push(`final_ovr >= ${p(f.ovrMin)}`);
   if (f.ovrMax != null) where.push(`final_ovr <= ${p(f.ovrMax)}`);
@@ -55,12 +65,38 @@ function buildWhere(f: PlayerFilters) {
   else if (f.retired === false || f.retired === undefined) where.push("not retired");
   if (f.special === true) where.push("card_type <> 'normal'");
   if (f.special === false) where.push("card_type = 'normal'");
-  for (const s of ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const) {
+  for (const s of ALL_STAT_KEYS) {
     const v = f[`min_${s}`];
     if (v != null) where.push(`${s} >= ${p(v * 10)}`);
+    const hi = f[`max_${s}`];
+    if (hi != null) where.push(`${s} <= ${p(hi * 10 + 9)}`);
   }
+  if (f.weightMin != null) where.push(`weight >= ${p(f.weightMin)}`);
+  if (f.weightMax != null) where.push(`weight <= ${p(f.weightMax)}`);
+  if (f.jersey != null) where.push(`jersey_number = ${p(f.jersey)}`);
+  if (f.birthMonth != null) where.push(`birth_month = ${p(f.birthMonth)}`);
+  if (f.hasSecPos !== undefined) where.push(f.hasSecPos ? "sec_pos is not null" : "sec_pos is null");
+  // Name shape. The folded display name is what the user sees on the card; first and last name are the stored parts.
+  const nameLike = (col: string, pattern: (t: string) => string, raw: string | undefined) => {
+    const t = raw ? likeEscape(asciiFold(raw)) : "";
+    if (t) where.push(`${fold(col)} like ${p(pattern(t))} escape '\\'`);
+  };
+  nameLike("display_name", (t) => `${t}%`, f.nameStarts);
+  nameLike("display_name", (t) => `%${t}`, f.nameEnds);
+  nameLike("fname", (t) => `${t}%`, f.firstStarts);
+  nameLike("lname", (t) => `${t}%`, f.lastStarts);
+  for (const w of f.nameNot ?? []) {
+    const t = likeEscape(asciiFold(w));
+    if (t) where.push(`search_text not like ${p(`%${t}%`)} escape '\\'`);
+  }
+  if (f.nameLenMin != null) where.push(`char_length(display_name) >= ${p(f.nameLenMin)}`);
+  if (f.nameLenMax != null) where.push(`char_length(display_name) <= ${p(f.nameLenMax)}`);
   return { where: where.join(" and "), params };
 }
+
+/** Keeps one card per real person: the one that ranks first under `orderSql`. The inner query reuses the same parameters. */
+const onePerPerson = (where: string, orderSql: string) =>
+  `${where} and id in (select distinct on (lower(display_name)) id from players where ${where} order by lower(display_name), ${orderSql}, id)`;
 
 export type PlayerPage = { items: PlayerRow[]; total: number; page: number; limit: number };
 
@@ -69,17 +105,21 @@ export async function searchPlayers(f: PlayerFilters): Promise<PlayerPage> {
   const limit = f.limit ?? 50;
   return cached(`players:${filtersKey({ ...f, page, limit })}`, 3600, async () => {
     const { where, params } = buildWhere(f);
-    const col = SORT_SQL[f.sort ?? "ovr"] ?? "ovr_exact";
-    const dir = f.dir ?? (f.sort === "name" || f.sort === "age" ? "asc" : "desc");
+    // A weighted stat mix ("spe:1,acc:1") overrides the plain sort. Only whitelisted stat columns and numbers reach the SQL.
+    const mixSql = f.mix ? f.mix.split(",").map((x) => x.split(":")).filter(([k]) => (ALL_STAT_KEYS as readonly string[]).includes(k)).map(([k, w]) => `coalesce(${k}, 0) * ${Number(w)}`).join(" + ") : null;
+    const col = mixSql ? `(${mixSql})` : SORT_SQL[f.sort ?? "ovr"] ?? "ovr_exact";
+    const sortKey = mixSql ? "mix" : f.sort;
+    const dir = f.dir ?? (sortKey === "name" || sortKey === "age" ? "asc" : "desc");
     // "age asc" means youngest first, i.e. birth_year desc.
-    const sqlDir = f.sort === "age" ? (dir === "asc" ? "desc" : "asc") : dir;
+    const sqlDir = sortKey === "age" ? (dir === "asc" ? "desc" : "asc") : dir;
     const order = `${col} ${sqlDir} nulls last, final_ovr desc, total_stat desc nulls last, id`;
+    const w = f.onePerPlayer ? onePerPerson(where, `${col} ${sqlDir} nulls last, final_ovr desc`) : where;
     const [rows, count] = await Promise.all([
       query<PlayerRow>(
-        `select ${LIST_COLUMNS} from players where ${where} order by ${order} limit ${limit} offset ${(page - 1) * limit}`,
+        `select ${LIST_COLUMNS} from players where ${w} order by ${order} limit ${limit} offset ${(page - 1) * limit}`,
         params,
       ),
-      query<{ n: number }>(`select count(*)::int as n from players where ${where}`, params),
+      query<{ n: number }>(`select count(*)::int as n from players where ${w}`, params),
     ]);
     return { items: rows, total: count[0]?.n ?? 0, page, limit };
   });
@@ -220,3 +260,88 @@ export async function getTopByGroup(n = 5): Promise<{ group: string; pos: string
     "shared",
   );
 }
+
+// ---- analytics and bulk reads for the chat assistant ---------------------------------------------------------------
+
+export type GroupKey = "pos" | "secPos" | "team" | "country" | "card" | "foot" | "birthYear" | "ovr";
+const GROUP_SQL: Record<GroupKey, string> = {
+  pos: "pos", secPos: "sec_pos", team: "team_name", country: "country", card: "card_type", foot: "foot", birthYear: "birth_year", ovr: "final_ovr",
+};
+export type GroupRow = { key: string | number | null; n: number; avgOvr: number | null; maxOvr: number | null; avgStat: number | null; bestName: string | null };
+
+/** Group the players matching `f` and summarise each group: count, average and top OVR, optional average of one stat, best card. */
+export async function aggregatePlayers(f: PlayerFilters, by: GroupKey, opts: { stat?: (typeof ALL_STAT_KEYS)[number]; limit?: number; minCount?: number; order?: "n" | "avgOvr" | "maxOvr" | "avgStat" | "key"; dir?: "asc" | "desc" } = {}) {
+  const built = buildWhere(f);
+  const params = built.params;
+  const where = f.onePerPlayer ? onePerPerson(built.where, "ovr_exact desc nulls last") : built.where;
+  const col = GROUP_SQL[by];
+  const stat = opts.stat && (ALL_STAT_KEYS as readonly string[]).includes(opts.stat) ? opts.stat : null;
+  const order = { n: "n", avgOvr: "avg_ovr", maxOvr: "max_ovr", avgStat: stat ? "avg_stat" : "n", key: "key" }[opts.order ?? "n"];
+  const limit = Math.min(Math.max(opts.limit ?? 15, 1), 60);
+  const having = opts.minCount && opts.minCount > 1 ? `having count(*) >= ${Math.floor(opts.minCount)}` : "";
+  const rows = await query<{ key: string | number | null; n: number; avg_ovr: string | null; max_ovr: number | null; avg_stat: string | null; best: string | null }>(
+    `select ${col} as key, count(*)::int as n, round(avg(ovr_exact)::numeric, 2) as avg_ovr, max(final_ovr)::int as max_ovr,
+            ${stat ? `round((avg(${stat}) / 10)::numeric, 1)` : "null"} as avg_stat,
+            (array_agg(display_name order by ovr_exact desc nulls last))[1] as best
+     from players where ${where} group by ${col} ${having}
+     order by ${order} ${opts.dir === "asc" ? "asc" : "desc"} nulls last, n desc limit ${limit}`,
+    params,
+  );
+  const total = await query<{ n: number; groups: number }>(`select count(*)::int as n, count(distinct ${col})::int as groups from players where ${where}`, params);
+  return {
+    total: total[0]?.n ?? 0,
+    groups: total[0]?.groups ?? 0,
+    rows: rows.map((r): GroupRow => ({ key: r.key, n: r.n, avgOvr: r.avg_ovr == null ? null : Number(r.avg_ovr), maxOvr: r.max_ovr, avgStat: r.avg_stat == null ? null : Number(r.avg_stat), bestName: r.best })),
+  };
+}
+
+/**
+ * The best `perPos` cards for every position, matching `f`. Cards are taken both by primary position and by second
+ * position, so a lower-rated natural player never crowds a better player who can cover the role out of the pool.
+ */
+export async function topPerPosition(f: PlayerFilters, perPos: number, sort: "ovr" | "height" | (typeof ALL_STAT_KEYS)[number] = "ovr"): Promise<PlayerRow[]> {
+  const key = `toppos:${filtersKey({ ...f, page: undefined, limit: undefined })}:${perPos}:${sort}`;
+  return cached(key, 3600, async () => {
+    const { where, params } = buildWhere({ ...f, pos: [], secPos: [], canPlay: [], adaptable: [] });
+    const col = sort === "ovr" ? "ovr_exact" : sort;
+    const run = (part: string, extra = "") =>
+      query<PlayerRow>(
+        `select ${LIST_COLUMNS} from (select *, row_number() over (partition by ${part} order by ${col} desc nulls last, final_ovr desc, id) rn
+           from players where ${where} ${extra}) t where rn <= ${Math.floor(perPos)}`,
+        params,
+      );
+    const [primary, secondary] = await Promise.all([run("pos"), run("sec_pos", "and sec_pos is not null")]);
+    return [...new Map([...primary, ...secondary].map((p) => [p.id, p])).values()];
+  });
+}
+
+export type NameEntry = { id: number; name: string; ovr: number; pos: string; team: string | null; retired: boolean };
+export type NameIndex = { byFull: Map<string, NameEntry[]>; bySurname: Map<string, NameEntry[]> };
+
+const nameTokens = (s: string) => asciiFold(s).replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Every card keyed by its folded full name and by its folded surname, for linking names found in web text back to cards. */
+export async function getNameIndex(): Promise<NameIndex> {
+  return cached("nameindex", 6 * 3600, async () => {
+    const rows = await query<{ id: number; display_name: string; fname: string | null; lname: string | null; final_ovr: number; pos: string; team_name: string | null; retired: boolean }>(
+      `select id::int as id, display_name, fname, lname, final_ovr, pos, team_name, retired from players where not hidden`,
+    );
+    const byFull = new Map<string, NameEntry[]>();
+    const bySurname = new Map<string, NameEntry[]>();
+    const add = (m: Map<string, NameEntry[]>, k: string, e: NameEntry) => {
+      if (!k) return;
+      const a = m.get(k);
+      if (!a) m.set(k, [e]);
+      else if (!a.some((x) => x.id === e.id)) a.push(e);
+    };
+    for (const r of rows) {
+      const e: NameEntry = { id: r.id, name: r.display_name, ovr: r.final_ovr, pos: r.pos, team: r.team_name, retired: r.retired };
+      add(byFull, nameTokens(r.display_name), e);
+      if (r.fname && r.lname) add(byFull, nameTokens(`${r.fname} ${r.lname}`), e);
+      if (r.lname) add(bySurname, nameTokens(r.lname), e);
+    }
+    for (const m of [byFull, bySurname]) for (const a of m.values()) a.sort((x, y) => y.ovr - x.ovr);
+    return { byFull, bySurname };
+  });
+}
+export { nameTokens };
