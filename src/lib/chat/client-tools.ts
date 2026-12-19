@@ -48,8 +48,27 @@ export async function pickerParams(input: PickerFilters): Promise<{ fp: Record<s
 
 /** Keeps the picker in step with a search the assistant ran on the server, so the UI shows the same filters. */
 export async function mirrorSearchToPicker(input: PickerFilters, c: BuilderController, slot?: number): Promise<void> {
-  const p = await pickerParams(input);
+  // If the name lookup fails, still apply the filters that need no lookup, so the picker never keeps a stale set.
+  let p: Awaited<ReturnType<typeof pickerParams>>;
+  try {
+    p = await pickerParams(input);
+  } catch {
+    p = await pickerParams({ ...input, team: undefined, country: undefined, card: undefined });
+  }
   c.showInPicker({ fp: p.fp, q: input.q, pos: slot === undefined ? p.pos : undefined, slot, keepTarget: true });
+}
+
+/**
+ * Runs tasks one after another, in the order they were queued, even when their awaits finish out of order.
+ * The picker mirror awaits a name lookup, so without this a slow earlier search could land after a later one.
+ */
+export function serialQueue(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T,>(task: () => Promise<T>) => {
+    const run = tail.then(task, task);
+    tail = run.catch(() => undefined);
+    return run;
+  };
 }
 
 export function snapshotSquad(s: SquadState): SquadSnapshot {
@@ -116,6 +135,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
   switch (name) {
     case "apply_lineup": {
       const input = clientToolInputs.applyLineup.parse(rawInput);
+      if (!input.formation && !input.name && !input.slots?.length && !input.bench?.length) return { ok: false, error: "Nothing to apply. Pass the apply object from optimize_xi, build_squad or plan_lineup (formation, slots, bench)." };
       let s = c.getSquad();
       if (input.formation && !(input.formation in FORMATIONS)) return { ok: false, error: `Unknown formation "${input.formation}"`, available: FORMATION_NAMES };
       if (input.replace) s = { ...emptySquad(input.formation ?? s.formation), name: s.name };

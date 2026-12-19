@@ -124,6 +124,13 @@ export const serverToolInputs = {
     ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
   }),
   getSquad: z.object({}),
+  optimizeXi: z.object({
+    ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
+    speedWeight: num(0, 1).optional().describe("How much speed counts against OVR. 1 = fastest, 0 = highest OVR, 0.5 = balanced. If the request names speed AND OVR (fastest and max OVR, quick but strong), use 0.5. Use 1 only when OVR is not mentioned; use 0 only when speed is not mentioned."),
+    maxFit: z.enum(["natural", "secondary", "adapted"]).optional().describe("Default adapted (natural, second and close-neighbour positions). natural = only listed positions, secondary = also a listed second position."),
+    formations: z.array(formationName).optional().describe("Formations to try. Default: every formation in the game."),
+    benchSize: num(0, 8).optional(),
+  }),
   planLineup: z.object({
     formation: formationName.optional().describe("Default: the formation currently in the builder."),
     ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),

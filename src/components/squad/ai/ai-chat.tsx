@@ -3,17 +3,19 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addPlayerToSquad, isClientTool, mirrorSearchToPicker, runClientTool, snapshotSquad, summarise, type BuilderController, type PickerFilters } from "@/lib/chat/client-tools";
+import { addPlayerToSquad, isClientTool, mirrorSearchToPicker, runClientTool, serialQueue, snapshotSquad, summarise, type BuilderController, type PickerFilters, type PickerState } from "@/lib/chat/client-tools";
 import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import type { SquadState } from "@/lib/dls/squad";
-import type { PickerState } from "@/lib/chat/client-tools";
 
 /** What a rewind puts back: the squad and the picker filters as they were just before a message. */
-type Snap = { squad: SquadState; picker: PickerState | null };
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { MessageView } from "./message-view";
 import { QuestionDock, type AskQuestion } from "./question-dock";
+/** Searches whose filters the picker shows: every server tool that searches with the assistant's filters. */
+/** A saved squad snapshot: the squad and the picker filters as they were before a message. */
+type Snap = { squad: SquadState; picker: PickerState | null };
+const MIRRORED_TOOLS = new Set(["search_players", "suggest_for_slot", "plan_lineup", "build_squad", "optimize_xi"]);
 
 const SUGGESTIONS = [
   "Build me a balanced 4-3-3 from the best players, then tell me the weakest link",
@@ -145,6 +147,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   // Every filter the assistant applies on the server is also set in the picker's own filters, so the UI shows what it searched.
   // Searches already in the saved chat are not replayed: the picker keeps the filters the user last left.
   const mirrored = useRef<Set<string> | null>(null);
+  const pickerQueue = useRef(serialQueue());
   useEffect(() => {
     if (!hydrated) return;
     if (!mirrored.current) {
@@ -157,12 +160,13 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
         if (!isToolUIPart(p) || p.state !== "output-available" || mirrored.current.has(p.toolCallId)) continue;
         const name = getToolName(p);
         // plan_lineup and build_squad search every position with the same filters; the picker shows them as all positions.
-        if (name !== "search_players" && name !== "suggest_for_slot" && name !== "plan_lineup" && name !== "build_squad") continue;
+        if (!MIRRORED_TOOLS.has(name)) continue;
         // A search that did not run (unmatched name, nothing searched) must not change the picker.
         if ((p.output as { problem?: unknown } | undefined)?.problem) continue;
         mirrored.current.add(p.toolCallId);
         const input = p.input as PickerFilters & { slot?: number };
-        void mirrorSearchToPicker(input, ctl.current, name === "suggest_for_slot" ? input.slot : undefined);
+        const slot = name === "suggest_for_slot" ? input.slot : undefined;
+        void pickerQueue.current(() => mirrorSearchToPicker(input, ctl.current, slot)).catch((e) => console.warn("picker mirror failed", e));
       }
     }
   }, [messages, hydrated]);

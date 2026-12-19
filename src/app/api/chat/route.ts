@@ -5,7 +5,8 @@ import { trimToolResults } from "@/lib/chat/context";
 import { STEER_READONLY_MARK, hiddenUserText } from "@/lib/chat/history";
 import { FREEROUTER_MODEL, chatConfigured, getChatModel } from "@/lib/chat/model";
 import { squadSnapshotSchema } from "@/lib/chat/schemas";
-import { clientToolDefs, createServerTools, hydrateSquad } from "@/lib/chat/server-tools";
+import { clientToolDefs, createServerTools, hydrateSquad, type ToolContext } from "@/lib/chat/server-tools";
+import { namesSpeedAndOvr } from "@/lib/chat/optimize";
 import { clientFingerprint, limit } from "@/lib/server/ratelimit";
 
 export const maxDuration = 300;
@@ -36,7 +37,8 @@ export async function POST(req: Request) {
 
   const squadState = await hydrateSquad(parsed.data.squad).catch(() => null);
 
-  const serverTools = createServerTools({ squad: squadState });
+  const toolCtx: ToolContext = { squad: squadState };
+  const serverTools = createServerTools(toolCtx);
   const tools = { ...serverTools, ...clientToolDefs };
 
   let messages: UIMessage[];
@@ -64,6 +66,7 @@ export async function POST(req: Request) {
   const userText = lastUser.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
   if (userText.length > MAX_TEXT) return json(`Messages are limited to ${MAX_TEXT} characters.`, 413, "too_long");
   const toolPartsThisTurn = messages.slice(lastUserIdx + 1).reduce((n, m) => n + m.parts.filter((p) => p.type.startsWith("tool-")).length, 0);
+  toolCtx.xiBalanced = namesSpeedAndOvr(typed);
   if (toolPartsThisTurn > MAX_TOOL_PARTS_PER_TURN) return json("That took more steps than I allow for one request. Try a narrower ask.", 422, "step_limit");
 
   const startedAt = Date.now();
@@ -83,10 +86,14 @@ export async function POST(req: Request) {
       if (stepNumber === 0 && lastIsUser(messages) && isSatisfiedMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       // "Remember ..." must be saved before the model can claim it was: force that single call first.
       if (stepNumber === 0 && lastIsUser(messages) && isRememberMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
+      // A whole-XI plan from optimize_xi is final: apply it once, then only report. No second search or build for the same XI.
+      const xi = xiPhase(messages);
       return {
         ...(trimmed ? { messages: trimmed } : {}),
-        ...(wrapUp
+        ...(wrapUp || xi === "applied"
           ? { toolChoice: "none" as const }
+          : xi === "optimized"
+            ? { activeTools: ["apply_lineup"] as never }
           : built || asked
             ? { activeTools: (built ? POST_BUILD_TOOLS : Object.keys(tools)).filter((n) => !(asked && n === "ask_user")) as never }
             : {}),
@@ -150,6 +157,15 @@ function builtThisTurn(messages: ModelMessage[]) {
       Array.isArray(m.content) &&
       m.content.some((p) => p.type === "tool-result" && ["build_squad", "autofill_squad"].includes(p.toolName) && JSON.stringify(p.output).includes('"ok":true')),
   );
+}
+
+/** Where the whole-XI plan stands this turn: optimize_xi succeeded, then apply_lineup applied it. */
+function xiPhase(messages: ModelMessage[]): "optimized" | "applied" | null {
+  const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+  const results = messages.slice(lastUser + 1).flatMap((m) => (m.role === "tool" && Array.isArray(m.content) ? m.content.filter((p) => p.type === "tool-result") : []));
+  const i = results.findIndex((p) => p.toolName === "optimize_xi" && JSON.stringify(p.output).includes('"apply":{'));
+  if (i < 0) return null;
+  return results.slice(i + 1).some((p) => p.toolName === "apply_lineup" && JSON.stringify(p.output).includes('"ok":true')) ? "applied" : "optimized";
 }
 
 /** True when the last three tool calls were the same tool with the same input. */

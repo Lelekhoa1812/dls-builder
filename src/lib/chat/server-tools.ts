@@ -10,6 +10,7 @@ import { quickSearch, getFacets, getPlayersByIds, getTeams, searchPlayers } from
 import { FILTER_DOCS } from "./filter-docs";
 import { assessFormation, describeFormation, listFormationsCompact } from "./formation-info";
 import { rankCandidates, resolveOne, type Candidate, type Resolution } from "./match";
+import { optimizeXi, solveFormation, type MaxFit } from "./optimize";
 import { STAT_KEYS, clientToolInputs, searchPlayersInput, serverToolInputs, type FilterInput, type SquadSnapshot } from "./schemas";
 
 const ageOf = (p: PlayerRow) => (p.birth_year ? new Date().getFullYear() - p.birth_year : null);
@@ -296,6 +297,58 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     };
 }
 
+/** Whole-XI optimiser over every formation: one exact assignment per formation, so speed and OVR are traded in one objective. */
+export async function optimizeXiPlan(input: z.infer<typeof serverToolInputs.optimizeXi>, ctx: ToolContext = { squad: null }) {
+  const { speedWeight: asked = 0.5, maxFit = "adapted", formations, benchSize = 7, ...rest } = input;
+  // A request that names both speed and OVR is balanced: a speed-only weight would throw the OVR away.
+  const speedWeight = ctx.xiBalanced && asked === 1 ? 0.5 : asked;
+  const weightNote = speedWeight !== asked ? "speedWeight raised from 1 to 0.5: the request also asks for OVR." : undefined;
+  const f = rest as FilterInput;
+  const resolved = await resolveNames(f);
+  const unresolved = [...resolved.team, ...resolved.country, ...resolved.card].filter((r) => !r.value || r.confidence === "ambiguous");
+  if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; name the clubs yourself (list_teams helps).` };
+  // Two sorts per position group (by OVR and by speed) so a fast, lower-rated player is never cut from the pool.
+  const groups = [["GK"], ["CB", "LB", "RB", "LWB", "RWB"], ["DM", "CM", "AM", "LM", "RM"], ["LW", "RW", "SS", "CF"]];
+  const pages = await Promise.all(
+    groups.flatMap((pos) => (["ovr", "spe"] as const).map((sort) => searchPlayers(toFilters({ ...f, pos: pos as FilterInput["pos"], sort, dir: "desc" } as FilterInput, resolved, { limit: 80 })))),
+  );
+  const pool = [...new Map(pages.flatMap((p) => p.items).map((p) => [p.id, p])).values()];
+  const names = formations?.length ? formations.filter((x) => x in FORMATIONS) : FORMATION_NAMES;
+  if (!names.length) return { problem: "None of the formations given exist.", available: FORMATION_NAMES };
+  const fit = maxFit as MaxFit;
+  const { best, ranking } = optimizeXi(pool, names, speedWeight, fit, benchSize);
+  const tradeoff = [0, 0.5, 1].map((w) => {
+    const s = solveFormation(best.formation, pool, w, fit, 0);
+    return { speedWeight: w, avgOvr: s.avgOvr, avgSpe: s.avgSpe, unfilled: s.unfilled };
+  });
+  return {
+    speedWeight,
+    ...(weightNote ? { weightNote } : {}),
+    maxFit: fit,
+    poolSize: pool.length,
+    applied: describeApplied(toFilters(f, resolved, { limit: 1 })),
+    best: {
+      formation: best.formation,
+      avgOvr: best.avgOvr,
+      avgSpe: best.avgSpe,
+      unfilled: best.unfilled,
+      slots: best.slots.map((s) => ({ slot: s.slot, role: s.role, fit: s.fit, player: s.player ? compactPlayer(s.player) : null })),
+      bench: best.bench.map((p) => compactPlayer(p)),
+    },
+    ranking: ranking.slice(0, 5).map((r) => ({ formation: r.formation, score: r.score, avgOvr: r.avgOvr, avgSpe: r.avgSpe, unfilled: r.unfilled })),
+    tradeoff,
+    apply: {
+      formation: best.formation,
+      slots: best.slots.filter((s) => s.player).map((s) => ({ slot: s.slot, playerId: (s.player as PlayerRow).id })),
+      bench: best.bench.map((p) => p.id),
+      replace: true,
+    },
+    note: best.unfilled
+      ? "Some slots stay empty with these filters. Tell the user which, and loosen the limits only if they allow it."
+      : "Pass apply to apply_lineup once. Report avgOvr and avgSpe, and show the tradeoff: speedWeight 1 is fastest, 0 is highest OVR.",
+  };
+}
+
 // ---- web research (FreeRouter /search) ----------------------------------------------------------------------------
 
 const SEARCH_MODELS = (process.env.FREEROUTER_SEARCH_MODELS?.trim() || "exa/search,tavily/search").split(",").map((m) => m.trim()).filter(Boolean);
@@ -343,7 +396,7 @@ export async function webSearch(query: string, numResults: number, recentDays?: 
 
 // ---- tools -------------------------------------------------------------------------------------------------------
 
-export type ToolContext = { squad: SquadState | null };
+export type ToolContext = { squad: SquadState | null; /** Set by the route: the request asks for speed and OVR together. */ xiBalanced?: boolean };
 
 export function createServerTools(ctx: ToolContext) {
   return {
@@ -503,6 +556,13 @@ export function createServerTools(ctx: ToolContext) {
         "Propose a COMPLETE XI plus bench in ONE call: searches every position group with your filters (team, country, card, age, OVR, stat minimums, sort...), then assigns players to the formation's slots preferring natural positions and the sort order. Returns the proposal with fit per slot and an `apply` object you can pass straight to apply_lineup. Use this to build or rebuild a lineup instead of searching role by role.",
       inputSchema: serverToolInputs.planLineup,
       execute: async (input) => planLineup(input, ctx.squad),
+    }),
+
+    optimize_xi: tool({
+      description:
+        "Build the best whole XI for a goal in ONE call. Solves every formation (or the ones listed) as an exact assignment of players to slots and scores each player as speedWeight x SPE + (1 - speedWeight) x OVR, minus a penalty for non-natural positions. Use it for 'fastest', 'highest OVR', 'best XI', 'any formation', 'adapted or secondary positions' requests. Returns the best formation, the XI with fit per slot, avgOvr and avgSpe, the top formations, and a tradeoff table at speedWeight 0, 0.5 and 1. Pass apply to apply_lineup. Do not swap players one slot at a time after it.",
+      inputSchema: serverToolInputs.optimizeXi,
+      execute: async (input) => optimizeXiPlan(input, ctx),
     }),
 
     suggest_for_slot: tool({
