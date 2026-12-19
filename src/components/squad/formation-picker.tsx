@@ -48,7 +48,7 @@ export function FormationPicker({ value, onChange }: { value: string; onChange: 
         type="button"
         onClick={openSheet}
         aria-haspopup="dialog"
-        className="flex h-10 items-center gap-2 rounded-lg border border-line bg-panel px-3 text-sm text-ink-3 transition-colors hover:border-line-strong"
+        className="flex h-11 items-center gap-2 rounded-lg border border-line bg-panel px-3 text-sm text-ink-3 transition-colors hover:border-line-strong"
       >
         Formation
         <span className="font-semibold text-ink">{value}</span>

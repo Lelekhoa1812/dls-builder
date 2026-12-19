@@ -36,7 +36,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <footer className="border-t border-line">
             <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-6 text-sm text-ink-3 lg:px-6">
               <p>Fan-made tool. Not affiliated with First Touch Games. Card data mirrored from public community sources.</p>
-              <nav aria-label="Footer" className="flex flex-wrap gap-x-4 gap-y-1">
+              <nav aria-label="Footer" className="flex flex-wrap gap-x-4 gap-y-1 max-lg:[&>a]:inline-flex max-lg:[&>a]:min-h-11 max-lg:[&>a]:items-center">
                 <a href="/glossary" className="hover:text-ink">Glossary</a>
                 <a href="/seasons" className="hover:text-ink">Seasons &amp; events</a>
                 <a href="/community" className="hover:text-ink">Community</a>

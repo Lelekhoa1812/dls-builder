@@ -1,6 +1,6 @@
 "use client";
 import { DndContext, PointerSensor, KeyboardSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { Check, Download, Link2, Loader2, Plus, RotateCcw, Save, Search, SlidersHorizontal, Trash2, Trophy, X } from "lucide-react";
+import { Check, Download, GripVertical, Link2, Loader2, Plus, RotateCcw, Save, Search, SlidersHorizontal, Trash2, Trophy, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FIT_LABEL, FORMATIONS, slotFit, type Fit } from "@/lib/dls/formations";
@@ -8,6 +8,7 @@ import { BENCH_SIZE, emptySquad, encodeSquad, squadRatings, type SquadState } fr
 import { POSITIONS, ratingBand } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
 import { cn } from "@/lib/utils";
+import { lockBodyScroll } from "@/lib/body-scroll-lock";
 import { Rating } from "@/components/ui/rating";
 import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
@@ -48,14 +49,14 @@ const FIT_TONE: Record<Fit, string> = {
 function PitchPlayer({ p, role, selected }: { p: PlayerRow; role: string; selected: boolean }) {
   const fit = slotFit(role, p.pos, p.sec_pos);
   return (
-    <span className="flex w-[78px] flex-col items-center sm:w-[92px]">
+    <span className="flex w-14 flex-col items-center sm:w-[92px]">
       <span className={cn("relative rounded-full ring-2 transition-shadow", selected ? "ring-accent" : "ring-white/70")}>
         <PlayerPhoto id={p.id} name={p.display_name} className="size-12 rounded-full bg-black/30 sm:size-14" />
         <span className={cn("absolute -right-2 -top-1 grid h-5 min-w-6 place-items-center rounded px-1 font-display text-[13px] font-bold text-[#071008] tabular", `chip-${ratingBand(p.final_ovr)}`)}>{p.final_ovr}</span>
         <span title={FIT_LABEL[fit]} className={cn("absolute -bottom-0.5 -left-0.5 size-3 rounded-full ring-2 ring-[var(--pitch-a)]", FIT_TONE[fit])} />
       </span>
       <span className="mt-1 max-w-full truncate rounded bg-black/55 px-1.5 py-px text-[11px] font-semibold text-white sm:text-xs">{p.display_name}</span>
-      <span className="text-[10px] font-bold tracking-wider text-white/75">{role}</span>
+      <span className="text-[10px] font-bold tracking-wider text-white">{role}</span>
     </span>
   );
 }
@@ -71,18 +72,19 @@ function SlotNode({ id, x, y, role, player, selected, onSelect }: { id: string; 
         onClick={onSelect}
         {...attributes}
         {...listeners}
+        aria-pressed={selected}
         aria-label={player ? `${role}: ${player.display_name}, ${player.final_ovr}. Select to replace or drag to swap.` : `Empty ${role} slot. Select to pick a player.`}
-        className={cn("touch-none rounded-xl outline-offset-4", isOver && "scale-105")}
+        className={cn("rounded-xl outline-offset-4", player ? "touch-none" : "touch-pan-y", isOver && "scale-105")}
         style={transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined}
       >
         {player ? (
           <PitchPlayer p={player} role={role} selected={selected} />
         ) : (
-          <span className="flex w-[78px] flex-col items-center sm:w-[92px]">
+          <span className="flex w-14 flex-col items-center sm:w-[92px]">
             <span className={cn("grid size-12 place-items-center rounded-full border-2 border-dashed bg-black/20 text-white/80 transition-colors sm:size-14", selected ? "border-accent text-accent" : "border-white/50", isOver && "border-accent")}>
               <Plus className="size-5" />
             </span>
-            <span className="mt-1 rounded bg-black/45 px-1.5 text-[11px] font-bold tracking-wider text-white">{role}</span>
+            <span className="mt-1 rounded bg-[#0b2115] px-1.5 text-[11px] font-bold tracking-wider text-white">{role}</span>
           </span>
         )}
       </button>
@@ -92,38 +94,38 @@ function SlotNode({ id, x, y, role, player, selected, onSelect }: { id: string; 
 
 function BenchNode({ id, player, selected, onSelect, onRemove }: { id: string; player: PlayerRow | null; selected: boolean; onSelect: () => void; onRemove?: () => void }) {
   const { setNodeRef: dropRef, isOver } = useDroppable({ id });
-  const { attributes, listeners, setNodeRef: dragRef, transform, isDragging } = useDraggable({ id, disabled: !player });
+  const { attributes, listeners, setNodeRef: dragRef, setActivatorNodeRef, transform, isDragging } = useDraggable({ id, disabled: !player });
   return (
     <li ref={dropRef} className={cn("relative min-w-0 rounded-xl border bg-raised transition-colors", selected ? "border-accent" : isOver ? "border-line-strong" : "border-line")} style={{ zIndex: isDragging ? 30 : undefined }}>
-      <button
-        ref={dragRef}
-        type="button"
-        onClick={onSelect}
-        {...attributes}
-        {...listeners}
-        aria-label={player ? `Substitute: ${player.display_name}, ${player.final_ovr}. Select to replace or drag to swap.` : "Add a substitute"}
-        className={cn("flex min-h-20 w-full items-center gap-2 rounded-xl p-3 text-left hover:bg-hover", player && "min-h-32 touch-none flex-col items-start")}
-        style={transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined}
-      >
-        {player ? (
-          <>
-            <PlayerPhoto id={player.id} name={player.display_name} className="size-9 shrink-0 rounded-md bg-panel" />
-            <span className="w-full min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold">{player.display_name}</span>
-              <span className="mt-1 flex items-center gap-2 text-xs text-ink-3">{player.pos}<Rating value={player.final_ovr} size="sm" /></span>
-            </span>
-          </>
-        ) : (
-          <span className="flex min-h-12 items-center gap-2 text-sm text-ink-3">
-            <Plus className="size-4" /> Substitute
-          </span>
-        )}
-      </button>
-      {player && onRemove && (
-        <button type="button" onClick={onRemove} aria-label={`Remove ${player.display_name} from bench`} className="absolute right-0 top-0 grid size-11 place-items-center rounded-lg text-ink-3 hover:bg-hover hover:text-danger">
-          <X className="size-3" />
+      <div ref={dragRef} style={transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined}>
+        <button
+          type="button"
+          onClick={onSelect}
+          aria-pressed={selected}
+          aria-label={player ? `Substitute: ${player.display_name}, ${player.final_ovr}. Select to replace.` : "Add a substitute"}
+          className={cn("flex min-h-20 w-full touch-pan-y items-center gap-2 rounded-xl p-3 text-left hover:bg-hover", player && "min-h-36 flex-col items-start")}
+        >
+          {player ? (
+            <>
+              <PlayerPhoto id={player.id} name={player.display_name} className="size-9 shrink-0 rounded-md bg-panel" />
+              <span className="w-full min-w-0 flex-1">
+                <span className="block break-words text-sm font-semibold leading-snug">{player.display_name}</span>
+                <span className="mt-1 flex items-center gap-2 text-xs text-ink-2">{player.pos}<Rating value={player.final_ovr} size="sm" /></span>
+              </span>
+            </>
+          ) : (
+            <span className="flex min-h-12 items-center gap-2 text-sm text-ink-2"><Plus className="size-4" /> Substitute</span>
+          )}
         </button>
-      )}
+        {player && (
+          <button ref={setActivatorNodeRef} type="button" {...attributes} {...listeners} aria-label={`Drag ${player.display_name} to swap`} className="absolute right-11 top-0 grid size-11 touch-none place-items-center rounded-lg text-ink-3 hover:bg-hover hover:text-ink">
+            <GripVertical className="size-4" />
+          </button>
+        )}
+        {player && onRemove && (
+          <button type="button" onClick={onRemove} aria-label={`Remove ${player.display_name} from bench`} className="absolute right-0 top-0 grid size-11 place-items-center rounded-lg text-ink-3 hover:bg-hover hover:text-danger"><X className="size-4" /></button>
+        )}
+      </div>
     </li>
   );
 }
@@ -149,6 +151,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   const [recordId, setRecordId] = useState<string | undefined>(savedId);
   const [me, setMe] = useState<string | null>(null);
   const [publish, setPublish] = useState(false);
+  const clearRef = useRef<HTMLDialogElement>(null);
   const pitchRef = useRef<HTMLDivElement>(null);
   // Saving waits until the restored draft is applied, so the empty first render can never overwrite it.
   const [draftReady, setDraftReady] = useState(false);
@@ -228,6 +231,8 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   const [list, setList] = useState<PlayerRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const isDesktop = useIsDesktop();
   const sheetOpen = target !== null && !isDesktop;
   const sheetRef = useRef<HTMLElement>(null);
@@ -317,13 +322,23 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     const ctrl = new AbortController();
     const t = setTimeout(() => {
       setLoading(true);
+      setListError(null);
       fetch(`/api/players?${listQuery}`, { signal: ctrl.signal })
-        .then((r) => (r.ok ? r.json() : { items: [], total: 0 }))
+        .then((r) => {
+          if (!r.ok) throw new Error(r.status === 429 ? "Too many searches. Wait a moment, then try again." : "Players couldn't be loaded. Check your connection and try again.");
+          return r.json();
+        })
         .then((d) => {
+          if (ctrl.signal.aborted) return;
           setList(d.items ?? []);
           setTotal(d.total ?? 0);
         })
-        .catch(() => {})
+        .catch((error: unknown) => {
+          if (ctrl.signal.aborted) return;
+          setList([]);
+          setTotal(0);
+          setListError(error instanceof Error && error.message.startsWith("Too many searches.") ? error.message : "Players couldn't be loaded. Check your connection and try again.");
+        })
         .finally(() => {
           if (!ctrl.signal.aborted) setLoading(false);
         });
@@ -332,19 +347,35 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [listQuery, q]);
+  }, [listQuery, q, retry]);
 
   // Bottom sheet behaviour on small screens: lock page scroll, close on Escape, move focus into the sheet.
   useEffect(() => {
     if (!sheetOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    sheetRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && setTarget(null);
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const unlock = lockBodyScroll();
+    const sheet = sheetRef.current;
+    sheet?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
+      if (e.key === "Escape") { e.preventDefault(); setTarget(null); }
+      if (e.key !== "Tab" || !sheet) return;
+      const controls = [...sheet.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]')].filter((el) => el.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === sheet)) { e.preventDefault(); last?.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || document.activeElement === sheet)) { e.preventDefault(); first?.focus(); }
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (!document.querySelector("dialog[open]") && e.target instanceof Node && !sheet?.contains(e.target)) sheet?.focus({ preventScroll: true });
+    };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("focusin", onFocus);
     return () => {
-      document.body.style.overflow = prev;
+      unlock();
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("focusin", onFocus);
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
     };
   }, [sheetOpen]);
   const inSquad = useMemo(() => new Set([...squad.slots.filter(Boolean).map((p) => p!.id), ...squad.bench.map((p) => p.id)]), [squad]);
@@ -491,13 +522,16 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     <DndContext id="squad-dnd" sensors={sensors} onDragEnd={onDragEnd}>
       <div className="squad-grid grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="min-w-0 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="min-w-0 flex-1 basis-48">
+              <span className="mb-1 block text-xs font-semibold text-ink-2">Squad name</span>
+              <input
               value={squad.name}
               onChange={(e) => setSquad((s) => ({ ...s, name: e.target.value.slice(0, 48) }))}
               aria-label="Squad name"
-              className="h-10 min-w-0 flex-1 basis-48 rounded-lg border border-line bg-panel px-3 font-display text-xl font-bold uppercase tracking-wide outline-none focus:border-accent"
-            />
+              className="h-11 w-full min-w-0 rounded-lg border border-line bg-panel px-3 font-display text-xl font-bold uppercase tracking-wide outline-none focus:border-accent"
+              />
+            </label>
             <FormationPicker
               value={squad.formation}
               onChange={(f) => {
@@ -505,10 +539,10 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                 setTarget(null);
               }}
             />
-            <button onClick={autofill} disabled={busy !== null} className="flex h-10 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover disabled:opacity-60">
+            <button onClick={autofill} disabled={busy !== null} className="flex h-11 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover disabled:opacity-60">
               {busy === "autofill" ? <Loader2 className="size-4 animate-spin" /> : <Trophy className="size-4" />} Best XI
             </button>
-            <button onClick={() => { setSquad((s) => ({ ...emptySquad(s.formation), name: s.name })); setTarget(null); setRecordId(undefined); }} className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-ink-3 hover:text-ink">
+            <button disabled={busy !== null || (ratings.filled === 0 && squad.bench.length === 0)} onClick={() => clearRef.current?.showModal()} className="flex h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-ink-2 hover:text-ink disabled:opacity-50">
               <RotateCcw className="size-4" /> Clear
             </button>
           </div>
@@ -529,8 +563,8 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                     onSelect={() => setTarget((t) => (t?.kind === "slot" && t.index === i ? null : { kind: "slot", index: i }))}
                   />
                 ))}
-                <div className="absolute left-3 top-3 rounded-lg bg-black/55 px-2.5 py-1.5 text-white">
-                  <p className="font-display text-lg font-bold uppercase leading-tight">{squad.name || "My XI"}</p>
+                <div className="absolute left-3 top-3 max-w-[70%] rounded-lg bg-black/55 px-2.5 py-1.5 text-white">
+                  <p className="truncate font-display text-lg font-bold uppercase leading-tight">{squad.name || "My XI"}</p>
                   <p className="text-xs text-white/75">
                     {squad.formation} · {ratings.overall != null ? `${ratings.overall.toFixed(1)} avg` : "pick your XI"}
                   </p>
@@ -622,7 +656,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
             aria-labelledby="pick-h"
             className={cn(
               "flex flex-col border border-line bg-panel outline-none",
-              "fixed inset-x-0 bottom-0 z-[61] h-[86dvh] rounded-t-2xl shadow-[0_-16px_48px_rgba(0,0,0,0.55)]",
+              "fixed inset-x-0 bottom-0 z-[61] h-[86dvh] pb-[env(safe-area-inset-bottom)] rounded-t-2xl shadow-[0_-16px_48px_rgba(0,0,0,0.55)]",
               target === null && "max-lg:hidden",
               "lg:static lg:z-auto lg:h-auto lg:rounded-xl lg:shadow-none",
             )}
@@ -634,7 +668,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                   {target ? (target.kind === "slot" ? `Pick a ${slots[target.index].role}` : "Pick a substitute") : "Add players"}
                 </h2>
                 {target && (
-                  <button onClick={() => setTarget(null)} className="h-8 rounded-md px-2 text-sm text-ink-3 hover:text-ink">Done</button>
+                  <button onClick={() => setTarget(null)} className="h-11 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-hover hover:text-ink">Done</button>
                 )}
               </div>
               {selectedPlayer && target && (
@@ -644,39 +678,43 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                     <Link href={`/players/${selectedPlayer.id}`} className="block truncate font-semibold hover:text-accent">{selectedPlayer.display_name}</Link>
                     <span className="text-xs text-ink-3">{target.kind === "slot" ? FIT_LABEL[slotFit(slots[target.index].role, selectedPlayer.pos, selectedPlayer.sec_pos)] : "On the bench"}</span>
                   </span>
-                  <button onClick={() => removeAt(target)} className="flex h-8 items-center gap-1 rounded-md px-2 text-sm text-ink-3 hover:bg-hover hover:text-danger">
+                  <button onClick={() => removeAt(target)} className="flex h-11 items-center gap-1 rounded-md px-2 text-sm text-ink-3 hover:bg-hover hover:text-danger">
                     <Trash2 className="size-4" /> Remove
                   </button>
                 </div>
               )}
+              <label htmlFor="squad-player-search" className="mb-1 block text-xs font-semibold text-ink-2">Search players</label>
               <div className="flex gap-2">
                 <div className="relative min-w-0 flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
-                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search any player" aria-label="Search players to add" className="h-10 w-full rounded-lg border border-line bg-sunk pl-9 pr-3 text-[15px] outline-none placeholder:text-ink-3 focus:border-accent" />
+                  <input id="squad-player-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search any player" aria-label="Search players to add" className="h-11 w-full rounded-lg border border-line bg-sunk pl-9 pr-3 text-base outline-none placeholder:text-ink-3 focus:border-accent" />
                 </div>
                 <button
                   type="button"
                   onClick={() => setFiltersOpen(true)}
                   aria-haspopup="dialog"
-                  className={cn("flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold hover:border-line-strong", chips.length ? "border-accent text-accent" : "border-line text-ink-2")}
+                  className={cn("flex h-11 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold hover:border-line-strong", chips.length ? "border-accent text-accent" : "border-line text-ink-2")}
                 >
                   <SlidersHorizontal className="size-4" /> Filters
                   {chips.length > 0 && <span className="rounded bg-accent px-1.5 text-xs text-accent-ink">{chips.length}</span>}
                 </button>
               </div>
               <div className="mt-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]">
-                <button onClick={() => setPosFilter(undefined)} className={cn("h-8 shrink-0 rounded-md px-2.5 text-xs font-semibold", !effectivePos ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>All</button>
+                <button aria-pressed={!effectivePos} onClick={() => setPosFilter(undefined)} className={cn("h-11 shrink-0 rounded-md px-3 text-xs font-semibold", !effectivePos ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>All</button>
                 {POSITIONS.map((p) => (
-                  <button key={p} onClick={() => setPosFilter(p)} className={cn("h-8 shrink-0 rounded-md px-2.5 text-xs font-semibold", effectivePos === p ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>{p}</button>
+                  <button key={p} aria-pressed={effectivePos === p} onClick={() => setPosFilter(p)} className={cn("h-11 shrink-0 rounded-md px-3 text-xs font-semibold", effectivePos === p ? "bg-accent-soft text-accent" : "text-ink-3 hover:text-ink")}>{p}</button>
                 ))}
               </div>
               <FilterChips chips={chips} onRemove={(c) => fupdate(c.patch)} onReset={resetFilters} />
+              <p role="status" className="mt-2 text-xs text-ink-2">{loading ? "Searching players…" : listError ? "Search unavailable" : `${list.length} of ${total.toLocaleString("en-AU")} players`}</p>
             </div>
             <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [scrollbar-gutter:stable] lg:max-h-[440px] lg:flex-none lg:overscroll-auto" aria-busy={loading}>
               {list.length === 0 && (
                 <li className="px-3 py-6 text-center text-sm text-ink-3">
                   {loading ? (
                     "Searching…"
+                  ) : listError ? (
+                    <span role="alert">{listError}<button type="button" onClick={() => setRetry((n) => n + 1)} className="mt-2 block min-h-11 w-full rounded-lg border border-line-strong font-semibold text-accent hover:bg-hover">Try again</button></span>
                   ) : (
                     <>
                       No {effectivePos ?? ""} players match{searching ? ` “${q.trim()}”` : " these filters"}.
@@ -692,7 +730,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                 const taken = inSquad.has(p.id);
                 return (
                   <li key={p.id}>
-                    <button onClick={() => assign(p)} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-hover lg:py-1.5">
+                    <button disabled={loading} onClick={() => assign(p)} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-hover disabled:opacity-50 lg:py-1.5">
                       <PlayerPhoto id={p.id} name={p.display_name} className="size-10 rounded-md bg-raised lg:size-9" />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
@@ -716,10 +754,27 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
           </section>
         </aside>
       </div>
+      <div role="region" aria-label="Squad actions" className="fixed inset-x-0 bottom-0 z-50 flex items-center gap-3 border-t border-line-strong bg-panel px-4 py-3 pr-20 pb-[max(12px,env(safe-area-inset-bottom))] lg:hidden">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold tabular">{ratings.filled}/11 starters{ratings.overall != null && ` · ${ratings.overall.toFixed(1)} OVR`}</p>
+          <p className="text-xs text-ink-2">{ratings.filled ? "Draft kept on this device" : "Add a starter to save"}</p>
+        </div>
+        <button type="button" aria-label="Save squad" onClick={save} disabled={busy !== null || ratings.filled === 0} className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">
+          {busy === "save" ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save
+        </button>
+      </div>
       <AiChatLauncher controller={controller} />
+      <dialog ref={clearRef} aria-labelledby="clear-title" className="m-auto w-[min(420px,calc(100vw-32px))] rounded-2xl border border-line-strong bg-panel p-5 text-ink shadow-card backdrop:bg-black/65">
+        <h2 id="clear-title" className="font-display text-2xl font-bold uppercase">Clear this squad?</h2>
+        <p className="mt-2 text-sm text-ink-2">This removes all starters and substitutes from your draft. Saved squad links will still work.</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={() => clearRef.current?.close()} className="h-11 rounded-lg border border-line-strong px-4 font-semibold hover:bg-hover">Keep squad</button>
+          <button type="button" onClick={() => { setSquad((s) => ({ ...emptySquad(s.formation), name: s.name })); setTarget(null); setRecordId(undefined); setShareUrl(null); clearRef.current?.close(); }} className="h-11 rounded-lg bg-danger px-4 font-semibold text-[#090d0b]">Clear squad</button>
+        </div>
+      </dialog>
       <FilterDialog open={filtersOpen} onClose={() => setFiltersOpen(false)} facets={facets} fieldApi={fieldApi} count={chips.length} total={total} loading={loading} onReset={resetFilters} />
       {toast && (
-        <div role="status" className="fixed bottom-5 left-1/2 z-[70] -translate-x-1/2 rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-sm font-medium shadow-card">
+        <div role="status" className="fixed bottom-24 left-1/2 z-[90] lg:bottom-5 -translate-x-1/2 w-max max-w-[calc(100vw-32px)] rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-sm font-medium shadow-card">
           {toast}
         </div>
       )}

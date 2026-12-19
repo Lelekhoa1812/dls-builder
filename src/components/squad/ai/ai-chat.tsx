@@ -10,6 +10,7 @@ import type { SquadState } from "@/lib/dls/squad";
 /** What a rewind puts back: the squad and the picker filters as they were just before a message. */
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
+import { lockBodyScroll } from "@/lib/body-scroll-lock";
 import { MessageView } from "./message-view";
 import { QuestionDock, type AskQuestion } from "./question-dock";
 /** Searches whose filters the picker shows: every server tool that searches with the assistant's filters. */
@@ -47,7 +48,32 @@ function errorText(e: Error) {
   return e.message && e.message.length < 200 ? e.message : "Something went wrong. Please try again.";
 }
 
-export function AiChatPanel({ controller, onClose }: { controller: BuilderController; onClose: () => void }) {
+export function AiChatPanel({ controller, isOpen, onClose }: { controller: BuilderController; isOpen: boolean; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  // Native modal focus containment on phones; a floating, nonmodal window on desktop.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (!isOpen) { dialog.close(); return; }
+    const desktop = window.matchMedia("(min-width: 640px)");
+    let unlock: (() => void) | undefined;
+    const sync = () => {
+      unlock?.();
+      unlock = undefined;
+      dialog.close();
+      if (desktop.matches) dialog.show();
+      else dialog.showModal();
+      if (!desktop.matches) unlock = lockBodyScroll();
+      dialog.querySelector<HTMLButtonElement>('[aria-label="Close assistant"]')?.focus({ preventScroll: true });
+    };
+    sync();
+    desktop.addEventListener("change", sync);
+    return () => {
+      desktop.removeEventListener("change", sync);
+      dialog.close();
+      unlock?.();
+    };
+  }, [isOpen]);
   const ctl = useRef(controller);
   useEffect(() => {
     ctl.current = controller;
@@ -174,9 +200,6 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   useEffect(() => {
     if (stick.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
   }, [messages, status, error]);
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, [hydrated]);
 
   const busy = status === "submitted" || status === "streaming";
 
@@ -325,12 +348,21 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
   const waitingOnTools = busy === false && messages[lastIdx]?.role === "assistant" && !pending && status === "ready" && lastAssistantMessageIsCompleteWithToolCalls({ messages });
 
   return (
-    <section
-      role="dialog"
+    <dialog
+      ref={dialogRef}
       aria-label="Squad assistant"
-      aria-modal="false"
-      onKeyDown={(e) => e.key === "Escape" && !pending && onClose()}
-      className="fixed inset-0 z-[80] flex flex-col bg-panel sm:inset-auto sm:bottom-4 sm:right-4 sm:h-[min(680px,calc(100dvh-32px))] sm:w-[420px] sm:rounded-2xl sm:border sm:border-line-strong sm:shadow-[0_18px_60px_rgba(0,0,0,0.55)]"
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onKeyDown={(e) => {
+        const dialog = dialogRef.current;
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
+        if (e.key !== "Tab" || !dialog?.matches(":modal")) return;
+        const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), input:not(:disabled), a[href], [tabindex="0"]')].filter((el) => el.getClientRects().length > 0);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+      }}
+      className="fixed inset-0 z-[80] m-0 flex h-dvh max-h-none w-full max-w-none flex-col border-0 bg-panel p-0 text-ink [&:not([open])]:hidden sm:inset-auto sm:bottom-4 sm:right-4 sm:h-[min(680px,calc(100dvh-88px))] sm:w-[420px] sm:rounded-2xl sm:border sm:border-line-strong sm:shadow-[0_18px_60px_rgba(0,0,0,0.55)]"
     >
       <header className="flex items-center gap-2 border-b border-line px-3 py-2.5">
         <span className="grid size-7 place-items-center rounded-full bg-accent text-accent-ink"><Sparkles className="size-4" /></span>
@@ -338,9 +370,9 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
           <h2 className="font-display text-base font-bold uppercase leading-tight tracking-wide">Squad assistant</h2>
           <p className="flex items-center gap-1.5 truncate text-[11px] text-ink-3">{busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />}{busy ? "Working on it" : "Ask, search or build"}</p>
         </div>
-        {undoLabel && <button type="button" onClick={undo} title={`Undo: ${undoLabel}`} aria-label={`Undo: ${undoLabel}`} className="grid size-8 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"><Undo2 className="size-4" /></button>}
-        {messages.length > 0 && <button type="button" onClick={newChat} title="New chat" aria-label="New chat" className="grid size-8 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"><SquarePen className="size-4" /></button>}
-        <button type="button" onClick={onClose} aria-label="Close assistant" className="grid size-8 place-items-center rounded-md hover:bg-hover"><X className="size-4" /></button>
+        {undoLabel && <button type="button" onClick={undo} title={`Undo: ${undoLabel}`} aria-label={`Undo: ${undoLabel}`} className="grid size-11 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"><Undo2 className="size-4" /></button>}
+        {messages.length > 0 && <button type="button" onClick={newChat} title="New chat" aria-label="New chat" className="grid size-11 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"><SquarePen className="size-4" /></button>}
+        <button type="button" onClick={onClose} aria-label="Close assistant" className="grid size-11 shrink-0 place-items-center rounded-md hover:bg-hover"><X className="size-4" /></button>
       </header>
 
       {mission && (
@@ -363,7 +395,7 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
       >
         {messages.length === 0 && (
           <div className="pt-4 text-center">
-            <span className="mx-auto grid size-11 place-items-center rounded-full bg-accent-soft text-accent"><Sparkles className="size-5" /></span>
+            <span className="mx-auto grid size-11 shrink-0 place-items-center rounded-full bg-accent-soft text-accent"><Sparkles className="size-5" /></span>
             <h3 className="mt-3 font-display text-xl font-bold uppercase tracking-wide">What are we building?</h3>
             <p className="mx-auto mt-1 max-w-[300px] text-sm text-ink-3">Ask me anything about players, filters or formations, or tell me the team you want and I’ll build it with you.</p>
             <ul className="mt-4 space-y-1.5 text-left">
@@ -431,23 +463,23 @@ export function AiChatPanel({ controller, onClose }: { controller: BuilderContro
             }}
             placeholder={pending ? "Answer above, or skip" : busy ? "Steer: tell it what to change" : "Ask or tell me what to build"}
             aria-label="Message the squad assistant"
-            className="max-h-[120px] min-h-8 flex-1 resize-none bg-transparent py-1 text-[15px] outline-none focus:outline-none focus-visible:!outline-none placeholder:text-ink-3 disabled:opacity-60"
+            className="max-h-[120px] min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-base placeholder:text-ink-3 disabled:opacity-60"
           />
           {busy && (
-            <button type="button" onClick={() => stop()} aria-label="Stop" className="grid size-8 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>
+            <button type="button" onClick={() => stop()} aria-label="Stop" className="grid size-11 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>
           )}
           <button
             type="submit"
             disabled={!input.trim() || !!pending}
             aria-label={busy ? "Steer the assistant" : "Send"}
             title={busy ? "Steer: change course after the current step (Enter)" : "Send (Enter)"}
-            className={cn("grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink disabled:opacity-40", busy && "bg-raised text-ink ring-1 ring-accent/60 hover:bg-hover")}
+            className={cn("grid size-11 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink disabled:opacity-40", busy && "bg-raised text-ink ring-1 ring-accent/60 hover:bg-hover")}
           >
             <ArrowUp className="size-4" />
           </button>
         </div>
         <p className="mt-1.5 px-1 text-[11px] text-ink-3">AI can be wrong. Check the pitch; every change can be undone.</p>
       </form>
-    </section>
+    </dialog>
   );
 }
