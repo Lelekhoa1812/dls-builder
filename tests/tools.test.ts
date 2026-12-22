@@ -2,8 +2,11 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { createServerTools, hydrateSquad } from "../src/lib/chat/server-tools";
-import { getPlayersByIds, searchPlayers } from "../src/lib/server/players";
+import { LIST_COLUMNS, POTENTIAL_SQL, getPlayersByIds, searchPlayers } from "../src/lib/server/players";
 import { parseFilters } from "../src/lib/dls/filters";
+import { cardPotential } from "../src/lib/dls/upgrade";
+import { query } from "../src/lib/server/db";
+import type { PlayerRow } from "../src/lib/dls/types";
 
 const run = process.env.DATABASE_URL ? test : test.skip;
 const opts = { toolCallId: "t", messages: [] } as never;
@@ -365,4 +368,14 @@ run("a formation the user typed is solved even when the model forgets to pass it
   assert.equal(r.best.formation, "4-3-3");
   const am = await call("optimize_xi", { speedWeight: 0, formations: ["4-3-3"], slotRules: [{ slots: [6], pin: "Isco" }] });
   assert.ok((am.notes ?? []).some((n: string) => /pin by roles/.test(n)) || am.best.slots[6].fit !== "out", JSON.stringify(am.notes));
+});
+
+run("sorting by potential in SQL agrees with the potential shown on the card", async () => {
+  const rows = await query<PlayerRow & { sql: string }>(`select ${LIST_COLUMNS}, ${POTENTIAL_SQL} as sql from players where id % 15 = 0`);
+  const off = rows.filter((p) => Math.abs(Number(p.sql) - cardPotential(p)) > 1e-6);
+  assert.ok(rows.length > 500);
+  assert.deepEqual(off.slice(0, 3).map((p) => [p.id, p.sql, cardPotential(p)]), []);
+  const top: Any = await call("search_players", { sort: "potential", limit: 10 });
+  const shown = top.players.map((p: Any) => p.potential);
+  assert.deepEqual(shown, [...shown].sort((a, b) => b - a));
 });

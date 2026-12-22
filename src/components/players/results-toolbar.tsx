@@ -6,7 +6,7 @@ import { SavedSearches } from "./saved-searches";
 import { useQueryUpdate } from "./use-query-update";
 
 const SORT_OPTIONS: [string, string][] = [
-  ["ovr", "Overall"], ["total", "Stat total"], ["spe", "Speed"], ["acc", "Acceleration"], ["sta", "Stamina"], ["str", "Strength"],
+  ["ovr", "Overall"], ["potential", "Potential"], ["total", "Stat total"], ["spe", "Speed"], ["acc", "Acceleration"], ["sta", "Stamina"], ["str", "Strength"],
   ["con", "Ball control"], ["pas", "Passing"], ["sho", "Shooting"], ["tac", "Tackling"], ["gkr", "GK reactions"], ["gkh", "GK handling"],
   ["height", "Height"], ["age", "Age (youngest)"], ["name", "Name"], ["newest", "Newest cards"],
 ];

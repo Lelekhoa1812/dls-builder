@@ -4,6 +4,7 @@ import { CARD_TYPES, ratingBand, statValue } from "@/lib/dls/stats";
 import { cn, fmtOvr } from "@/lib/utils";
 import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
+import { PotentialAfter } from "./players-list";
 import { FavouriteButton } from "@/components/favourites/favourite-button";
 
 const CARD_STATS = [
@@ -36,6 +37,7 @@ export function PlayerCard({ p }: { p: PlayerRow }) {
         <p className="truncate font-display text-lg font-bold uppercase leading-tight tracking-wide group-hover:text-accent">{p.display_name}</p>
         <p className="truncate text-xs text-ink-3">
           {p.team_name} · {p.year} · {fmtOvr(p.ovr_exact)}
+          <PotentialAfter p={p} />
         </p>
         <dl className="mt-2 grid grid-cols-4 gap-x-1 gap-y-1">
           {CARD_STATS.map(([label, out, gkKey]) => {

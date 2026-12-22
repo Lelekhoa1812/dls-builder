@@ -2,7 +2,7 @@
 import { Check, Link2, Minus, Plus, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { DEV_COEFFICIENTS, DEV_POINTS_TOTAL, STAT_LABELS, ratingBand, upgradeableStats, type StatKey, type Stats } from "@/lib/dls/stats";
-import { buildOvr, decodeBuild, efficiencyOrder, encodeBuild, fillStats, pointsSpent, potentialOvr, setStat, toDisplay } from "@/lib/dls/upgrade";
+import { buildOvr, canDevelop, decodeBuild, efficiencyOrder, encodeBuild, fillStats, pointsSpent, potentialOvr, setStat, toDisplay } from "@/lib/dls/upgrade";
 import { cn, floorOvr } from "@/lib/utils";
 
 const FIT: StatKey[] = ["spe", "acc", "sta", "str"];
@@ -12,7 +12,7 @@ export function UpgradeLab({ pos, stats, cardType, initial, fromUrl }: { pos: st
   const gk = pos === "GK";
   const keys = useMemo(() => upgradeableStats(pos), [pos]);
   const base = useMemo(() => toDisplay(stats, keys), [stats, keys]);
-  const locked = cardType !== "normal";
+  const locked = !canDevelop(cardType);
   const [cur, setCur] = useState(() => (initial && !locked ? decodeBuild(initial, keys, base) : null) ?? base);
   const [copied, setCopied] = useState(false);
 

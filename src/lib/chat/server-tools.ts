@@ -7,7 +7,8 @@ import { emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import { CARD_TYPES, POSITIONS, cardTypeLabel } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
 import { aggregatePlayers, quickSearch, getFacets, getPlayersByIds, getTeams, searchPlayers, topPerPosition } from "@/lib/server/players";
-import { age } from "@/lib/utils";
+import { cardPotential } from "@/lib/dls/upgrade";
+import { age, floorOvr } from "@/lib/utils";
 import { FILTER_DOCS } from "./filter-docs";
 import { assessFormation, describeFormation, listFormationsCompact } from "./formation-info";
 import { rankCandidates, resolveOne, type Candidate, type Resolution } from "./match";
@@ -21,7 +22,7 @@ const stat = (p: PlayerRow, k: string) => {
   return v == null ? null : Math.round(v) / 10;
 };
 
-export function compactPlayer(p: PlayerRow, opts: { stats?: boolean; extra?: string[] } = {}) {
+export function compactPlayer(p: PlayerRow, opts: { stats?: boolean; extra?: string[]; potential?: boolean } = {}) {
   const out: Record<string, unknown> = {
     id: p.id,
     name: p.display_name,
@@ -37,6 +38,7 @@ export function compactPlayer(p: PlayerRow, opts: { stats?: boolean; extra?: str
     height: p.height,
     foot: p.foot,
   };
+  if (opts.potential) out.potential = floorOvr(cardPotential(p));
   for (const k of opts.extra ?? []) out[k] = stat(p, k);
   if (opts.stats) {
     const keys = p.pos === "GK" ? ["spe", "acc", "str", "con", "pas", "gkr", "gkh"] : ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac"];
@@ -618,7 +620,7 @@ export function createServerTools(ctx: ToolContext) {
           page: res.page,
           returned: input.countOnly ? 0 : res.items.length,
           pageInfo: { page: res.page, perPage: per, totalPages: pages, hasNext: res.page < pages, ...(res.page < pages ? { nextPage: res.page + 1 } : {}) },
-          players: input.countOnly ? [] : res.items.map((p) => compactPlayer(p, { stats: input.withStats, extra: input.withStats ? [] : [...new Set([...statSort, ...statMins])] })),
+          players: input.countOnly ? [] : res.items.map((p) => compactPlayer(p, { stats: input.withStats, extra: input.withStats ? [] : [...new Set([...statSort, ...statMins])], potential: filters.sort === "potential" })),
           ...(facet ? { facet: { by: input.facet, groups: facet.groups, counts: facet.rows.map((r) => ({ [String(input.facet)]: r.key ?? "none", n: r.n, best: r.bestName })) } } : {}),
           applied: describeApplied(filters),
           resolved: [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard]

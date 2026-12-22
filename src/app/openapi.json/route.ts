@@ -32,7 +32,7 @@ const doc = {
           q("card", "Card types, comma-separated", str),
           q("foot", "Preferred foot", { type: "string", enum: ["Left", "Right", "Both"] }),
           ...["ovr", "height", "age"].flatMap((k) => [q(`${k}Min`, `Lowest ${k}`, int), q(`${k}Max`, `Highest ${k}`, int)]),
-          q("sort", "ovr, total, a stat key such as spe, height, age, name or newest", str),
+          q("sort", "ovr, potential (overall when fully developed), total, a stat key such as spe, height, age, name or newest", str),
           q("dir", "Sort direction", { type: "string", enum: ["asc", "desc"] }),
           q("page", "Page number, from 1", { type: "integer", minimum: 1 }),
           q("limit", "Cards per page", { type: "integer", minimum: 1 }),

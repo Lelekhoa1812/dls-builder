@@ -2,7 +2,7 @@ import { decodeReward, entryFee, entryRules, medals, passTiers } from "../src/li
 import { baselineOf, diffStats, signedShift } from "../src/lib/dls/version-diff";
 import assert from "node:assert/strict";
 import { age, fmtOvr } from "../src/lib/utils";
-import { decodeBuild, pointsSpent } from "../src/lib/dls/upgrade";
+import { cardPotential, decodeBuild, pointsSpent } from "../src/lib/dls/upgrade";
 import { test } from "node:test";
 import { refFromText } from "../src/components/compare/squad-chooser";
 import { addToSquad, reseat } from "../src/lib/dls/reseat";
@@ -173,4 +173,15 @@ test("entry rules never drop a rule silently, and a varying fee is a range", () 
   assert.deepEqual(entryRules({ Rules: { MinGoldMedals: 2, MinNationalPlayers: 3 } }), ["Another rule shown in the game"]);
   assert.equal(entryFee({ TeamFees: [170, 90, 190] }), "90–190 coins");
   assert.equal(entryFee({ TeamFees: [80] }), "80 coins");
+});
+
+test("potential adds a full development to a standard card and leaves a special card alone", () => {
+  const stats = { spe: 750, acc: 750, sta: 750, str: 750, con: 750, pas: 750, sho: 750, tac: 750 };
+  const card = (over: object) => ({ pos: "CM", card_type: "normal", stats, ovr_exact: "79.165", final_ovr: 79, ...over }) as never;
+  const p = cardPotential(card({}));
+  assert.ok(p > 89 && p < 89.3, `about ten points up, got ${p}`);
+  assert.equal(cardPotential(card({ card_type: "classic" })), 79.165);
+  // A keeper near the cap runs out of stat to buy before running out of points.
+  const gk = cardPotential(card({ pos: "GK", stats: { ...stats, gkr: 980, gkh: 980 } }));
+  assert.ok(gk < cardPotential(card({ pos: "GK", stats: { ...stats, gkr: 1000, gkh: 1000 } })) + 1e-9);
 });

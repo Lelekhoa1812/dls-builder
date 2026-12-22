@@ -98,7 +98,7 @@ export const filterFields = {
     .partial()
     .optional()
     .describe("Minimum value per stat on the in-game 0-100 scale, e.g. { spe: 85, sho: 80 }. Goalkeepers use gkr/gkh."),
-  sort: z.enum(SORTS).optional().describe("Sort key. Default ovr. Stat keys sort by that stat; 'newest' sorts by id."),
+  sort: z.enum(SORTS).optional().describe("Sort key. Default ovr. Stat keys sort by that stat; 'potential' is the overall when fully developed; 'newest' sorts by id."),
   dir: z.enum(["asc", "desc"]).optional().describe("Default desc (asc for name and age: youngest first)."),
 };
 

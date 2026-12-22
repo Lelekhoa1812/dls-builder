@@ -4,6 +4,8 @@ import { cached } from "./cache";
 import { filtersKey, type PlayerFilters } from "@/lib/dls/filters";
 import { cleanText } from "@/lib/ids";
 import { adaptersTo } from "@/lib/dls/formations";
+import { DEV_COEFFICIENTS, DEV_POINTS_TOTAL, GOALKEEPER, OUTFIELD, STAT_CAP, upgradeableStats } from "@/lib/dls/stats";
+import { efficiencyOrder } from "@/lib/dls/upgrade";
 import type { PlayerDetail, PlayerRow, Review, Team, VersionSnapshot } from "@/lib/dls/types";
 
 /** The decimal overall is capped just under the next whole number, so a stored 77.000 on a 76 card still reads as 76.9. */
@@ -11,8 +13,25 @@ export const LIST_COLUMNS = `id::int as id, display_name, name, fname, lname, po
   team_name, team_id, country, flag_code, height, weight, birth_year, birth_month, birth_day, foot, stats, total_stat, on_market,
   dynamic_level, has_photo, retired`;
 
+/**
+ * cardPotential() from lib/dls/upgrade as SQL, so the whole database can be sorted by it: fill each stat in the same order
+ * until the points run out, in the same 0.1 steps. tests/tools.test.ts checks the two against each other.
+ */
+function developedSql(pos: "GK" | "outfield"): string {
+  const { offset, weights } = pos === "GK" ? GOALKEEPER : OUTFIELD;
+  const w = weights as Record<string, number>;
+  const keys = efficiencyOrder(upgradeableStats(pos), pos === "GK");
+  const steps = keys.map(
+    (k, i) => `cross join lateral (select greatest(0, least(${STAT_CAP * 10} - coalesce(${k}, 0), floor((${DEV_POINTS_TOTAL} - round(pt_spent${i}, 3)) / ${DEV_COEFFICIENTS[k]} * 10 + 0.000000001))) as pt_up${i}) u${i}
+      cross join lateral (select pt_spent${i} + pt_up${i} * ${DEV_COEFFICIENTS[k]} / 10 as pt_spent${i + 1}, pt_gain${i} + pt_up${i} * ${w[k]} as pt_gain${i + 1}) s${i}`,
+  );
+  const base = Object.entries(w).map(([k, n]) => `coalesce(${k}, 0) * ${n}`).join(" + ");
+  return `(select (${offset} + ${base} + pt_gain${keys.length}) / 1e6 from (select 0::numeric as pt_spent0, 0::numeric as pt_gain0) s ${steps.join(" ")})`;
+}
+export const POTENTIAL_SQL = `(case when card_type <> 'normal' then least(ovr_exact, final_ovr + 0.999) when pos = 'GK' then ${developedSql("GK")} else ${developedSql("outfield")} end)`;
+
 const SORT_SQL: Record<string, string> = {
-  ovr: "ovr_exact", total: "total_stat", name: "display_name", age: "(birth_year * 10000 + coalesce(birth_month, 0) * 100 + coalesce(birth_day, 0))", height: "height", weight: "weight", newest: "id",
+  ovr: "ovr_exact", potential: POTENTIAL_SQL, total: "total_stat", name: "display_name", age: "(birth_year * 10000 + coalesce(birth_month, 0) * 100 + coalesce(birth_day, 0))", height: "height", weight: "weight", newest: "id",
   spe: "spe", acc: "acc", sta: "sta", str: "str", con: "con", pas: "pas", sho: "sho", tac: "tac", gkr: "gkr", gkh: "gkh",
 };
 

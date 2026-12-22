@@ -1,12 +1,25 @@
 import Link from "next/link";
 import type { PlayerRow } from "@/lib/dls/types";
 import { ratingBand, statValue } from "@/lib/dls/stats";
+import { cardPotential, canDevelop } from "@/lib/dls/upgrade";
 import { cn, fmtOvr } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
 
 const KEYS = [["SPE", "spe", "spe"], ["ACC", "acc", "acc"], ["STA", "sta", "gkr"], ["STR", "str", "str"], ["CON", "con", "con"], ["PAS", "pas", "pas"], ["SHO", "sho", "gkh"], ["TAC", "tac", "tac"]] as const;
+
+/** " → 95.3" after the exact overall, for a card that still has points to spend. */
+export function PotentialAfter({ p }: { p: PlayerRow }) {
+  if (!canDevelop(p.card_type)) return null;
+  return (
+    <>
+      <span aria-hidden> → </span>
+      <span className="sr-only"> overall, potential </span>
+      <span className="font-semibold text-ink-2">{fmtOvr(cardPotential(p))}</span>
+    </>
+  );
+}
 
 /** Phone layout of the results table: identity and OVR first, all eight stats in one compact row. */
 export function PlayersList({ items }: { items: PlayerRow[] }) {
@@ -30,7 +43,7 @@ export function PlayersList({ items }: { items: PlayerRow[] }) {
                 <PositionBadge pos={p.pos} />
                 <div className="flex flex-col items-center">
                   <Rating value={p.final_ovr} />
-                  <span className="text-[10px] tabular text-ink-3">{fmtOvr(p.ovr_exact)}</span>
+                  <span className="text-[10px] tabular text-ink-3">{fmtOvr(p.ovr_exact)}<PotentialAfter p={p} /></span>
                 </div>
               </div>
               <dl className="mt-2 grid grid-cols-8 gap-0.5 pl-14">

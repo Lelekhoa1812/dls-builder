@@ -21,11 +21,11 @@ export const STAT_LABELS: Record<StatKey, { short: string; long: string }> = {
   gkp: { short: "GKP", long: "GK positioning" },
 };
 
-const OUTFIELD = {
+export const OUTFIELD = {
   offset: 4_163_817,
   weights: { spe: 15731, acc: 12609, sta: 5413, str: 15288, con: 21112, pas: 10066, sho: 9913, tac: 9870 },
 };
-const GOALKEEPER = {
+export const GOALKEEPER = {
   offset: 4_165_000,
   weights: { str: 500, sta: 500, spe: 500, acc: 1000, con: 500, sho: 500, tac: 500, pas: 1000, gkh: 45600, gkr: 49400 },
 };

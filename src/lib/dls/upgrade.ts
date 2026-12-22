@@ -1,4 +1,5 @@
-import { DEV_COEFFICIENTS, DEV_POINTS_TOTAL, STAT_CAP, exactOvr, type StatKey, type Stats } from "./stats";
+import { DEV_COEFFICIENTS, DEV_POINTS_TOTAL, STAT_CAP, exactOvr, upgradeableStats, type StatKey, type Stats } from "./stats";
+import type { PlayerRow } from "./types";
 
 /** Values on the 0–100 display scale, one decimal. */
 export type Build = Partial<Record<StatKey, number>>;
@@ -60,6 +61,14 @@ export function potentialOvr(pos: string, baseRaw: Stats, keys: StatKey[]) {
   const base = toDisplay(baseRaw, keys);
   const full = fillStats(base, base, efficiencyOrder(keys, pos === "GK"));
   return exactOvr(pos, toRaw(baseRaw, full));
+}
+
+/** Only standard cards have development points. Every other type arrives fully developed. */
+export const canDevelop = (cardType: string) => cardType === "normal";
+
+/** The overall a card reaches fully developed. A special card is already there, so it keeps the overall it shows. */
+export function cardPotential(p: Pick<PlayerRow, "pos" | "card_type" | "stats" | "ovr_exact" | "final_ovr">): number {
+  return canDevelop(p.card_type) ? potentialOvr(p.pos, p.stats, upgradeableStats(p.pos)) : Number(p.ovr_exact ?? p.final_ovr);
 }
 
 export function encodeBuild(build: Build, keys: StatKey[]) {

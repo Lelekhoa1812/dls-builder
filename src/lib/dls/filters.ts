@@ -2,7 +2,7 @@ import { z } from "zod";
 import { cleanText } from "@/lib/ids";
 import { OUTFIELD_STATS, POSITIONS } from "./stats";
 
-export const SORTS = ["ovr", "total", "name", "age", "height", "weight", "newest", ...OUTFIELD_STATS, "gkr", "gkh"] as const;
+export const SORTS = ["ovr", "potential", "total", "name", "age", "height", "weight", "newest", ...OUTFIELD_STATS, "gkr", "gkh"] as const;
 export type SortKey = (typeof SORTS)[number];
 
 const csv = z
