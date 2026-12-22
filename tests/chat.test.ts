@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { UIMessage } from "ai";
 import { rankCandidates, resolveOne, type Candidate } from "../src/lib/chat/match";
-import { truncateBefore, trimSnapshots, isReadonlySteer, safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, hasStuckTool, isAsking, lastTypedIndex, looksUnfinished, needsCompaction, resumePoint, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
+import { modelHistory, saveChat, loadChat, truncateBefore, trimSnapshots, isReadonlySteer, safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, hasStuckTool, isAsking, lastTypedIndex, looksUnfinished, needsCompaction, resumePoint, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
 import { trimToolResults } from "../src/lib/chat/context";
 import { assessFormation, describeFormation } from "../src/lib/chat/formation-info";
 import { INSTRUCTIONS } from "../src/lib/chat/prompt";
@@ -258,10 +258,10 @@ test("rewind keeps only the messages before the chosen one", () => {
 
 test("squad snapshots keep only the newest entries", () => {
   const snaps: Record<string, number> = {};
-  for (let i = 0; i < 65; i++) snaps[`m${i}`] = i;
+  for (let i = 0; i < 155; i++) snaps[`m${i}`] = i;
   const kept = trimSnapshots(snaps);
-  assert.equal(Object.keys(kept).length, 60);
-  assert.equal(kept.m64, 64);
+  assert.equal(Object.keys(kept).length, 150);
+  assert.equal(kept.m154, 154);
   assert.equal(kept.m4, undefined);
 });
 
@@ -413,4 +413,44 @@ test("a reply that broke off resumes from its last tool call without repeating h
   assert.deepEqual(states(resumePoint(chat(done, loading, { type: "text", text: "Your squad has a weak" }))), ["output-available", "output-error"]);
   assert.equal(resumePoint(chat(loading)), null);
   assert.equal(resumePoint(chat({ type: "text", text: "Your" })), null);
+});
+
+test("a long chat stays whole; only the copy sent to the model is compacted, at stable points", () => {
+  const msgs: UIMessage[] = [];
+  const sent: string[] = [];
+  for (let i = 0; i < 60; i++) {
+    msgs.push(user(`u${i}`, `Request number ${i}: ${"build a fast side ".repeat(40)}`));
+    const view = modelHistory(msgs);
+    assert.equal(view.at(-1)!.id, `u${i}`);
+    assert.ok(view.length <= 13, `bounded, got ${view.length}`);
+    // Within a turn the view only grows, so the provider's prompt cache keeps hitting.
+    const withReply = [...msgs, asst(`a${i}`, [searchPart(25), { type: "text", text: `Done ${i}` }])];
+    assert.deepEqual(modelHistory(withReply).slice(0, view.length), view);
+    msgs.push(withReply.at(-1)!);
+    sent.push(JSON.stringify(view));
+  }
+  assert.equal(msgs.length, 120, "nothing was removed from the conversation");
+  assert.ok(!JSON.stringify(msgs).includes(SUMMARY_MARK), "the originals are not rewritten");
+  assert.ok(sent.at(-1)!.includes(SUMMARY_MARK) && sent.at(-1)!.includes("Request number 5"));
+});
+
+test("the saved chat keeps every message, and keeps the newest when storage is full", () => {
+  const store = new Map<string, string>();
+  let quota = Infinity;
+  const g = globalThis as { localStorage?: unknown };
+  const before = g.localStorage;
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, removeItem: (k: string) => store.delete(k), setItem: (k: string, v: string) => { if (v.length > quota) throw new Error("QuotaExceededError"); store.set(k, v); } };
+  try {
+    const msgs = Array.from({ length: 100 }, (_, i) => [user(`u${i}`, `ask ${i}`), asst(`a${i}`, [{ type: "text", text: "x".repeat(200) }])]).flat();
+    saveChat(msgs);
+    assert.equal(loadChat().length, 200);
+    quota = 20_000;
+    saveChat(msgs);
+    const kept = loadChat();
+    assert.ok(kept.length > 0 && kept.length < 200);
+    assert.equal(kept.at(-1)!.id, "a99");
+    assert.equal(kept[0].role, "user");
+  } finally {
+    g.localStorage = before;
+  }
 });

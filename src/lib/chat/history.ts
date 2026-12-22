@@ -1,9 +1,9 @@
 import type { UIMessage } from "ai";
 import { estimateTokens } from "./context";
 
-/** Conversation limits. Kept small so a long chat stays cheap, fast and inside the model's context. */
+/** Conversation limits. What is sent stays small, so a long chat stays cheap and fast. What the user sees is kept far longer. */
 export const SEND_LIMIT = 40; // messages sent to the model per request
-export const STORE_LIMIT = 80; // messages kept on this device
+export const STORE_LIMIT = 300; // messages kept on this device
 export const STORAGE_KEY = "dls:ai-chat:v1";
 
 type AnyPart = UIMessage["parts"][number] & Record<string, unknown>;
@@ -77,7 +77,7 @@ export function loadChat(): UIMessage[] {
 // ---- rewind and edit: each sent message keeps the squad as it was just before it ----------------------------------
 
 export const SQUADS_KEY = "dls:ai-chat-squads:v1";
-const SQUADS_LIMIT = 60;
+const SQUADS_LIMIT = 150; // one per sent message, so Rewind works as far back as the saved chat goes
 
 /** The conversation before the message with this id, or null when there is no such message. */
 export function truncateBefore(messages: UIMessage[], id: string): UIMessage[] | null {
@@ -109,12 +109,15 @@ export function saveSquadSnapshots<T>(snaps: Record<string, T>) {
 }
 
 export function saveChat(messages: UIMessage[]) {
-  try {
-    if (!messages.length) return localStorage.removeItem(STORAGE_KEY);
-    const trimmed = slimMessages(boundHistory(messages, STORE_LIMIT), 0);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 1, savedAt: Date.now(), messages: trimmed }));
-  } catch {
-    // Storage full or blocked: the conversation still works for this visit.
+  // When storage is full, keep the newest part that fits instead of leaving an out-of-date copy behind.
+  for (let limit = STORE_LIMIT; limit >= 10; limit = Math.floor(limit / 2)) {
+    try {
+      if (!messages.length) return localStorage.removeItem(STORAGE_KEY);
+      const trimmed = slimMessages(boundHistory(messages, limit), 0);
+      return localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 1, savedAt: Date.now(), messages: trimmed }));
+    } catch {
+      // Full or blocked: try a shorter history. The conversation still works for this visit either way.
+    }
   }
 }
 
@@ -223,8 +226,7 @@ export const needsCompaction = (messages: UIMessage[]) => messages.filter((m) =>
 
 /**
  * Rolling compaction: everything before the last few user turns becomes one deterministic summary, folded into
- * the first kept user message. Done once, then stored, so later requests only append and a provider's prompt
- * cache keeps hitting. The user's goals, tool facts, answers and squad changes survive; verbose results do not.
+ * the first kept user message. The user's goals, tool facts, answers and squad changes survive; verbose results do not.
  */
 export function compactConversation(messages: UIMessage[]): UIMessage[] {
   const userIdx = messages.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0);
@@ -256,6 +258,19 @@ export function compactConversation(messages: UIMessage[]): UIMessage[] {
   const first = rest[0];
   const summaryPart = { type: "text" as const, text: `${SUMMARY_MARK}\nEarlier in this conversation (compacted):\n${body}` };
   return [{ ...first, parts: [summaryPart, ...first.parts.filter((p) => !(p.type === "text" && p.text.startsWith(SUMMARY_MARK)))] }, ...rest.slice(1)];
+}
+
+/**
+ * What the model is sent. The screen and the device keep the whole conversation; this compacts a copy of it, at the same
+ * points every time (before each new user message), so later requests only append and a provider's prompt cache keeps hitting.
+ */
+export function modelHistory(messages: UIMessage[]): UIMessage[] {
+  let out: UIMessage[] = [];
+  for (const m of messages) {
+    if (m.role === "user" && needsCompaction(out)) out = compactConversation(out);
+    out.push(m);
+  }
+  return out;
 }
 
 /** True when a tool call was left without a result, e.g. after a dropped connection. A question counts only once the chat has moved past it. */

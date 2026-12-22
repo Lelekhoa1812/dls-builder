@@ -4,7 +4,7 @@ import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIs
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, mirrorSearchToPicker, runClientTool, serialQueue, snapshotSquad, summarise, type BuilderController, type PickerFilters, type PickerState } from "@/lib/chat/client-tools";
-import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, SUMMARY_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, isAsking, lastTypedIndex, loadChat, resumePoint, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, SUMMARY_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, modelHistory, hasStuckTool, isAsking, lastTypedIndex, loadChat, resumePoint, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import type { SquadState } from "@/lib/dls/squad";
 
 /** What a rewind puts back: the squad and the picker filters as they were just before a message. */
@@ -35,7 +35,7 @@ const bridge: { controller: BuilderController | null } = { controller: null };
 const transport = new DefaultChatTransport({
   api: "/api/chat",
   prepareSendMessagesRequest: ({ messages }) => ({
-    body: { messages: boundHistory(slimMessages(messages), SEND_LIMIT), squad: bridge.controller ? snapshotSquad(bridge.controller.getSquad()) : undefined },
+    body: { messages: boundHistory(slimMessages(modelHistory(messages)), SEND_LIMIT), squad: bridge.controller ? snapshotSquad(bridge.controller.getSquad()) : undefined },
   }),
 });
 
@@ -172,16 +172,12 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-time restore
   }, []);
 
-  // Persist after each completed response; compact old turns once the chat is long (and idle).
+  // Persist after each completed response.
   useEffect(() => {
     if (!hydrated || (status !== "ready" && status !== "error")) return;
     const idle = run.current.cancelled || run.current.running === 0;
     if (idle && hasStuckTool(messages)) {
       setMessages(sanitizeStored(messages, true));
-      return;
-    }
-    if (needsCompaction(messages)) {
-      setMessages(compactConversation(messages));
       return;
     }
     saveChat(messages);
