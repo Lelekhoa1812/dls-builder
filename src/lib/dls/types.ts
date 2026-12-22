@@ -19,6 +19,8 @@ export type PlayerRow = {
   height: number | null;
   weight: number | null;
   birth_year: number | null;
+  birth_month: number | null;
+  birth_day: number | null;
   foot: string | null;
   stats: Stats;
   total_stat: number | null;
@@ -29,8 +31,10 @@ export type PlayerRow = {
 };
 
 export type PlayerDetail = PlayerRow & {
-  birth_month: number | null;
-  birth_day: number | null;
+  /** The team named on the card, when it is one with its own page. */
+  club: { id: number; slug: string } | null;
+  /** False when every card from the nation has been removed from the game. */
+  has_nation_page: boolean;
   jersey_number: number | null;
   boot: number | null;
   game_version: string | null;

@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { currentUser, displayNameSchema, endAllSessions, isAdmin, nameTaken, verifyPassword } from "@/lib/server/auth";
 import { query } from "@/lib/server/db";
@@ -18,7 +19,8 @@ export const PATCH = route(async (req: Request) => {
   if (await nameTaken(name, user.id)) return problem(409, "That name is taken");
   await query(`update users set display_name = $2 where id = $1`, [user.id, name]);
   // Reviews store the author's name, so bring earlier ones into line.
-  await query(`update player_reviews set author = $2 where user_id = $1`, [user.id, name]);
+  const renamed = await query<{ player_id: string }>(`update player_reviews set author = $2 where user_id = $1 returning player_id`, [user.id, name]);
+  for (const r of renamed) revalidatePath(`/players/${r.player_id}`);
   return Response.json({ ok: true, name });
 });
 
@@ -32,6 +34,7 @@ export const DELETE = route(async (req: Request) => {
   if (!parsed.success) return problem(422, "Enter your password to confirm");
   const row = (await query<{ password_hash: string }>(`select password_hash from users where id = $1`, [user.id]))[0];
   if (!row || !(await verifyPassword(parsed.data.password, row.password_hash))) return problem(403, "Wrong password");
+  const reviewed = await query<{ player_id: string }>(`select player_id from player_reviews where user_id = $1`, [user.id]);
   // One statement, so a failure part-way cannot leave half an account. Sessions and favourites go with the user row.
   await query(
     `with liked as (delete from squad_votes where voter = 'u:' || $1::text returning squad_id),
@@ -42,5 +45,6 @@ export const DELETE = route(async (req: Request) => {
     [user.id],
   );
   await endAllSessions(user.id);
+  for (const r of reviewed) revalidatePath(`/players/${r.player_id}`);
   return Response.json({ ok: true });
 });

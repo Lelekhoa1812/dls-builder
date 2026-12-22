@@ -18,22 +18,44 @@ const ascii = (s: string) =>
   s.replace(/[øØ]/g, "o").replace(/[æÆ]/g, "ae").replace(/ß/g, "ss").replace(/[đĐ]/g, "d").replace(/[łŁ]/g, "l")
     .normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-async function upsert(table: string, rows: Record<string, unknown>[], conflict: string, batch = 800) {
-  if (!rows.length) return;
-  const keys = new Set(conflict.split(",").map((c) => c.trim()));
-  const cols = Object.keys(rows[0]).filter((c) => !keys.has(c));
-  const onConflict = cols.length ? `do update set ${cols.map((c) => `${c} = excluded.${c}`).join(", ")}` : "do nothing";
+type Load = { table: string; rows: Record<string, unknown>[]; conflict: string; /** Only ever grows, so a clear drop means a bad download. */ stable?: boolean };
+
+/** Refuses a download that is empty or much smaller than what is live, before anything is touched. */
+async function guard(loads: Load[]) {
+  const problems: string[] = [];
+  for (const { table, rows, stable } of loads) {
+    const live = Number((await sql.query(`select count(*)::int as n from ${table}`))[0].n);
+    if (!rows.length && live) problems.push(`${table}: the download is empty, ${live} rows are live`);
+    else if (stable && rows.length < live * 0.9) problems.push(`${table}: ${rows.length} rows, down from ${live}`);
+  }
+  if (problems.length && process.env.ALLOW_SHRINK !== "1") throw new Error(`Refusing to load. Set ALLOW_SHRINK=1 if this is expected.\n${problems.join("\n")}`);
+}
+
+/** Loads rows into an empty copy of the table. The live table is not touched. Returns the columns that were filled. */
+async function stage({ table, rows }: Load, batch = 1500): Promise<string[]> {
+  await sql.query(`drop table if exists sync_stage.${table}`);
+  await sql.query(`create unlogged table sync_stage.${table} (like public.${table} including defaults)`);
+  if (!rows.length) return [];
+  const known = (await sql.query(`select column_name from information_schema.columns where table_schema = 'public' and table_name = $1`, [table])).map((r) => r.column_name as string);
+  // A column the source has added is ignored until the schema has it.
+  const cols = known.filter((c) => rows.some((r) => c in r));
   for (let i = 0; i < rows.length; i += batch) {
-    const chunk = rows.slice(i, i + batch);
     await sql.query(
-      `insert into ${table} (${Object.keys(rows[0]).join(", ")})
-       select ${Object.keys(rows[0]).join(", ")} from jsonb_populate_recordset(null::${table}, $1::jsonb)
-       on conflict (${conflict}) ${onConflict}`,
-      [JSON.stringify(chunk)],
+      `insert into sync_stage.${table} (${cols.join(", ")}) select ${cols.join(", ")} from jsonb_populate_recordset(null::public.${table}, $1::jsonb)`,
+      [JSON.stringify(rows.slice(i, i + batch))],
     );
     process.stdout.write(`\r${table}: ${Math.min(i + batch, rows.length)}/${rows.length}`);
   }
   process.stdout.write("\n");
+  return cols;
+}
+
+/** Copies a loaded table over the live one. */
+function promote({ table, conflict }: Load, cols: string[]) {
+  const keys = conflict.split(",").map((c) => c.trim());
+  const rest = cols.filter((c) => !keys.includes(c));
+  return `insert into ${table} (${cols.join(", ")}) select ${cols.join(", ")} from sync_stage.${table}
+    on conflict (${conflict}) ${rest.length ? `do update set ${rest.map((c) => `${c} = excluded.${c}`).join(", ")}` : "do nothing"}`;
 }
 
 type RawPlayer = Record<string, any> & { id: number; stats: Stats; pos: string };
@@ -64,11 +86,6 @@ async function main() {
   }
   console.log("schema applied");
 
-  // Replace reference data wholesale (user tables are untouched).
-  await sql.query("truncate player_versions, player_version_changes, player_version_new, seasons, events, drafts, classic_tours");
-  await sql.query("delete from game_versions where key not in (select distinct version_key from player_versions)");
-  await sql.query("truncate teams");
-
   const teams = loadJson<Team[]>("embedded_teams");
   const used = new Set<string>();
   const teamRows = teams.map((t) => {
@@ -77,10 +94,6 @@ async function main() {
     used.add(slug);
     return { id: t.id, name: t.name, full_name: t.fullName || t.name, slug, kind: t.kind, league: t.league, formation: t.formation, rating: t.rating, attack: t.attack, midfield: t.midfield, defence: t.defence };
   });
-  await upsert("teams", teamRows, "id");
-
-  await upsert("game_versions", load("game_versions"), "key");
-
   const gameNames = loadJson<Record<string, { n?: string; f?: string; l?: string }>>("embedded_game_names");
   const players = load<RawPlayer>("players").map((p) => {
     const g = p.game_name ?? gameNames[p.id];
@@ -89,7 +102,7 @@ async function main() {
     const s = p.stats ?? {};
     return {
       id: p.id, name: p.name, fname: p.fname, lname: p.lname, display_name: display, pos: p.pos, sec_pos: p.sec_pos,
-      year: p.year, rating: p.rating, final_ovr: p.final_ovr, ovr_exact: Number(exactOvr(p.pos, s).toFixed(3)),
+      year: p.year, rating: p.rating, final_ovr: p.final_ovr, ovr_exact: Math.floor(exactOvr(p.pos, s) * 1000 + 1e-6) / 1000,
       card_type: p.card_type, card_type_priority: p.card_type_priority, pos_priority: p.pos_priority,
       team_name: p.team_name, team_id: p.team_id, country: p.country, flag_code: p.flag_code,
       height: p.height, weight: p.weight, birth_year: p.birth_year, birth_month: p.birth_month, birth_day: p.birth_day,
@@ -103,20 +116,37 @@ async function main() {
   });
   const mismatch = players.filter((p) => Math.floor(p.ovr_exact) !== p.final_ovr).length;
   console.log(`OVR model check: ${players.length - mismatch}/${players.length} cards match floor(exact OVR)`);
-  await upsert("players", players, "id");
+  if (mismatch > players.length * 0.01) throw new Error("Over 1% of cards no longer match the overall formula. The source's stats have probably changed shape.");
 
-  await upsert("player_versions", load("player_versions"), "player_id, version_key", 1500);
-  await upsert("player_version_changes", load("player_version_changes"), "player_id, from_key, to_key");
-  await upsert("player_version_new", load("player_version_new"), "version_key, player_id");
-  await upsert("seasons", load("seasons"), "id");
-  await upsert("events", load("events"), "id");
-  await upsert("drafts", load("drafts"), "id");
-  await upsert("classic_tours", load("classic_tours"), "id");
+  const loads: Load[] = [
+    { table: "teams", rows: teamRows, conflict: "id", stable: true },
+    { table: "game_versions", rows: load("game_versions"), conflict: "key", stable: true },
+    { table: "players", rows: players, conflict: "id", stable: true },
+    { table: "player_versions", rows: load("player_versions"), conflict: "player_id, version_key", stable: true },
+    { table: "player_version_changes", rows: load("player_version_changes"), conflict: "player_id, from_key, to_key" },
+    { table: "player_version_new", rows: load("player_version_new"), conflict: "version_key, player_id" },
+    { table: "seasons", rows: load("seasons"), conflict: "id", stable: true },
+    { table: "events", rows: load("events"), conflict: "id" },
+    { table: "drafts", rows: load("drafts"), conflict: "id" },
+    { table: "classic_tours", rows: load("classic_tours"), conflict: "id" },
+  ];
+  await guard(loads);
 
+  await sql.query("create schema if not exists sync_stage");
+  const cols = new Map<string, string[]>();
+  for (const l of loads) cols.set(l.table, await stage(l));
+
+  // One transaction: visitors see the old data or the new data, and a failure changes nothing. User tables are untouched.
   const manifest = JSON.parse(readFileSync("data/source/manifest.json", "utf8"));
-  await sql.query("insert into sync_runs (finished_at, counts, source) values (now(), $1, $2)", [JSON.stringify(manifest.counts), manifest.source]);
-  await sql.query("analyze");
+  await sql.transaction([
+    sql.query("truncate player_versions, player_version_changes, player_version_new, seasons, events, drafts, classic_tours, teams"),
+    sql.query("delete from game_versions where key not in (select key from sync_stage.game_versions)"),
+    ...loads.filter((l) => cols.get(l.table)!.length).map((l) => sql.query(promote(l, cols.get(l.table)!))),
+    sql.query("insert into sync_runs (finished_at, counts, source) values (now(), $1, $2)", [JSON.stringify(manifest.counts), manifest.source]),
+  ]);
   await flushCache();
+  for (const l of loads) await sql.query(`drop table if exists sync_stage.${l.table}`);
+  await sql.query("analyze");
   console.log("seed complete");
 }
 

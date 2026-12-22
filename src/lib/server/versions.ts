@@ -89,7 +89,7 @@ export async function listVersions(): Promise<VersionSummary[]> {
       RawMeta & { players: number; new_cards: number; upgrades: number; downgrades: number }
     >(
       `select g.key, g.game, g.label, g.game_build, g.captured_at, g.note,
-         (select count(*)::int from player_versions v where v.version_key = g.key) as players,
+         (select count(*)::int from player_versions v join players p on p.id = v.player_id where v.version_key = g.key and not p.hidden) as players,
          (select count(*)::int from player_version_new n join players p on p.id = n.player_id
            where n.version_key = g.key and not p.hidden) as new_cards,
          (select count(*)::int from player_version_changes c join players p on p.id = c.player_id
@@ -153,7 +153,7 @@ export async function getVersionDetail(key: string): Promise<VersionDetail | nul
     const [counts, upgrades, downgrades, fresh] = await Promise.all([
       query<{ players: number; upgrades: number; downgrades: number; new_cards: number }>(
         `select
-           (select count(*)::int from player_versions where version_key = $1) as players,
+           (select count(*)::int from player_versions v join players p on p.id = v.player_id where v.version_key = $1 and not p.hidden) as players,
            (select count(*)::int from player_version_changes c join players p on p.id = c.player_id
              where c.to_key = $1 and c.ovr_delta > 0 and not p.hidden) as upgrades,
            (select count(*)::int from player_version_changes c join players p on p.id = c.player_id

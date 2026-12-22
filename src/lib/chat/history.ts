@@ -40,7 +40,7 @@ export function slimMessages(messages: UIMessage[], keepFull = 1): UIMessage[] {
   });
 }
 
-/** Repair a conversation restored from storage: nothing may stay "streaming" or waiting on a tool that will never answer. */
+/** Repair a conversation: nothing may stay "streaming" or waiting on a tool that will never answer. `keepAsk` leaves a question at the very end open. */
 export function sanitizeStored(messages: unknown, keepAsk = false): UIMessage[] {
   if (!Array.isArray(messages)) return [];
   const out: UIMessage[] = [];
@@ -51,7 +51,7 @@ export function sanitizeStored(messages: unknown, keepAsk = false): UIMessage[] 
     const parts = m.parts
       .map((part) => {
         const p = part as AnyPart;
-        if (isTool(p) && (p.state === "input-streaming" || p.state === "input-available") && !(keepAsk && p.type === "tool-ask_user")) {
+        if (isTool(p) && (p.state === "input-streaming" || p.state === "input-available") && !(keepAsk && p.type === "tool-ask_user" && p.state === "input-available" && raw === messages[messages.length - 1])) {
           return { ...p, state: "output-error", errorText: "Interrupted before it finished.", input: p.input ?? {} } as UIMessage["parts"][number];
         }
         if ((p.type === "text" || p.type === "reasoning") && p.state === "streaming") return { ...p, state: "done" } as UIMessage["parts"][number];
@@ -68,7 +68,7 @@ export function loadChat(): UIMessage[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const d = JSON.parse(raw) as { v?: number; messages?: unknown };
-    return d.v === 1 ? sanitizeStored(d.messages) : [];
+    return d.v === 1 ? sanitizeStored(d.messages, true) : [];
   } catch {
     return [];
   }
@@ -118,6 +118,17 @@ export function saveChat(messages: UIMessage[]) {
   }
 }
 
+/**
+ * A reply that broke off after doing something, ready to be continued: cut back to its last tool call, so half a sentence is
+ * not repeated, with any call that never finished marked as interrupted. Null when nothing was done and it can simply start over.
+ */
+export function resumePoint(messages: UIMessage[]): UIMessage[] | null {
+  const last = messages.at(-1);
+  if (last?.role !== "assistant" || !last.parts.some((p) => isTool(p as AnyPart) && (p as AnyPart).state === "output-available")) return null;
+  const end = last.parts.findLastIndex((p) => isTool(p as AnyPart));
+  return sanitizeStored([...messages.slice(0, -1), { ...last, parts: last.parts.slice(0, end + 1) }]);
+}
+
 /** How many tool calls happened since the user's last message. */
 export function toolCallsThisTurn(messages: UIMessage[]): number {
   const lastUser = messages.map((m) => m.role).lastIndexOf("user");
@@ -135,6 +146,13 @@ export const CONTINUE_MARK = "[continue]";
 export const CONTINUE_TEXT = `${CONTINUE_MARK} You stopped before finishing. If the request still needs changes, make them now with the tools, then give the final answer. If it is finished, reply with the final answer only and no tool calls.`;
 /** Messages the app sends to the model on its own, not typed by the user. */
 export const hiddenUserText = (t: string) => [STATE_MARK, SUMMARY_MARK, RETRY_MARK, CONTINUE_MARK, STEER_READONLY_MARK].some((h) => t.startsWith(h));
+/** Where the last message the user typed is. Messages the app sent on its own (nudges) do not count. -1 when there is none. */
+export const lastTypedIndex = (messages: UIMessage[]) => messages.findLastIndex((m) => m.role === "user" && m.parts.some((p) => p.type === "text" && !hiddenUserText(p.text)));
+/** True while the last message is a question the user has not answered. */
+export const isAsking = (messages: UIMessage[]) => {
+  const last = messages.at(-1);
+  return last?.role === "assistant" && last.parts.some((p) => p.type === "tool-ask_user" && (p as { state?: string }).state === "input-available");
+};
 /** True when a reply ends on a step it announced but did not take ("Let me check the bench.", "Here is the summary:"). */
 export function looksUnfinished(text: string): boolean {
   const t = text.replace(/\s+/g, " ").trim().slice(-240);
@@ -145,8 +163,14 @@ export function looksUnfinished(text: string): boolean {
 export const STEER_READONLY_MARK = "[steer-readonly]";
 export const STEER_READONLY_TEXT = `${STEER_READONLY_MARK} The user steered you to stop acting. Answer in text only: make no builder changes this turn.`;
 /** True when a steer reads as "stop / only tell me / don't change" rather than a new instruction to act. */
-export const isReadonlySteer = (t: string) =>
-  /\b(stop|only|just (tell|say|give|show|answer)|don'?t|do not|no changes?|without changing|keep (it|the squad|everything|the best))\b/i.test(t);
+export const isReadonlySteer = (t: string) => {
+  const x = t.trim().replace(/[’]/g, "'");
+  if (/\b(just|only) (tell|say|answer|explain|show)\b/i.test(x)) return true;
+  // "Don't change the keeper, swap the left back" still asks for a change.
+  if (/\b(swap|replace|add|remove|use|sign|pick|put|move|make|switch|try|instead|build me|fill|change|get|find|upgrade|improve|bring|go back)\b/i.test(x.replace(/\b(don't|do not|never|without|stop)\s+\w+/gi, ""))) return false;
+  return /^\W*(please\s+)?stop(\W+(it|now|there|here|please|that|building|changing|things))*\W*$/i.test(x)
+    || /\b((just|only) (tell|say|give|show|answer|explain)|(don't|do not|stop) (change|changing|touch|edit|editing|apply|build|building|do)|no (more )?changes?|without changing|keep (it|the squad|everything|the best))\b/i.test(x);
+};
 /** True when no tool is mid-flight, so the run can be stopped without leaving a call with no result. */
 export function safeToSteer(messages: UIMessage[]): boolean {
   const last = messages.at(-1);
@@ -155,13 +179,8 @@ export function safeToSteer(messages: UIMessage[]): boolean {
 }
 /** True when this user turn ended on an unfinished reply, after tools ran, and we have not nudged it yet. */
 export function unfinishedTurn(messages: UIMessage[]): boolean {
-  let i = -1;
-  messages.forEach((m, k) => {
-    if (m.role !== "user") return;
-    const head = m.parts.find((p) => p.type === "text") as { text: string } | undefined;
-    if (!head || !hiddenUserText(head.text)) i = k;
-  });
-  if (i < 0 || messages.slice(i + 1).some((m) => m.role === "user")) return false;
+  const i = lastTypedIndex(messages);
+  if (i < 0 || isAsking(messages) || messages.slice(i + 1).some((m) => m.role === "user")) return false;
   const last = messages.at(-1);
   if (!last || last.role !== "assistant" || !toolCallsThisTurn(messages)) return false;
   return looksUnfinished(last.parts.map((p) => (p.type === "text" ? (p as { text: string }).text : "")).join(" "));
@@ -239,6 +258,6 @@ export function compactConversation(messages: UIMessage[]): UIMessage[] {
   return [{ ...first, parts: [summaryPart, ...first.parts.filter((p) => !(p.type === "text" && p.text.startsWith(SUMMARY_MARK)))] }, ...rest.slice(1)];
 }
 
-/** True when a finished turn left a (non-question) tool call without a result, e.g. after a dropped connection. */
+/** True when a tool call was left without a result, e.g. after a dropped connection. A question counts only once the chat has moved past it. */
 export const hasStuckTool = (messages: UIMessage[]) =>
-  messages.some((m) => m.role === "assistant" && m.parts.some((p) => isTool(p as AnyPart) && ((p as AnyPart).state === "input-available" || (p as AnyPart).state === "input-streaming") && (p as AnyPart).type !== "tool-ask_user"));
+  messages.some((m, i) => m.role === "assistant" && m.parts.some((p) => isTool(p as AnyPart) && ((p as AnyPart).state === "input-available" || (p as AnyPart).state === "input-streaming") && !((p as AnyPart).type === "tool-ask_user" && (p as AnyPart).state === "input-available" && i === messages.length - 1)));

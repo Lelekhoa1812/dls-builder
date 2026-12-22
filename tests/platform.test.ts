@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { age, fmtOvr } from "../src/lib/utils";
+import { decodeBuild, pointsSpent } from "../src/lib/dls/upgrade";
 import { test } from "node:test";
 import { refFromText } from "../src/components/compare/squad-chooser";
 import { addToSquad, reseat } from "../src/lib/dls/reseat";
@@ -103,4 +105,28 @@ test("the in-memory limit allows the maximum, blocks the next and resets", () =>
   assert.ok(!limitLocal("t", "x", 3, 1000, 999).success);
   assert.ok(limitLocal("t", "y", 3, 1000, 999).success);
   assert.ok(limitLocal("t", "x", 3, 1000, 1000).success);
+});
+
+test("overall is cut to one decimal, like the game, never rounded up past the card", () => {
+  assert.equal(fmtOvr("87.960"), "87.9");
+  assert.equal(fmtOvr(88), "88.0");
+  assert.equal(fmtOvr(87.3), "87.3");
+  assert.equal(fmtOvr(null), "–");
+});
+
+test("age counts the birthday when the card has one", () => {
+  const now = new Date("2026-12-22T00:00:00Z");
+  assert.equal(age({ birth_year: 2000, birth_month: 12, birth_day: 22 }, now), 26);
+  assert.equal(age({ birth_year: 2000, birth_month: 12, birth_day: 23 }, now), 25);
+  assert.equal(age({ birth_year: 2000 }, now), 26);
+  assert.equal(age({ birth_year: null }, now), null);
+});
+
+test("a shared build is refitted to the card's current stats and points", () => {
+  const keys = ["spe", "acc"] as const;
+  const base = { spe: 80, acc: 70 };
+  assert.deepEqual(decodeBuild("700.750", [...keys], base), { spe: 80, acc: 75 });
+  const greedy = decodeBuild("5000.5000", [...keys], base)!;
+  assert.ok(greedy.spe! <= 100 && pointsSpent(base, greedy) <= 100);
+  assert.equal(decodeBuild("1.2.3", [...keys], base), null);
 });

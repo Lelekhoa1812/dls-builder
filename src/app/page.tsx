@@ -11,8 +11,10 @@ import { SITE_NAME, SITE_URL } from "@/lib/site";
 import { HomeSearch } from "./home-search";
 import { FORMATION_NAMES } from "@/lib/dls/formations";
 
+/** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
+export const revalidate = 3600;
 
-const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year: "numeric" });
+const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year: "numeric", timeZone: "Australia/Sydney" });
 
 export const metadata = { alternates: { canonical: "/" } };
 
@@ -132,7 +134,7 @@ export default async function Home() {
         <section className="border-t border-line py-10" aria-labelledby="new-h">
           <div className="mb-4 flex items-end justify-between">
             <h2 id="new-h" className="font-display text-3xl font-bold uppercase tracking-wide">New cards</h2>
-            <Link href={`/versions/${detail.version.key}#new`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">All {nf.format(detail.totals.newCards)}</Link>
+            <Link href={`/versions/${detail.version.key}#new-cards`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">All {nf.format(detail.totals.newCards)}</Link>
           </div>
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
             {detail.newCards.slice(0, 8).map((c) => (

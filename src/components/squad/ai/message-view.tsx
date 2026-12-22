@@ -5,19 +5,38 @@ import { Fragment, type ReactNode, useState } from "react";
 import { cn } from "@/lib/utils";
 import { CONTINUE_MARK, RETRY_MARK, STATE_MARK, STEER_READONLY_MARK, SUMMARY_MARK } from "@/lib/chat/history";
 
-// ---- minimal, safe markdown (no HTML injection): headings, lists, tables, **bold**, `code` ----------------------------
+// ---- minimal, safe markdown (no HTML injection): headings, lists, tables, links, **bold**, `code` ----------------------------
+
+/** A web source the assistant cited. The visible text is always the real host or the label with the host beside it. */
+function SourceLink({ href, label }: { href: string; label?: string }) {
+  const host = new URL(href).hostname.replace(/^www\./, "");
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow" title={href} className="break-all text-accent underline underline-offset-2">
+      {label && label !== href ? `${label} (${host})` : host}
+    </a>
+  );
+}
+
+/** A web address, allowing one level of brackets inside it: ".../Rodri_(footballer)". */
+const URL_RE = String.raw`https?:\/\/(?:[^\s<>|*\x60()]|\([^\s<>|*\x60()]*\))+`;
+const TOKENS = new RegExp(String.raw`(\*\*[^*]+\*\*|\x60[^\x60]+\x60|\[[^\]\n]{1,200}\]\(${URL_RE}\)|${URL_RE})`, "g");
+const LABELLED = new RegExp(String.raw`^\[(.+)\]\((${URL_RE})\)$`);
 
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
   let last = 0;
-  let m: RegExpExecArray | null;
   let i = 0;
-  while ((m = re.exec(text))) {
+  for (const m of text.matchAll(TOKENS)) {
+    let tok = m[0];
+    const labelled = LABELLED.exec(tok);
+    // The full stop after an address ends the sentence, not the address.
+    if (!labelled && tok.startsWith("http")) tok = tok.replace(/[.,;:!?"'\]]+$/, "");
     if (m.index > last) out.push(text.slice(last, m.index));
-    const tok = m[0];
-    out.push(tok.startsWith("**") ? <strong key={i++} className="font-semibold text-ink">{tok.slice(2, -2)}</strong> : <code key={i++} className="rounded bg-sunk px-1 py-px text-[0.92em]">{tok.slice(1, -1)}</code>);
     last = m.index + tok.length;
+    const href = labelled?.[2] ?? tok;
+    if (tok.startsWith("**")) out.push(<strong key={i++} className="font-semibold text-ink">{inline(tok.slice(2, -2))}</strong>);
+    else if (tok.startsWith("`")) out.push(<code key={i++} className="rounded bg-sunk px-1 py-px text-[0.92em]">{tok.slice(1, -1)}</code>);
+    else out.push(URL.canParse(href) ? <SourceLink key={i++} href={href} label={labelled?.[1].replace(/\*\*/g, "")} /> : tok);
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
@@ -341,7 +360,12 @@ function UserBubble({ id, text, locked, onEdit, onRewind }: { id: string; text: 
             rows={Math.min(8, Math.max(2, draft.split("\n").length))}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") close();
+              if (e.key === "Escape") {
+                // Leaves the edit, not the whole panel.
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();

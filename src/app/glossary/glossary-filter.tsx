@@ -65,7 +65,7 @@ export function GlossaryFilter({ entries }: { entries: GlossaryEntry[] }) {
                           </span>
                         )}
                         {e.href && (
-                          <Link href={e.href} className="text-ink-2 underline decoration-line-strong underline-offset-4 hover:text-accent">
+                          <Link href={e.href} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-ink-2 underline decoration-line-strong underline-offset-4 hover:text-accent">
                             Open on the site
                           </Link>
                         )}

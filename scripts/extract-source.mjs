@@ -38,11 +38,12 @@ async function fetchPage(table, order, offset) {
 async function extract(table) {
   const order = TABLES[table].split(",").map((c) => `${c}.asc`).join(",");
   const rows = [];
-  for (let offset = 0; ; offset += PAGE) {
-    const page = await fetchPage(table, order, offset);
+  for (;;) {
+    // Advance by what arrived and stop only on an empty page: the server may cap pages below PAGE.
+    const page = await fetchPage(table, order, rows.length);
+    if (!page.length) break;
     rows.push(...page);
     process.stdout.write(`\r${table}: ${rows.length}`);
-    if (page.length < PAGE) break;
     await sleep(150); // be polite to the source
   }
   process.stdout.write("\n");

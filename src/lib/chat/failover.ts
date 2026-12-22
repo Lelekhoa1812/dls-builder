@@ -3,6 +3,7 @@ import type { LanguageModel } from "ai";
 /** The model object interface (not the string shorthand) in the version this SDK implements. */
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
 type CallOptions = Parameters<Model["doStream"]>[0];
+type Prompt = CallOptions["prompt"];
 type StreamResult = Awaited<ReturnType<Model["doStream"]>>;
 type Part = StreamResult["stream"] extends ReadableStream<infer P> ? P : never;
 
@@ -12,7 +13,24 @@ export type Candidate = {
   model: Model;
   /** Longest wait for the first useful token before the next candidate is tried. */
   firstTokenMs: number;
+  /** Rewrites the conversation for a provider that rejects parts another model left in it. */
+  prepare?: (prompt: Prompt) => Prompt;
 };
+
+/** Drops earlier thinking. Groq refuses a request that contains it, and it is of no use to a different model. */
+export const withoutReasoning = (prompt: Prompt): Prompt =>
+  prompt.map((m) => (m.role === "assistant" ? { ...m, content: m.content.filter((p) => p.type !== "reasoning") } : m)).filter((m) => m.role !== "assistant" || m.content.length > 0);
+
+/**
+ * Gemini refuses earlier tool calls that lack its own signature. For calls made by another model Google documents this
+ * placeholder, which skips the check: https://ai.google.dev/gemini-api/docs/thought-signatures
+ */
+export const withGeminiSignatures = (prompt: Prompt): Prompt =>
+  withoutReasoning(prompt).map((m) =>
+    m.role === "assistant"
+      ? { ...m, content: m.content.map((p) => (p.type === "tool-call" ? { ...p, providerOptions: { google: { thoughtSignature: "skip_thought_signature_validator" }, ...p.providerOptions } } : p)) }
+      : m,
+  );
 
 const BASE_MS = 30_000;
 const MAX_MS = 5 * 60_000;
@@ -90,10 +108,10 @@ export function failoverModel(candidates: Candidate[], cooldowns: Cooldowns, hoo
     provider: "failover",
     modelId: candidates.map((c) => c.id).join(","),
     supportedUrls: first.supportedUrls,
-    doGenerate: (options) => attempt(options, (c, abortSignal) => Promise.resolve(c.model.doGenerate({ ...options, abortSignal }))),
+    doGenerate: (options) => attempt(options, (c, abortSignal) => Promise.resolve(c.model.doGenerate({ ...options, prompt: c.prepare?.(options.prompt) ?? options.prompt, abortSignal }))),
     doStream: (options) =>
       attempt(options, async (c, abortSignal, started) => {
-        const res = await c.model.doStream({ ...options, abortSignal });
+        const res = await c.model.doStream({ ...options, prompt: c.prepare?.(options.prompt) ?? options.prompt, abortSignal });
         const reader = res.stream.getReader();
         const held: Part[] = [];
         for (;;) {

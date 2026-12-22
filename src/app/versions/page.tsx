@@ -3,6 +3,8 @@ import Link from "next/link";
 import { listVersions, type VersionSummary } from "@/lib/server/versions";
 import { nf } from "@/lib/utils";
 
+/** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
+export const revalidate = 3600;
 
 export const metadata: Metadata = {
   alternates: { canonical: "/versions" },
@@ -63,7 +65,7 @@ export default async function VersionsPage() {
       <header className="mb-8 max-w-[68ch]">
         <h1 className="font-display text-4xl font-bold uppercase tracking-wide">Game versions</h1>
         <p className="mt-2 leading-relaxed text-ink-2">
-          A record of each roster snapshot, newest first. Counts exclude removed cards. Open a version to see its biggest overall
+          A record of each roster snapshot, newest first. Counts are the cards in that snapshot, including any removed since. Open a version to see its biggest overall
           upgrades and downgrades and the cards it added.
         </p>
       </header>

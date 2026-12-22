@@ -3,6 +3,7 @@ import { FORMATIONS, FORMATION_NAMES, slotFit, isFormation } from "@/lib/dls/for
 import { assessFormation } from "./formation-info";
 import { BENCH_SIZE, emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import type { PlayerRow } from "@/lib/dls/types";
+import { age } from "@/lib/utils";
 import { clientToolInputs, type SquadSnapshot } from "./schemas";
 import { loadMission, saveMission } from "./mission";
 
@@ -97,9 +98,9 @@ export function summarise(s: SquadState) {
     filled: rt.filled,
     slots: roles.map((r, i) => {
       const p = s.slots[i];
-      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"} (age ${p.birth_year ? new Date().getFullYear() - p.birth_year : "?"}), ${p.on_market ? "on market" : "not on market"}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
+      return p ? `${i}:${r.role}=${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"} (age ${age(p) ?? "?"}), ${p.on_market ? "on market" : "not on market"}, ${slotFit(r.role, p.pos, p.sec_pos)})` : `${i}:${r.role}=empty`;
     }),
-    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"} (age ${p.birth_year ? new Date().getFullYear() - p.birth_year : "?"}), ${p.on_market ? "on market" : "not on market"})`),
+    bench: s.bench.map((p) => `${p.display_name} (${p.pos}, ${p.final_ovr}, ${p.team_name}, ${p.country}, born ${p.birth_year ?? "?"} (age ${age(p) ?? "?"}), ${p.on_market ? "on market" : "not on market"})`),
     ratings: { overall: r1(rt.overall), att: r1(rt.att), mid: r1(rt.mid), def: r1(rt.def), gk: r1(rt.gk) },
     outOfPosition: rt.fit.out,
   };
@@ -149,11 +150,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
     case "apply_lineup": {
       const input = clientToolInputs.applyLineup.parse(rawInput);
       if (!input.formation && !input.name && !input.slots?.length && !input.bench?.length) return { ok: false, error: "Nothing to apply. Pass the apply object from optimize_xi, build_squad or plan_lineup (formation, slots, bench)." };
-      let s = c.getSquad();
       if (input.formation && !isFormation(input.formation)) return { ok: false, error: `Unknown formation "${input.formation}"`, available: FORMATION_NAMES };
-      if (input.replace) s = { ...emptySquad(input.formation ?? s.formation), name: s.name };
-      else if (input.formation) s = { ...s, formation: input.formation };
-      if (input.name) s = { ...s, name: input.name };
       const ids = [...(input.slots ?? []).map((x) => x.playerId), ...(input.bench ?? [])];
       // One player per slot: a repeated id would silently collapse the lineup, so reject it and let the model fix it.
       const seen = new Map<number, number[]>();
@@ -163,6 +160,11 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
       const players = await fetchPlayers(ids);
       const missing = ids.filter((id) => !players.has(id));
       const notes: string[] = [];
+      // Read the squad only once the cards have arrived, so a change the user made meanwhile is kept.
+      let s = c.getSquad();
+      if (input.replace) s = { ...emptySquad(input.formation ?? s.formation), name: s.name };
+      else if (input.formation) s = { ...s, formation: input.formation };
+      if (input.name) s = { ...s, name: input.name };
       for (const { slot, playerId } of input.slots ?? []) {
         const p = players.get(playerId);
         if (!p) continue;
@@ -288,7 +290,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
       const r = await fetch(`/api/squads/autofill?${p}`, { signal: AbortSignal.timeout(TOOL_MS) });
       const d = await r.json();
       if (!r.ok) return { ok: false, error: d.error ?? "Autofill failed" };
-      const s: SquadState = { ...cur, formation, slots: d.slots, bench: (d.bench as PlayerRow[]).slice(0, BENCH_SIZE) };
+      const s: SquadState = { ...c.getSquad(), formation, slots: d.slots, bench: (d.bench as PlayerRow[]).slice(0, BENCH_SIZE) };
       c.setSquad(s, "Best XI");
       return { ok: true, squad: summarise(s) };
     }

@@ -22,6 +22,8 @@ export const metadata: Metadata = {
   description: "Search every Dream League Soccer card, simulate upgrades, compare players and build your squad on a real pitch.",
 };
 export const viewport: Viewport = {
+  // The on-screen keyboard shrinks the page, so the assistant's message box stays above it.
+  interactiveWidget: "resizes-content",
   themeColor: [
     { media: "(prefers-color-scheme: dark)", color: "#090d0b" },
     { media: "(prefers-color-scheme: light)", color: "#f3f5f0" },

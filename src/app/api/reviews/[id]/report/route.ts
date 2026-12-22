@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { toId } from "@/lib/ids";
 import { query } from "@/lib/server/db";
 import { currentUser } from "@/lib/server/auth";
@@ -18,11 +19,12 @@ export const POST = route(async (req: Request, ctx: RouteContext<"/api/reviews/[
     [id, reporter],
   );
   if (ins.length) {
-    await query(
+    const hidden = await query<{ player_id: string }>(
       `update player_reviews set status = 'hidden'
-       where id = $1 and status = 'visible' and (select count(*) from review_reports where review_id = $1) >= $2`,
+       where id = $1 and status = 'visible' and (select count(*) from review_reports where review_id = $1) >= $2 returning player_id`,
       [id, REPORT_HIDE_THRESHOLD],
     );
+    if (hidden[0]) revalidatePath(`/players/${hidden[0].player_id}`);
   }
   return Response.json({ ok: true });
 });

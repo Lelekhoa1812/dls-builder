@@ -39,9 +39,10 @@ export function CardTypeBadge({ type, className }: { type: string; className?: s
   );
 }
 
-export function Flag({ code, country, className }: { code: string | null; country?: string | null; className?: string }) {
+/** `decorative` is for a flag beside its country's name, so a screen reader does not say the name twice. */
+export function Flag({ code, country, className, decorative }: { code: string | null; country?: string | null; className?: string; decorative?: boolean }) {
   const src = flagUrl(code);
   if (!src) return null;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} width={18} height={12} alt={country ?? code ?? ""} title={country ?? undefined} loading="lazy" className={cn("inline-block h-3 w-[18px] rounded-[2px] object-cover ring-1 ring-line", className)} />;
+  return <img src={src} width={18} height={12} alt={decorative ? "" : (country ?? code ?? "")} title={country ?? undefined} loading="lazy" className={cn("inline-block h-3 w-[18px] rounded-[2px] object-cover ring-1 ring-line", className)} />;
 }

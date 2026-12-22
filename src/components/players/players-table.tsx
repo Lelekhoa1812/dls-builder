@@ -6,14 +6,13 @@ import { age, cn, fmtOvr } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { CardTypeBadge, Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
+import { ScrollTable } from "@/components/ui/scroll-table";
 
 const OUT = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac"] as const;
-const GKCOLS: Record<string, string> = { sta: "gkr", sho: "gkh" };
+/** A list of only keepers shows their two keeper stats, labelled and sorted as such. A mixed list keeps one meaning per column. */
+const GK = ["spe", "acc", "gkr", "str", "con", "pas", "gkh", "tac"] as const;
 
-function statFor(p: PlayerRow, k: string) {
-  const key = p.pos === "GK" && GKCOLS[k] ? GKCOLS[k] : k;
-  return statValue((p.stats as Record<string, number>)[key]);
-}
+const statFor = (p: PlayerRow, k: string) => statValue((p.stats as Record<string, number>)[k]);
 
 export function SortHeader({ k, label, sort, dir, href, title }: { k: string; label: string; sort: string; dir: string; href: (k: string, dir: string) => string; title?: string }) {
   const on = sort === k;
@@ -28,16 +27,17 @@ export function SortHeader({ k, label, sort, dir, href, title }: { k: string; la
   );
 }
 
-export function PlayersTable({ items, sort, dir, sortHref }: { items: PlayerRow[]; sort: string; dir: string; sortHref: (k: string, dir: string) => string }) {
+export function PlayersTable({ items, sort, dir, sortHref, label = "Players table" }: { items: PlayerRow[]; label?: string; sort: string; dir: string; sortHref: (k: string, dir: string) => string }) {
+  const cols = items.length > 0 && items.every((p) => p.pos === "GK") ? GK : OUT;
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+    <ScrollTable label={label} className="rounded-xl border border-line bg-panel">
       <table className="w-full min-w-[920px] border-collapse text-sm">
         <thead className="sticky top-0 bg-panel text-[12px] uppercase tracking-wider text-ink-3">
           <tr className="border-b border-line">
             <th scope="col" className="py-2 pl-3 pr-2 text-left font-semibold">Player</th>
             <th scope="col" className="px-1.5 py-2 font-semibold">Pos</th>
             <SortHeader k="ovr" label="OVR" sort={sort} dir={dir} href={sortHref} title="Overall" />
-            {OUT.map((s) => (
+            {cols.map((s) => (
               <SortHeader key={s} k={s} label={s.toUpperCase()} sort={sort} dir={dir} href={sortHref} />
             ))}
             <SortHeader k="total" label="Total" sort={sort} dir={dir} href={sortHref} title="Sum of all stats" />
@@ -77,7 +77,7 @@ export function PlayersTable({ items, sort, dir, sortHref }: { items: PlayerRow[
                   <span className="mt-0.5 text-[11px] tabular text-ink-3">{fmtOvr(p.ovr_exact)}</span>
                 </div>
               </td>
-              {OUT.map((s) => {
+              {cols.map((s) => {
                 const v = statFor(p, s);
                 return (
                   <td key={s} className={cn("px-1.5 text-center font-display text-[17px] font-semibold tabular", `band-${ratingBand(v)}`)}>
@@ -88,11 +88,11 @@ export function PlayersTable({ items, sort, dir, sortHref }: { items: PlayerRow[
               <td className="px-1.5 text-center tabular text-ink-2">{p.total_stat ? Math.round(p.total_stat / 10) : "–"}</td>
               <td className="px-1.5 text-center tabular text-ink-2">{p.height ?? "–"}</td>
               <td className="px-1.5 text-center text-ink-2">{p.foot?.[0] ?? "–"}</td>
-              <td className="px-1.5 pr-3 text-center tabular text-ink-2">{age(p.birth_year) ?? "–"}</td>
+              <td className="px-1.5 pr-3 text-center tabular text-ink-2">{age(p) ?? "–"}</td>
             </tr>
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollTable>
   );
 }

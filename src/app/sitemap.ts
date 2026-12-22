@@ -4,7 +4,7 @@ import { query } from "@/lib/server/db";
 
 const base = SITE_URL;
 
-export const dynamic = "force-dynamic";
+export const revalidate = 86400;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [players, teams, versions] = await Promise.all([

@@ -6,12 +6,13 @@ import { cleanText } from "@/lib/ids";
 import { adaptersTo } from "@/lib/dls/formations";
 import type { PlayerDetail, PlayerRow, Review, Team, VersionSnapshot } from "@/lib/dls/types";
 
-export const LIST_COLUMNS = `id::int as id, display_name, name, fname, lname, pos, sec_pos, year, final_ovr, ovr_exact, card_type,
-  team_name, team_id, country, flag_code, height, weight, birth_year, foot, stats, total_stat, on_market,
+/** The decimal overall is capped just under the next whole number, so a stored 77.000 on a 76 card still reads as 76.9. */
+export const LIST_COLUMNS = `id::int as id, display_name, name, fname, lname, pos, sec_pos, year, final_ovr, least(ovr_exact, final_ovr + 0.999) as ovr_exact, card_type,
+  team_name, team_id, country, flag_code, height, weight, birth_year, birth_month, birth_day, foot, stats, total_stat, on_market,
   dynamic_level, has_photo, retired`;
 
 const SORT_SQL: Record<string, string> = {
-  ovr: "ovr_exact", total: "total_stat", name: "display_name", age: "birth_year", height: "height", weight: "weight", newest: "id",
+  ovr: "ovr_exact", total: "total_stat", name: "display_name", age: "(birth_year * 10000 + coalesce(birth_month, 0) * 100 + coalesce(birth_day, 0))", height: "height", weight: "weight", newest: "id",
   spe: "spe", acc: "acc", sta: "sta", str: "str", con: "con", pas: "pas", sho: "sho", tac: "tac", gkr: "gkr", gkh: "gkh",
 };
 
@@ -24,6 +25,9 @@ export const likeEscape = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
 /** SQL for "this text, lower-cased and accent-folded" so a typed "A" matches "Álvaro" and "Ø" matches "Ødegaard". */
 const fold = (col: string) => `lower(unaccent(${col}))`;
 const ALL_STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
+
+/** Cards belonging to a team: their club, or a national or all-star squad they are picked for. `$n` is a text[]. */
+export const inTeams = (n: string) => `(team_name = any(${n}::text[]) or coalesce(squads, '{}') && ${n}::text[])`;
 
 function buildWhere(f: PlayerFilters) {
   const where: string[] = ["not hidden"];
@@ -45,20 +49,23 @@ function buildWhere(f: PlayerFilters) {
     where.push(from.length ? `(pos = any(${p(from)}) and pos <> all(${p(f.adaptable)}) and coalesce(sec_pos, '') <> all(${p(f.adaptable)}))` : "false");
   }
   if (f.card.length) where.push(`card_type = any(${p(f.card)})`);
-  if (f.team.length) where.push(`team_name = any(${p(f.team)})`);
+  if (f.team.length) where.push(inTeams(p(f.team)));
   if (f.country.length) where.push(`country = any(${p(f.country)})`);
   // Exclusions. A card with no club or country is not "in" an excluded one, so nulls are kept.
   if (f.notCard?.length) where.push(`card_type <> all(${p(f.notCard)})`);
-  if (f.notTeam?.length) where.push(`coalesce(team_name, '') <> all(${p(f.notTeam)})`);
+  if (f.notTeam?.length) where.push(`not coalesce(${inTeams(p(f.notTeam))}, false)`);
   if (f.notCountry?.length) where.push(`coalesce(country, '') <> all(${p(f.notCountry)})`);
   if (f.foot) where.push(`foot = ${p(f.foot)}`);
   if (f.ovrMin != null) where.push(`final_ovr >= ${p(f.ovrMin)}`);
   if (f.ovrMax != null) where.push(`final_ovr <= ${p(f.ovrMax)}`);
   if (f.heightMin != null) where.push(`height >= ${p(f.heightMin)}`);
   if (f.heightMax != null) where.push(`height <= ${p(f.heightMax)}`);
-  const year = new Date().getFullYear();
-  if (f.ageMin != null) where.push(`birth_year <= ${p(year - f.ageMin)}`);
-  if (f.ageMax != null) where.push(`birth_year >= ${p(year - f.ageMax)}`);
+  // Same rule as age() in lib/utils, so the filter agrees with the age on the card.
+  const now = new Date();
+  const ageSql = () => `(${p(now.getUTCFullYear())}::int - birth_year - case when coalesce(birth_month, 0) * 100 + coalesce(birth_day, 0) > ${p((now.getUTCMonth() + 1) * 100 + now.getUTCDate())}::int then 1 else 0 end)`;
+  if (f.ageMin != null) where.push(`${ageSql()} >= ${p(f.ageMin)}`);
+  if (f.ageMax != null) where.push(`${ageSql()} <= ${p(f.ageMax)}`);
+  if (f.newIn) where.push(`id in (select player_id from player_version_new where version_key = ${p(f.newIn)})`);
   if (f.birthYearMin != null) where.push(`birth_year >= ${p(f.birthYearMin)}`);
   if (f.birthYearMax != null) where.push(`birth_year <= ${p(f.birthYearMax)}`);
   if (f.market !== undefined) where.push(`coalesce(on_market, false) = ${p(f.market)}`);
@@ -128,14 +135,16 @@ export async function searchPlayers(f: PlayerFilters): Promise<PlayerPage> {
 
 export async function quickSearch(q: string, opts: { pos?: string; limit?: number } = {}): Promise<PlayerRow[]> {
   const term = asciiFold(q).slice(0, 60);
+  const words = term.split(/\s+/).slice(0, 5);
   const limit = Math.min(opts.limit ?? 12, 30);
   if (!term) return [];
   return cached(`qs:${term}:${opts.pos ?? ""}:${limit}`, 3600, () =>
     query<PlayerRow>(
       `select ${LIST_COLUMNS} from players
-       where not hidden and search_text like $1 ${opts.pos ? "and (pos = $3 or sec_pos = $3)" : ""}
+       where not hidden and search_text like all($1::text[]) ${opts.pos ? "and (pos = $3 or sec_pos = $3)" : ""}
        order by (search_text like $2) desc, final_ovr desc, retired asc, id desc limit ${limit}`,
-      opts.pos ? [`%${term}%`, `${term}%`, opts.pos] : [`%${term}%`, `${term}%`],
+      // Words match in any order, so "caicedo moises" finds Moisés Caicedo.
+      [words.map((w) => `%${likeEscape(w)}%`), `${likeEscape(term)}%`, ...(opts.pos ? [opts.pos] : [])],
     ),
   );
 }
@@ -143,7 +152,10 @@ export async function quickSearch(q: string, opts: { pos?: string; limit?: numbe
 export async function getPlayer(id: number): Promise<PlayerDetail | null> {
   return cached(`player:${id}`, 3600, async () => {
     const rows = await query<PlayerDetail>(
-      `select ${LIST_COLUMNS}, birth_month, birth_day, jersey_number, boot, game_version, synced_at from players where id = $1`,
+      `select ${LIST_COLUMNS}, jersey_number, boot, game_version, synced_at,
+              (select json_build_object('id', t.id, 'slug', t.slug) from teams t where t.name = players.team_name limit 1) as club,
+              exists (select 1 from players q where q.country = players.country and not q.hidden and not q.retired) as has_nation_page
+       from players where id = $1`,
       [id],
     );
     return rows[0] ?? null;
@@ -165,6 +177,18 @@ export async function getVersionHistory(id: number): Promise<VersionSnapshot[]> 
        where v.player_id = $1
        order by substring(v.version_key from 4 for 4) desc, substring(v.version_key from 2 for 2) desc`,
       [id],
+    ),
+  );
+}
+
+/** Other cards of the same person, strongest first. Birth year separates namesakes from the same nation. */
+export async function getOtherCards(p: PlayerRow): Promise<PlayerRow[]> {
+  return cached(`othercards:${p.id}`, 3600, () =>
+    query<PlayerRow>(
+      `select ${LIST_COLUMNS} from players
+       where lower(display_name) = lower($1) and country is not distinct from $2 and birth_year is not distinct from $4 and id <> $3 and not hidden
+       order by retired, ovr_exact desc nulls last, id limit 8`,
+      [p.display_name, p.country, p.id, p.birth_year],
     ),
   );
 }
@@ -216,9 +240,10 @@ export type Facets = {
 export async function getFacets(): Promise<Facets> {
   return cached("facets", 6 * 3600, async () => {
     const [cards, teams, countries, total, sync] = await Promise.all([
-      query<{ value: string; n: number }>(`select card_type as value, count(*)::int n from players where not hidden group by 1 order by 2 desc`),
-      query<{ value: string; n: number }>(`select team_name as value, count(*)::int n from players where not hidden and not retired and team_name is not null group by 1 order by 1`),
-      query<{ value: string; n: number; flag: string | null }>(`select country as value, count(*)::int n, max(flag_code) flag from players where not hidden and country is not null group by 1 order by 1`),
+      query<{ value: string; n: number }>(`select card_type as value, count(*)::int n from players where not hidden and not retired group by 1 order by 2 desc`),
+      query<{ value: string; n: number }>(`select t as value, count(distinct id)::int n from players, unnest(array_append(coalesce(squads, '{}'), team_name)) t
+         where not hidden and not retired and t is not null group by 1 order by 1`),
+      query<{ value: string; n: number; flag: string | null }>(`select country as value, count(*)::int n, max(flag_code) flag from players where not hidden and not retired and country is not null group by 1 order by 1`),
       query<{ n: number }>(`select count(*)::int n from players where not hidden`),
       query<{ finished_at: string }>(`select finished_at from sync_runs order by id desc limit 1`),
     ]);
@@ -229,8 +254,12 @@ export async function getFacets(): Promise<Facets> {
 export async function getTeams(): Promise<(Team & { players: number; best: number | null })[]> {
   return cached("teams", 6 * 3600, () =>
     query(
-      `select t.*, count(p.id)::int as players, max(p.final_ovr) as best
-       from teams t left join players p on p.team_name = t.name and not p.hidden and not p.retired
+      `with member as (
+         select distinct p.id, p.final_ovr, m.team from players p, unnest(array_append(coalesce(p.squads, '{}'), p.team_name)) as m(team)
+         where not p.hidden and not p.retired
+       )
+       select t.*, count(p.id)::int as players, max(p.final_ovr) as best
+       from teams t left join member p on p.team = t.name
        group by t.id order by t.kind, t.league nulls last, t.rating desc nulls last`,
     ),
     "shared",

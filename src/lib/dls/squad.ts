@@ -24,7 +24,7 @@ export function squadRatings(s: SquadState) {
     mid: byGroup("MID"),
     att: byGroup("ATT"),
     fit: { natural: count("natural"), secondary: count("secondary"), adapted: count("adapted"), out: count("out") },
-    age: avg(filled.map((f) => age(f.p.birth_year)).filter((x): x is number => x != null)),
+    age: avg(filled.map((f) => age(f.p)).filter((x): x is number => x != null)),
     height: avg(filled.map((f) => f.p.height).filter((x): x is number => x != null)),
     pace: avg(filled.filter((f) => f.p.pos !== "GK").map((f) => ((f.p.stats.spe ?? 0) + (f.p.stats.acc ?? 0)) / 20)),
   };

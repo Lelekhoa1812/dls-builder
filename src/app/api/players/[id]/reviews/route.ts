@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { cleanText, toId } from "@/lib/ids";
 import { query } from "@/lib/server/db";
@@ -44,5 +45,6 @@ export const POST = route(async (req: Request, ctx: Ctx) => {
     [id, author, score, body, user ? `u:${user.id}` : (await clientFingerprint(req)).hash, user?.id ?? null, status],
   );
   if (!rows.length) return problem(404, "Player not found");
+  revalidatePath(`/players/${id}`);
   return Response.json({ ok: true, held: status === "pending", ...(await getReviews(id)) }, { status: 201 });
 });

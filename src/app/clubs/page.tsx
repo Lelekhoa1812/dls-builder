@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { getTeams } from "@/lib/server/players";
 import { ratingBand } from "@/lib/dls/stats";
 import { crestUrl, cn } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
+import { ScrollTable } from "@/components/ui/scroll-table";
 
+/** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
+export const revalidate = 3600;
 
 export const metadata: Metadata = {
   alternates: { canonical: "/clubs" },
@@ -33,7 +37,7 @@ function StatCell({ value }: { value: number | null }) {
 
 function TeamTable({ teams, caption }: { teams: TeamRow[]; caption: string }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+    <ScrollTable label={`${caption} table`} className="rounded-xl border border-line bg-panel">
       <table className="w-full min-w-[640px] border-collapse text-sm">
         <caption className="sr-only">{caption}</caption>
         <thead className="text-[12px] uppercase tracking-wider text-ink-3">
@@ -73,8 +77,7 @@ function TeamTable({ teams, caption }: { teams: TeamRow[]; caption: string }) {
                 <td className="py-2 pl-3 pr-2">
                   <Link href={`/clubs/${t.slug}`} className="flex items-center gap-3 hover:text-accent pointer-coarse:min-h-11">
                     {crest && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={crest} alt="" width={28} height={28} loading="lazy" className="size-7 shrink-0 object-contain" />
+                      <Image src={crest} alt="" width={28} height={28} loading="lazy" className="size-7 shrink-0 object-contain" />
                     )}
                     <span className="truncate font-semibold">{t.full_name}</span>
                   </Link>
@@ -96,7 +99,7 @@ function TeamTable({ teams, caption }: { teams: TeamRow[]; caption: string }) {
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollTable>
   );
 }
 

@@ -1,26 +1,33 @@
 "use client";
 import { Check, Link2, Minus, Plus, RotateCcw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DEV_COEFFICIENTS, DEV_POINTS_TOTAL, STAT_LABELS, ratingBand, upgradeableStats, type StatKey, type Stats } from "@/lib/dls/stats";
 import { buildOvr, decodeBuild, efficiencyOrder, encodeBuild, fillStats, pointsSpent, potentialOvr, setStat, toDisplay } from "@/lib/dls/upgrade";
-import { cn } from "@/lib/utils";
+import { cn, floorOvr } from "@/lib/utils";
 
 const FIT: StatKey[] = ["spe", "acc", "sta", "str"];
 const TECH: StatKey[] = ["con", "pas", "sho", "tac"];
 
-export function UpgradeLab({ pos, stats, cardType, initial }: { pos: string; stats: Stats; cardType: string; initial?: string | null }) {
+export function UpgradeLab({ pos, stats, cardType, initial, fromUrl }: { pos: string; stats: Stats; cardType: string; initial?: string | null; /** Reads ?build= in the browser, so the page around it can be cached. */ fromUrl?: boolean }) {
   const gk = pos === "GK";
   const keys = useMemo(() => upgradeableStats(pos), [pos]);
   const base = useMemo(() => toDisplay(stats, keys), [stats, keys]);
   const locked = cardType !== "normal";
-  const [cur, setCur] = useState(() => (initial && !locked ? decodeBuild(initial, keys) : null) ?? base);
+  const [cur, setCur] = useState(() => (initial && !locked ? decodeBuild(initial, keys, base) : null) ?? base);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const build = fromUrl && !locked ? new URLSearchParams(window.location.search).get("build") : null;
+    const shared = build ? decodeBuild(build, keys, base) : null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the address is only known in the browser
+    if (shared) setCur(shared);
+  }, [fromUrl, locked, keys, base]);
 
   const spent = pointsSpent(base, cur);
   const left = Math.max(0, DEV_POINTS_TOTAL - spent);
-  const baseOvr = buildOvr(pos, stats, base);
-  const nowOvr = buildOvr(pos, stats, cur);
-  const potential = useMemo(() => potentialOvr(pos, stats, keys), [pos, stats, keys]);
+  const baseOvr = floorOvr(buildOvr(pos, stats, base));
+  const nowOvr = floorOvr(buildOvr(pos, stats, cur));
+  const potential = useMemo(() => floorOvr(potentialOvr(pos, stats, keys)), [pos, stats, keys]);
   const pct = Math.min(100, (spent / DEV_POINTS_TOTAL) * 100);
 
   const bump = (k: StatKey, d: number) => setCur((c) => setStat(base, c, k, (c[k] ?? 0) + d));

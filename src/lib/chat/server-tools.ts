@@ -7,6 +7,7 @@ import { emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import { CARD_TYPES, POSITIONS, cardTypeLabel } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
 import { aggregatePlayers, quickSearch, getFacets, getPlayersByIds, getTeams, searchPlayers, topPerPosition } from "@/lib/server/players";
+import { age } from "@/lib/utils";
 import { FILTER_DOCS } from "./filter-docs";
 import { assessFormation, describeFormation, listFormationsCompact } from "./formation-info";
 import { rankCandidates, resolveOne, type Candidate, type Resolution } from "./match";
@@ -15,7 +16,6 @@ import { createExtraTools } from "./extra-tools";
 import { webSearch } from "./web";
 import { STAT_KEYS, clientToolInputs, searchPlayersInput, serverToolInputs, type FilterInput, type SquadSnapshot } from "./schemas";
 
-const ageOf = (p: PlayerRow) => (p.birth_year ? new Date().getFullYear() - p.birth_year : null);
 const stat = (p: PlayerRow, k: string) => {
   const v = (p.stats as Record<string, number | undefined>)[k];
   return v == null ? null : Math.round(v) / 10;
@@ -31,7 +31,7 @@ export function compactPlayer(p: PlayerRow, opts: { stats?: boolean; extra?: str
     team: p.team_name === "Free Agent" ? "no club (Free Agent card, NOT a market status)" : p.team_name,
     country: p.country,
     card: p.card_type,
-    age: ageOf(p),
+    age: age(p),
     born: p.birth_year,
     market: !!p.on_market,
     height: p.height,

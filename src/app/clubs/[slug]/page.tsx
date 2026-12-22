@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getTeamBySlug } from "@/lib/server/players";
@@ -9,6 +10,10 @@ import { crestUrl, cn } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { ResponsivePlayers } from "@/components/players/players-list";
 
+/** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
+export const revalidate = 3600;
+/** Nothing is built up front: each page is made on its first visit, then cached. */
+export const generateStaticParams = () => [];
 
 export async function generateMetadata({ params }: PageProps<"/clubs/[slug]">): Promise<Metadata> {
   const { slug } = await params;
@@ -44,6 +49,7 @@ function RosterGroup({ id, title, players, team }: { id: string; title: string; 
       ) : (
         <ResponsivePlayers
           items={players}
+          label={`${title} table`}
           sort="ovr"
           dir="desc"
           sortHref={(k, d) => `/players?team=${encodeURIComponent(team)}&sort=${encodeURIComponent(k)}&dir=${d}`}
@@ -68,8 +74,7 @@ export default async function ClubPage({ params }: PageProps<"/clubs/[slug]">) {
       <header className="flex flex-wrap items-start gap-6 rounded-xl border border-line bg-panel p-5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-5">
           {crest && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={crest} alt={`${team.full_name} crest`} width={72} height={72} className="size-18 shrink-0 object-contain" />
+            <Image src={crest} alt={`${team.full_name} crest`} width={72} height={72} className="size-18 shrink-0 object-contain" />
           )}
           <div className="min-w-0">
             <h1 className="font-display text-4xl font-bold uppercase tracking-wide">{team.full_name}</h1>
@@ -91,12 +96,16 @@ export default async function ClubPage({ params }: PageProps<"/clubs/[slug]">) {
           </dl>
         </div>
         <div className="flex w-full flex-wrap gap-2 border-t border-line pt-4">
-          <Link href={`/squad-builder?club=${encodeURIComponent(team.slug)}`} className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:opacity-90">
-            Build this squad
-          </Link>
-          <Link href={`/players?team=${teamHref}`} className="rounded-lg border border-line-strong px-4 py-2 text-sm font-semibold hover:bg-hover">
-            Open in player database
-          </Link>
+          {roster.length > 0 && (
+            <>
+              <Link href={`/squad-builder?club=${encodeURIComponent(team.slug)}`} className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:opacity-90">
+                Build this squad
+              </Link>
+              <Link href={`/players?team=${teamHref}`} className="rounded-lg border border-line-strong px-4 py-2 text-sm font-semibold hover:bg-hover">
+                Open in player database
+              </Link>
+            </>
+          )}
           <Link href="/clubs" className="rounded-lg px-4 py-2 text-sm font-semibold text-ink-2 hover:text-ink">
             All clubs
           </Link>

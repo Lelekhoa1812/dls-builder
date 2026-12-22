@@ -3,7 +3,7 @@ import { z } from "zod";
 import { FORMATION_NAMES } from "@/lib/dls/formations";
 import { INSTRUCTIONS } from "@/lib/chat/prompt";
 import { trimToolResults } from "@/lib/chat/context";
-import { STEER_READONLY_MARK, hiddenUserText } from "@/lib/chat/history";
+import { STEER_READONLY_MARK, hiddenUserText, lastTypedIndex } from "@/lib/chat/history";
 import { chatConfigured, getChatModel } from "@/lib/chat/model";
 import { squadSnapshotSchema } from "@/lib/chat/schemas";
 import { clientToolDefs, createServerTools, hydrateSquad, newToolContext, type ToolContext } from "@/lib/chat/server-tools";
@@ -17,6 +17,10 @@ export const maxDuration = 300;
 /** Hard bounds on one conversation, enforced here so a stuck client or model can never run away. */
 const MAX_MESSAGES = 200;
 const MAX_TEXT = 2000;
+/** The app's own hidden parts (squad state, mission, summary) are longer than anything typed. */
+const MAX_HIDDEN_TEXT = 8000;
+/** The whole request. A long turn full of player lists stays well under this. */
+const MAX_BODY = 800_000;
 const MAX_STEPS_PER_REQUEST = 60;
 const MAX_TOOL_PARTS_PER_TURN = 200;
 /** Stop starting new tool steps this long into a request so the answer still streams before the platform limit. */
@@ -37,7 +41,13 @@ export async function POST(req: Request) {
   // One message can take several requests while tools run, so this is far above normal use. It bounds what one visitor can spend.
   if (!(await limit("chat-day", fp.ip, 1500, "1 d")).success) return json("You've reached today's limit for the assistant. It resets within a day.", 429, "daily_limit");
 
-  const parsed = bodySchema.safeParse(await req.json().catch(() => null));
+  const raw = await req.text().catch(() => "");
+  if (raw.length > MAX_BODY) return json("This chat has grown too long. Start a new chat to continue.", 413, "too_large");
+  let body: unknown = null;
+  try {
+    body = JSON.parse(raw);
+  } catch {}
+  const parsed = bodySchema.safeParse(body);
   if (!parsed.success) return json("That request wasn't valid.", 400, "bad_request");
 
   const squadState = await hydrateSquad(parsed.data.squad).catch(() => null);
@@ -65,12 +75,18 @@ export async function POST(req: Request) {
   const lastUser = messages[lastUserIdx];
   if (!lastUser) return json("No message to answer.", 400, "bad_request");
   // A steer that says stop / just tell me: no builder edits this turn, text only.
-  const steerReadonly = lastUser.parts.some((p) => p.type === "text" && p.text.startsWith(STEER_READONLY_MARK));
+  // After an automatic nudge the request is still the one the user typed, with the same limits on what it may change.
+  const typedIdx = lastTypedIndex(messages);
+  const asked = typedIdx >= 0 ? messages[typedIdx] : lastUser;
+  const nudged = asked !== lastUser;
+  const steerReadonly = asked.parts.some((p) => p.type === "text" && p.text.startsWith(STEER_READONLY_MARK));
   // The client appends a hidden builder-state block to every user message; what the user actually typed excludes it.
-  const typed = lastUser.parts.map((p) => (p.type === "text" && !hiddenUserText(p.text) ? p.text : "")).join(" ").trim();
-  const userText = lastUser.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
-  if (userText.length > MAX_TEXT) return json(`Messages are limited to ${MAX_TEXT} characters.`, 413, "too_long");
-  const toolPartsThisTurn = messages.slice(lastUserIdx + 1).reduce((n, m) => n + m.parts.filter((p) => p.type.startsWith("tool-")).length, 0);
+  const typedText = (m: UIMessage) => m.parts.map((p) => (p.type === "text" && !hiddenUserText(p.text) ? p.text : "")).join(" ").trim();
+  const typed = typedText(asked);
+  const users = messages.filter((m) => m.role === "user");
+  if (users.some((m) => m.parts.some((p) => p.type === "text" && hiddenUserText(p.text) && p.text.length > MAX_HIDDEN_TEXT))) return json("That request wasn't valid.", 400, "bad_request");
+  if (users.some((m) => typedText(m).length > MAX_TEXT)) return json(`Messages are limited to ${MAX_TEXT} characters.`, 413, "too_long");
+  const toolPartsThisTurn = messages.slice((typedIdx >= 0 ? typedIdx : lastUserIdx) + 1).reduce((n, m) => n + m.parts.filter((p) => p.type.startsWith("tool-")).length, 0);
   toolCtx.xiBalanced = namesSpeedAndOvr(typed);
   toolCtx.namedFormations = FORMATION_NAMES.filter((n) => new RegExp(`(^|[^\\d-])${n.replace(/-/g, "[-\\s]?")}($|[^\\d-])`).test(typed));
   if (toolPartsThisTurn > MAX_TOOL_PARTS_PER_TURN) return json("That took more steps than I allow for one request. Try a narrower ask.", 422, "step_limit");
@@ -98,11 +114,11 @@ export async function POST(req: Request) {
       // Once a build landed this turn, searching again only burns steps: leave edit tools, questions and the summary.
       const built = builtThisTurn(messages);
       // ask_user once per request: after the answer, the model acts on it instead of asking again.
-      const asked = askedThisTurn(messages);
+      const hasAsked = askedThisTurn(messages);
       // A plain "I'm happy / thanks" should always close the mission: force that one call instead of hoping the model makes it.
-      if (stepNumber === 0 && lastIsUser(messages) && isSatisfiedMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
+      if (stepNumber === 0 && !nudged && lastIsUser(messages) && isSatisfiedMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       // "Remember ..." must be saved before the model can claim it was: force that single call first.
-      if (stepNumber === 0 && lastIsUser(messages) && isRememberMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
+      if (stepNumber === 0 && !nudged && lastIsUser(messages) && isRememberMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       // A whole-XI plan from optimize_xi is final: apply it once, then only report. No second search or build for the same XI.
       const xi = xiPhase(messages);
       // Tools withheld for the whole request: edits on a pure lookup, and the web once its budget is spent.
@@ -114,8 +130,8 @@ export async function POST(req: Request) {
           ? { toolChoice: "none" as const }
           : xi.phase === "optimized"
             ? { activeTools: pick(xi.solves >= MAX_SOLVES ? ["apply_lineup"] : ["apply_lineup", ...SOLVE_TOOLS]) }
-          : built || asked
-            ? { activeTools: pick((built ? POST_BUILD_TOOLS : Object.keys(tools)).filter((n) => !(asked && n === "ask_user"))) }
+          : built || hasAsked
+            ? { activeTools: pick((built ? POST_BUILD_TOOLS : Object.keys(tools)).filter((n) => !(hasAsked && n === "ask_user"))) }
             : without.size
               ? { activeTools: pick(Object.keys(tools)) }
               : {}),
@@ -181,9 +197,9 @@ function builtThisTurn(messages: ModelMessage[]) {
   );
 }
 
-/** True when the last three tool calls were the same tool with the same input. */
+/** True when the last three tool calls since the user's message were the same tool with the same input. */
 function isRepeating(messages: ModelMessage[]) {
-  const calls = messages.flatMap((m) => (m.role === "assistant" && Array.isArray(m.content) ? m.content.filter((p) => p.type === "tool-call") : []));
+  const calls = messages.slice(messages.findLastIndex((m) => m.role === "user") + 1).flatMap((m) => (m.role === "assistant" && Array.isArray(m.content) ? m.content.filter((p) => p.type === "tool-call") : []));
   if (calls.length < 3) return false;
   const key = (c: unknown) => JSON.stringify([(c as { toolName: string }).toolName, (c as { input: unknown }).input]);
   const last = calls.slice(-3).map(key);

@@ -5,7 +5,7 @@ import { errorText, sendJson } from "@/lib/fetch-json";
 import type { Review } from "@/lib/dls/types";
 import { cn } from "@/lib/utils";
 
-const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" });
+const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "Australia/Sydney" });
 
 export function Reviews({ playerId, initial }: { playerId: number; initial: { items: Review[]; avg: number | null; count: number } }) {
   const [data, setData] = useState(initial);

@@ -1,7 +1,7 @@
 import "server-only";
 import { query } from "./db";
 import { cached } from "./cache";
-import { LIST_COLUMNS } from "./players";
+import { LIST_COLUMNS, inTeams } from "./players";
 import type { PlayerRow } from "@/lib/dls/types";
 
 export type PositionGroup = "GK" | "DEF" | "MID" | "ATT";
@@ -37,31 +37,33 @@ export type NationSummary = {
   top11: number | null;
 };
 
-/** Roster for a club or national team, matched on team name. Hidden and removed cards are excluded. */
+/** Roster for a club or national team, including national and all-star call-ups. Hidden and removed cards are excluded. */
 export async function getTeamRoster(teamName: string): Promise<PlayerRow[]> {
   return cached(`roster:${teamName}`, 6 * 3600, () =>
     query<PlayerRow>(
       `select ${LIST_COLUMNS} from players
-       where team_name = $1 and not hidden and not retired
+       where ${inTeams("$1")} and not hidden and not retired
        order by ${GROUP_RANK_SQL}, final_ovr desc, total_stat desc nulls last, id`,
-      [teamName],
+      [[teamName]],
     ),
   );
 }
 
-/** Every nation with at least one visible player: player count, best overall, and average of the best 11. */
+/** Every nation with at least one visible player: player count, best overall, and average of the best 11 people (one card each). */
 export async function getNations(): Promise<NationSummary[]> {
   return cached("nations", 6 * 3600, async () => {
     const rows = await query<{ country: string; flag_code: string | null; players: number; best: string | number | null; top11: string | number | null }>(
-      `with eligible as (
-         select country, flag_code, final_ovr,
-                row_number() over (partition by country order by final_ovr desc, id) as rn
+      `with cards as (
+         select id, country, flag_code, final_ovr,
+                row_number() over (partition by country, lower(display_name) order by final_ovr desc, id) as nth_card
          from players
          where country is not null and not hidden and not retired
+       ), eligible as (
+         select *, row_number() over (partition by country, nth_card order by final_ovr desc, id) as place from cards
        )
        select country, max(flag_code) as flag_code, count(*)::int as players,
               max(final_ovr) as best,
-              round(avg(final_ovr) filter (where rn <= 11), 1)::float8 as top11
+              round(avg(final_ovr) filter (where nth_card = 1 and place <= 11), 1)::float8 as top11
        from eligible
        group by country
        order by country`,

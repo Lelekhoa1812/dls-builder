@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeftRight, ChevronRight, Shirt } from "lucide-react";
-import { getPlayer, getReviews, getSimilar, getVersionHistory } from "@/lib/server/players";
+import { getOtherCards, getPlayer, getReviews, getSimilar, getVersionHistory } from "@/lib/server/players";
 import { CARD_TYPES, OUTFIELD_STATS, POSITION_NAMES, STAT_LABELS, cardTypeLabel, statValue, type StatKey } from "@/lib/dls/stats";
 import { toId } from "@/lib/ids";
 import { SITE_URL } from "@/lib/site";
 import { JsonLd } from "@/components/shell/json-ld";
 import { RecordRecent } from "@/components/players/recents";
-import { age, cn, crestUrl, fmtOvr } from "@/lib/utils";
+import { age, cn, crestUrl, fmtOvr, slugify } from "@/lib/utils";
 import { Rating, StatBar } from "@/components/ui/rating";
 import { CardTypeBadge, Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
@@ -18,7 +19,12 @@ import { StatRadar } from "@/components/player/stat-radar";
 import { Reviews } from "@/components/player/reviews";
 import { OvrHistory } from "@/components/player/ovr-history";
 import { FavouriteButton } from "@/components/favourites/favourite-button";
+import { ScrollTable } from "@/components/ui/scroll-table";
 
+/** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
+export const revalidate = 3600;
+/** Nothing is built up front: each page is made on its first visit, then cached. */
+export const generateStaticParams = () => [];
 
 async function load(idParam: string) {
   const id = toId(idParam);
@@ -35,6 +41,8 @@ export async function generateMetadata({ params }: PageProps<"/players/[id]">): 
   };
 }
 
+const factLink = "underline decoration-line-strong underline-offset-4 hover:text-accent pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center";
+
 function Section({ id, title, children, aside }: { id?: string; title: string; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
     <section id={id} className="scroll-mt-20">
@@ -47,22 +55,21 @@ function Section({ id, title, children, aside }: { id?: string; title: string; c
   );
 }
 
-export default async function PlayerPage({ params, searchParams }: PageProps<"/players/[id]">) {
+export default async function PlayerPage({ params }: PageProps<"/players/[id]">) {
   const p = await load((await params).id);
   if (!p) notFound();
-  const sp = await searchParams;
-  const [versions, similar, reviews] = await Promise.all([getVersionHistory(p.id), getSimilar(p), getReviews(p.id)]);
+  const [versions, similar, reviews, others] = await Promise.all([getVersionHistory(p.id), getSimilar(p), getReviews(p.id), getOtherCards(p)]);
   const gk = p.pos === "GK";
   const stats = p.stats as Record<string, number>;
   const cardKeys: StatKey[] = gk ? ["spe", "acc", "gkr", "str", "con", "pas", "gkh", "tac"] : [...OUTFIELD_STATS];
   const display = Object.fromEntries(cardKeys.map((k) => [k, statValue(stats[k])])) as Record<StatKey, number>;
   const tone = p.card_type === "normal" ? null : CARD_TYPES[p.card_type]?.tone;
-  const crest = crestUrl(p.team_id);
+  const crest = crestUrl(p.club?.id);
   const facts: [string, React.ReactNode][] = [
     ["Position", <span key="p" className="flex items-center gap-2"><PositionBadge pos={p.pos} />{POSITION_NAMES[p.pos]}{p.sec_pos ? <span className="text-ink-3"> · also {p.sec_pos}</span> : null}</span>],
-    ["Club", p.team_name ?? "–"],
-    ["Nation", <span key="n" className="flex items-center gap-2"><Flag code={p.flag_code} country={p.country} />{p.country}</span>],
-    ["Age", age(p.birth_year) ? `${age(p.birth_year)}${p.birth_day && p.birth_month ? ` (born ${p.birth_day}/${p.birth_month}/${p.birth_year})` : ""}` : "–"],
+    ["Club", p.club ? <Link key="c" href={`/clubs/${p.club.slug}`} className={factLink}>{p.team_name}</Link> : p.team_name ?? "–"],
+    ["Nation", <span key="n" className="flex items-center gap-2"><Flag code={p.flag_code} country={p.country} decorative />{p.country && p.has_nation_page ? <Link href={`/nations/${slugify(p.country)}`} className={factLink}>{p.country}</Link> : p.country ?? "–"}</span>],
+    ["Age", age(p) ? `${age(p)}${p.birth_day && p.birth_month ? ` (born ${p.birth_day}/${p.birth_month}/${p.birth_year})` : ""}` : "–"],
     ["Height · weight", `${p.height ?? "–"} cm · ${p.weight ?? "–"} kg`],
     ["Preferred foot", p.foot ?? "–"],
     ["Card", `${cardTypeLabel(p.card_type)} · ${p.year}`],
@@ -98,8 +105,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
               <PositionBadge pos={p.pos} className={cn("h-7 min-w-12 text-lg", tone && "border-white/60 text-white")} />
               <Flag code={p.flag_code} country={p.country} className="h-4 w-6" />
               {crest && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={crest} alt={p.team_name ?? ""} width={32} height={32} className="size-8 object-contain" loading="lazy" />
+                <Image src={crest} alt={p.team_name ?? ""} width={32} height={32} className="size-8 object-contain" loading="lazy" />
               )}
             </div>
             <div className="mt-auto max-w-[60%] pt-6">
@@ -150,7 +156,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
       </Section>
 
       <Section id="upgrade" title="Upgrade" aside={<Link href={`/upgrade?p=${p.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">Open full screen</Link>}>
-        <UpgradeLab key={p.id} pos={p.pos} stats={p.stats} cardType={p.card_type} initial={typeof sp.build === "string" ? sp.build : null} />
+        <UpgradeLab key={p.id} pos={p.pos} stats={p.stats} cardType={p.card_type} fromUrl />
       </Section>
 
       {versions.length > 0 && (
@@ -161,7 +167,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
                 <OvrHistory versions={versions} />
               </div>
             )}
-            <div className="overflow-x-auto">
+            <ScrollTable label="Version history">
               <table className="w-full min-w-[640px] text-sm">
                 <thead className="text-[12px] uppercase tracking-wider text-ink-3">
                   <tr className="border-b border-line">
@@ -181,7 +187,8 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
                       <td className="px-2 py-2 text-center">{v.final_ovr != null ? <Rating value={v.final_ovr} size="sm" /> : "–"}</td>
                       <td className="px-2 py-2 text-center">{v.pos ? <PositionBadge pos={v.pos} /> : "–"}</td>
                       {cardKeys.map((k) => {
-                        const val = v.stats ? statValue((v.stats as Record<string, number>)[k]) : null;
+                        const raw = (v.stats as Record<string, number> | null)?.[k];
+                        const val = raw != null ? statValue(raw) : null;
                         return <td key={k} className="px-2 py-2 text-center tabular text-ink-2">{val != null ? Math.round(val) : "–"}</td>;
                       })}
                       <td className="px-4 py-2 text-ink-2">{v.team_name ?? "–"}</td>
@@ -189,7 +196,17 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollTable>
+          </div>
+        </Section>
+      )}
+
+      {others.length > 0 && (
+        <Section title={`Other ${p.display_name} cards`}>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {others.map((s) => (
+              <PlayerCard key={s.id} p={s} />
+            ))}
           </div>
         </Section>
       )}

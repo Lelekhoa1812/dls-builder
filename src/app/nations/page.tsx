@@ -5,7 +5,10 @@ import { ratingBand } from "@/lib/dls/stats";
 import { cn, slugify } from "@/lib/utils";
 import { Flag } from "@/components/ui/badges";
 import { Rating } from "@/components/ui/rating";
+import { ScrollTable } from "@/components/ui/scroll-table";
 
+/** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
+export const revalidate = 3600;
 
 export const metadata: Metadata = {
   alternates: { canonical: "/nations" },
@@ -36,7 +39,7 @@ export default async function NationsPage() {
           <p className="mt-2 text-ink-2">No players with a listed nationality are in the database yet.</p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+        <ScrollTable label="Nations" className="rounded-xl border border-line bg-panel">
           <table className="w-full min-w-[520px] border-collapse text-sm">
             <caption className="sr-only">Nations ranked by average overall of the best 11 players</caption>
             <thead className="text-[12px] uppercase tracking-wider text-ink-3">
@@ -64,7 +67,7 @@ export default async function NationsPage() {
                   <td className="py-2 pl-3 pr-2 text-right tabular text-ink-3">{i + 1}</td>
                   <td className="py-2 pl-3 pr-2">
                     <Link href={`/nations/${slugify(n.country)}`} className="flex items-center gap-3 hover:text-accent pointer-coarse:min-h-11">
-                      <Flag code={n.flag_code} country={n.country} />
+                      <Flag code={n.flag_code} country={n.country} decorative />
                       <span className="font-semibold">{n.country}</span>
                     </Link>
                   </td>
@@ -77,7 +80,7 @@ export default async function NationsPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       )}
     </div>
   );

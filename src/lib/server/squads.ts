@@ -1,7 +1,7 @@
 import "server-only";
 import { query } from "./db";
 import { cached } from "./cache";
-import { LIST_COLUMNS } from "./players";
+import { LIST_COLUMNS, inTeams } from "./players";
 import { FORMATIONS, normalizeFormation, slotFit } from "@/lib/dls/formations";
 import { BENCH_SIZE } from "@/lib/dls/squad";
 import type { PlayerRow } from "@/lib/dls/types";
@@ -19,7 +19,7 @@ export async function autofill(o: AutofillOptions): Promise<{ slots: (PlayerRow 
   return cached(key, 3600, async () => {
     const where = ["not hidden", "not retired"];
     const params: unknown[] = [];
-    if (o.team) where.push(`team_name = $${params.push(o.team)}`);
+    if (o.team) where.push(inTeams(`$${params.push([o.team])}`));
     if (o.country) where.push(`country = $${params.push(o.country)}`);
     if (o.maxOvr) where.push(`final_ovr <= $${params.push(o.maxOvr)}`);
     if (!o.includeSpecial && !o.team) where.push("card_type = 'normal'");

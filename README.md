@@ -61,13 +61,15 @@ This pulls every public table into `data/source/*.json.gz`.
 pnpm db:seed
 ```
 
-This applies `db/schema.sql`, which is idempotent, and upserts everything. It never touches user tables (squads, reviews).
+This applies `db/schema.sql`, which is idempotent, loads the snapshot into a separate `sync_stage` schema and then swaps it in with one transaction, so visitors never see a half-loaded database. It never touches user tables (squads, reviews).
+
+The import refuses to run when a table's download is empty or more than 10% smaller than the live table, or when over 1% of cards no longer match the overall formula. If the shrink is real, run it with `ALLOW_SHRINK=1`.
 
 ```bash
 pnpm media:mirror
 ```
 
-This copies crests and player photos into the Neon bucket. It can be resumed if interrupted.
+This copies crests and player photos into the Neon bucket. It can be resumed if interrupted, and it fails when the host refuses many files instead of treating them as missing.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the source was reverse-engineered, the rating model and the caching design.
 

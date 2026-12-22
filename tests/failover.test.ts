@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Cooldowns, failoverModel, type Candidate } from "../src/lib/chat/failover";
+import { Cooldowns, failoverModel, withGeminiSignatures, withoutReasoning, type Candidate } from "../src/lib/chat/failover";
 
 type Model = Candidate["model"];
 type Opts = Parameters<Model["doStream"]>[0];
@@ -82,4 +82,19 @@ test("a failing provider rests longer each time, a rejected key rests ten minute
   const only = fake("key", () => parts(text));
   await read(failoverModel([only.c], cd));
   assert.equal(only.calls.n, 1);
+});
+
+test("a conversation started by another model is rewritten for providers that would refuse it", () => {
+  const own = { google: { thoughtSignature: "real" } };
+  const call = (id: string, providerOptions?: object) => ({ type: "tool-call", toolCallId: id, toolName: "t", input: {}, ...(providerOptions ? { providerOptions } : {}) });
+  const prompt = [
+    { role: "user", content: [{ type: "text", text: "q" }] },
+    { role: "assistant", content: [{ type: "reasoning", text: "hm" }] },
+    { role: "assistant", content: [{ type: "reasoning", text: "hm" }, call("foreign"), call("own", own)] },
+  ] as unknown as Parameters<typeof withoutReasoning>[0];
+  const plain = withoutReasoning(prompt);
+  assert.deepEqual(plain.map((m) => (m.content as { type: string }[]).map((p) => p.type)), [["text"], ["tool-call", "tool-call"]]);
+  const gemini = withGeminiSignatures(prompt)[1].content as unknown as { providerOptions: typeof own }[];
+  assert.deepEqual(gemini.map((p) => p.providerOptions.google.thoughtSignature), ["skip_thought_signature_validator", "real"]);
+  assert.equal(prompt[1].content.length, 1); // the original is left alone
 });

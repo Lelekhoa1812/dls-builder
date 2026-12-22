@@ -80,6 +80,8 @@ export const playerFilterSchema = z.object({
   retired: bool,
   retiredOnly: bool,
   special: bool,
+  /** Cards that first appeared in this roster version, e.g. "v122026". */
+  newIn: z.string().regex(/^v\d{6}$/).optional().catch(undefined),
   ...statMins,
   ...maxStats,
   sort: z.enum(SORTS).optional().catch(undefined),

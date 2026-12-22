@@ -28,7 +28,7 @@ export default async function SavedSquadPage({ params }: PageProps<"/squad-build
     bench: s.payload.bench.map((pid) => byId.get(pid)).filter((p) => !!p),
   };
   const avg = squadRatings({ name: initial.name, formation: initial.formation, slots: initial.slots, bench: [] }).overall;
-  const created = new Intl.DateTimeFormat("en-AU", { dateStyle: "medium" }).format(new Date(s.created_at));
+  const created = new Intl.DateTimeFormat("en-AU", { dateStyle: "medium", timeZone: "Australia/Sydney" }).format(new Date(s.created_at));
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 lg:px-6">
       <header className="mb-5">

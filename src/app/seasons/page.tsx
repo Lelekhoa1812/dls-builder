@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
-import { connection } from "next/server";
 import { classify, DAY_MS, listClassicTours, listDrafts, listEvents, listSeasons, phaseOf, type Phase, type PlayerChip, type Timed } from "@/lib/server/seasons";
 import { cn } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { PlayerPhoto } from "@/components/ui/player-photo";
+import { ScrollTable } from "@/components/ui/scroll-table";
+
+/** Rebuilt every ten minutes, so "live now" is never far behind the clock. */
+export const revalidate = 600;
 
 export const metadata: Metadata = {
   alternates: { canonical: "/seasons" },
@@ -53,7 +57,7 @@ function PlayerChipLink({ p }: { p: PlayerChip }) {
     <li>
       <Link
         href={`/players/${p.id}`}
-        className="flex items-center gap-2 rounded-lg border border-line bg-raised py-1 pl-1 pr-2.5 hover:border-line-strong hover:bg-hover"
+        className="flex items-center gap-2 rounded-lg border border-line bg-raised py-1 pl-1 pr-2.5 pointer-coarse:min-h-11 hover:border-line-strong hover:bg-hover"
       >
         <PlayerPhoto id={p.id} name={p.display_name} className="size-8 shrink-0 rounded-md bg-raised" />
         <Rating value={p.final_ovr} size="sm" />
@@ -73,7 +77,6 @@ function DateRange({ t }: { t: Timed }) {
 }
 
 export default async function SeasonsPage() {
-  await connection();
   const [seasons, events, drafts, tours] = await Promise.all([listSeasons(), listEvents(), listDrafts(), listClassicTours()]);
 
   const seasonRows = classify(seasons);
@@ -124,7 +127,7 @@ export default async function SeasonsPage() {
         {seasonRows.length === 0 ? (
           <Empty>No season passes have been recorded yet.</Empty>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+          <ScrollTable label="Season passes table" className="rounded-xl border border-line bg-panel">
             <table className="w-full min-w-[640px] text-sm">
               <thead className="text-[12px] uppercase tracking-wider text-ink-3">
                 <tr className="border-b border-line">
@@ -145,8 +148,7 @@ export default async function SeasonsPage() {
                           style={{ background: s.colorTop && s.colorBottom ? `linear-gradient(160deg, ${s.colorTop}, ${s.colorBottom})` : "var(--raised)" }}
                         >
                           {s.logoUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={s.logoUrl} width={40} height={40} alt="" loading="lazy" className="size-full object-contain p-0.5" />
+                            <Image src={s.logoUrl} width={40} height={40} alt="" loading="lazy" className="size-full object-contain p-0.5" />
                           ) : null}
                         </span>
                         {s.name}
@@ -164,7 +166,7 @@ export default async function SeasonsPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollTable>
         )}
       </Section>
 
@@ -172,7 +174,7 @@ export default async function SeasonsPage() {
         {eventRows.length === 0 ? (
           <Empty>No events have been recorded yet.</Empty>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+          <ScrollTable label="Events table" className="rounded-xl border border-line bg-panel">
             <table className="w-full min-w-[560px] text-sm">
               <thead className="text-[12px] uppercase tracking-wider text-ink-3">
                 <tr className="border-b border-line">
@@ -188,8 +190,7 @@ export default async function SeasonsPage() {
                     <th scope="row" className="px-4 py-2.5 text-left font-medium">
                       <span className="flex items-center gap-3">
                         {e.logoUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={e.logoUrl} width={36} height={36} alt="" loading="lazy" className="size-9 shrink-0 rounded-md bg-raised object-contain p-0.5 ring-1 ring-line" />
+                          <Image src={e.logoUrl} width={36} height={36} alt="" loading="lazy" className="size-9 shrink-0 rounded-md bg-raised object-contain p-0.5 ring-1 ring-line" />
                         ) : null}
                         <span>
                           {e.name}
@@ -206,7 +207,7 @@ export default async function SeasonsPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollTable>
         )}
       </Section>
 

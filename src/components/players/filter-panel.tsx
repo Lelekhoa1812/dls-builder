@@ -138,9 +138,9 @@ export type FieldApi = {
 export function FilterFields({ facets, get, update, omit = [] }: { facets: Facets; omit?: string[] } & FieldApi) {
   const params = { get };
   const list = (k: string) => (get(k) ?? "").split(",").filter(Boolean);
-  const toggleIn = (k: string, v: string) => {
+  const toggleIn = (k: string, v: string, also: Record<string, null> = {}) => {
     const cur = list(k);
-    update({ [k]: cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v] });
+    update({ [k]: cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v], ...also });
   };
 
   return (
@@ -183,14 +183,14 @@ export function FilterFields({ facets, get, update, omit = [] }: { facets: Facet
         </div>
         <div className="flex flex-wrap gap-1.5">
           {facets.cardTypes.filter((c) => c.value !== "normal").map((c) => (
-            <Toggle key={c.value} on={list("card").includes(c.value)} onClick={() => toggleIn("card", c.value)} title={`${c.n} cards`}>
+            <Toggle key={c.value} on={list("card").includes(c.value)} onClick={() => toggleIn("card", c.value, { special: null })} title={`${c.n} cards`}>
               {cardTypeLabel(c.value)}
             </Toggle>
           ))}
         </div>
       </Section>
-      <Section title="Club">
-        <SearchableList items={facets.teams} selected={list("team")} onToggle={(v) => toggleIn("team", v)} placeholder="Find a club" />
+      <Section title="Club or team">
+        <SearchableList items={facets.teams} selected={list("team")} onToggle={(v) => toggleIn("team", v)} placeholder="Find a club or team" />
       </Section>
       <Section title="Nation">
         <SearchableList items={facets.countries} selected={list("country")} onToggle={(v) => toggleIn("country", v)} placeholder="Find a nation" />
@@ -248,6 +248,7 @@ export function FilterPanel({ facets }: { facets: Facets }) {
   const { params, update } = useQueryUpdate();
   const [open, setOpen] = useState(false);
   const activeCount = [...params.keys()].filter((k) => !["sort", "dir", "page", "view", "q"].includes(k)).length;
+  const reset = () => update(Object.fromEntries([...params.keys()].filter((k) => !["sort", "dir", "view"].includes(k)).map((k) => [k, null])));
   const body = <FilterFields facets={facets} get={(k) => params.get(k)} update={update} />;
 
   return (
@@ -263,7 +264,7 @@ export function FilterPanel({ facets }: { facets: Facets }) {
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <h2 className="font-display text-lg font-bold uppercase tracking-wide">Filters</h2>
           {activeCount > 0 && (
-            <button type="button" onClick={() => update(Object.fromEntries([...params.keys()].filter((k) => !["sort", "dir", "view"].includes(k)).map((k) => [k, null])))} className="flex items-center gap-1 text-sm text-ink-3 hover:text-ink">
+            <button type="button" onClick={reset} className="flex items-center gap-1 text-sm text-ink-3 hover:text-ink">
               <RotateCcw className="size-3.5" /> Reset
             </button>
           )}
@@ -281,8 +282,9 @@ export function FilterPanel({ facets }: { facets: Facets }) {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto">{body}</div>
-            <div className="border-t border-line p-3">
-              <button onClick={() => setOpen(false)} className="h-10 w-full rounded-lg bg-accent font-semibold text-accent-ink">Show results</button>
+            <div className="flex gap-2 border-t border-line p-3">
+              {activeCount > 0 && <button type="button" onClick={reset} className="h-11 rounded-lg border border-line-strong px-4 font-semibold">Reset</button>}
+              <button onClick={() => setOpen(false)} className="h-11 flex-1 rounded-lg bg-accent font-semibold text-accent-ink">Show results</button>
             </div>
           </div>
         </div>

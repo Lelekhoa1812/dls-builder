@@ -66,7 +66,8 @@ export function QuestionDock({ questions, onDone }: { questions: AskQuestion[]; 
       role="group"
       aria-label={`Question ${i + 1} of ${questions.length}`}
       onKeyDown={(e) => {
-        if (typing) return;
+        // Cmd/Ctrl+C on the text must copy, not pick option C.
+        if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
         const idx = letters.indexOf(e.key.toUpperCase());
         if (e.key.length === 1 && idx >= 0 && idx < q.options.length) choose(q.options[idx].label);
         if (e.key === "ArrowRight" && i < questions.length - 1) setI(i + 1);

@@ -10,6 +10,10 @@ import { Rating } from "@/components/ui/rating";
 import { ResponsivePlayers } from "@/components/players/players-list";
 import { ratingBand } from "@/lib/dls/stats";
 
+/** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
+export const revalidate = 3600;
+/** Nothing is built up front: each page is made on its first visit, then cached. */
+export const generateStaticParams = () => [];
 
 async function findNation(slug: string) {
   return (await getNations()).find((n) => slugify(n.country) === slug) ?? null;
@@ -21,6 +25,7 @@ export async function generateMetadata({ params }: PageProps<"/nations/[country]
   if (!nation) return { title: "Nation not found" };
   return {
     title: nation.country,
+    alternates: { canonical: `/nations/${country}` },
     description: `${nation.country} players in Dream League Soccer: every current card by position, with overall ratings.`,
   };
 }
@@ -48,7 +53,7 @@ function RosterGroup({ id, title, players, country }: { id: string; title: strin
         <div className="rounded-xl border border-dashed border-line-strong bg-panel px-6 py-8 text-center text-ink-2">No {title.toLowerCase()} for {country}.</div>
       ) : (
         <>
-          <ResponsivePlayers
+          <ResponsivePlayers label={`${title} table`}
             items={players.slice(0, GROUP_LIMIT)}
             sort="ovr"
             dir="desc"
@@ -81,7 +86,7 @@ export default async function NationPage({ params }: PageProps<"/nations/[countr
     <div className="mx-auto max-w-[1440px] space-y-8 px-4 py-6 lg:px-6">
       <header className="flex flex-wrap items-start gap-6 rounded-xl border border-line bg-panel p-5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
-          <Flag code={nation.flag_code} country={nation.country} className="!h-8 !w-12 rounded-sm" />
+          <Flag code={nation.flag_code} country={nation.country} className="!h-8 !w-12 rounded-sm" decorative />
           <div className="min-w-0">
             <h1 className="font-display text-4xl font-bold uppercase tracking-wide">{nation.country}</h1>
             <p className="mt-1 text-ink-2">

@@ -13,7 +13,12 @@ import {
   type NewCardRow,
 } from "@/lib/server/versions";
 import { cn, nf } from "@/lib/utils";
+import { ScrollTable } from "@/components/ui/scroll-table";
 
+/** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
+export const revalidate = 3600;
+/** Nothing is built up front: each page is made on its first visit, then cached. */
+export const generateStaticParams = () => [];
 
 type Props = PageProps<"/versions/[key]">;
 
@@ -82,7 +87,7 @@ function ChangeSection({
       {rows.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line-strong bg-panel px-6 py-10 text-center text-ink-2">{emptyText}</p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+        <ScrollTable label={`${title} table`} className="rounded-xl border border-line bg-panel">
           <table className="w-full min-w-[480px] border-collapse text-left">
             <thead className="text-sm text-ink-3">
               <tr className="border-b border-line">
@@ -111,7 +116,7 @@ function ChangeSection({
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       )}
       {rows.length > 0 && total > rows.length ? (
         <p className="text-sm text-ink-3">Showing the top {rows.length} of {nf.format(total)}.</p>
@@ -120,7 +125,7 @@ function ChangeSection({
   );
 }
 
-function NewCardsSection({ rows, total }: { rows: NewCardRow[]; total: number }) {
+function NewCardsSection({ rows, total, versionKey }: { rows: NewCardRow[]; total: number; versionKey: string }) {
   return (
     <section aria-labelledby="new-cards" className="space-y-3">
       <div>
@@ -134,7 +139,7 @@ function NewCardsSection({ rows, total }: { rows: NewCardRow[]; total: number })
           No new cards are recorded for this version.
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+        <ScrollTable label="New cards table" className="rounded-xl border border-line bg-panel">
           <table className="w-full min-w-[520px] border-collapse text-left text-[15px]">
             <thead className="text-sm text-ink-3">
               <tr className="border-b border-line">
@@ -167,12 +172,13 @@ function NewCardsSection({ rows, total }: { rows: NewCardRow[]; total: number })
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       )}
       {rows.length > 0 && total > rows.length ? (
         <p className="text-sm text-ink-3">
           Showing the top {nf.format(rows.length)} of {nf.format(total)}
-          {total > NEW_CARD_LIMIT ? " by overall" : ""}.
+          {total > NEW_CARD_LIMIT ? " by overall" : ""}.{" "}
+          <Link href={`/players?newIn=${versionKey}`} className="text-ink-2 underline decoration-line-strong underline-offset-4 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center hover:text-accent">Browse and filter them all</Link>
         </p>
       ) : null}
     </section>
@@ -238,7 +244,7 @@ export default async function VersionPage({ params }: Props) {
           total={totals.downgrades}
           emptyText="No overall downgrades are recorded for this version."
         />
-        <NewCardsSection rows={data.newCards} total={totals.newCards} />
+        <NewCardsSection rows={data.newCards} total={totals.newCards} versionKey={data.version.key} />
       </div>
       <p className="mt-10 max-w-[68ch] text-sm text-ink-3">
         Stat change is the value recorded for each card between versions, as stored. Removed cards are not counted.

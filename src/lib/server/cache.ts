@@ -3,8 +3,9 @@ import { Redis } from "@upstash/redis";
 import { unstable_rethrow } from "next/navigation";
 import { after } from "next/server";
 
-const DATA_VERSION = process.env.DATA_VERSION ?? "v2";
+const DATA_VERSION = process.env.DATA_VERSION ?? "v3";
 let redis: Redis | null | undefined;
+let pageRedis: Redis | null | undefined;
 
 export function getRedis(): Redis | null {
   if (redis !== undefined) return redis;
@@ -12,6 +13,18 @@ export function getRedis(): Redis | null {
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
   redis = url && token ? new Redis({ url, token, automaticDeserialization: true }) : null;
   return redis;
+}
+
+/**
+ * For cached reads only. The client's usual "no-store" makes Next build every page that touches it from scratch on each
+ * visit; "default" lets the page's own `revalidate` decide. Counters and health checks must keep using getRedis().
+ */
+function getCacheRedis(): Redis | null {
+  if (pageRedis !== undefined) return pageRedis;
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  pageRedis = url && token ? new Redis({ url, token, automaticDeserialization: true, cache: "default" }) : null;
+  return pageRedis;
 }
 
 /* L1: per-instance memory. Warm serverless instances answer repeat reads in microseconds. */
@@ -65,7 +78,7 @@ export async function cached<T>(key: string, ttlSeconds: number, loader: () => P
 const inflight = new Map<string, Promise<unknown>>();
 
 async function load<T>(k: string, ttlSeconds: number, loader: () => Promise<T>, tier: CacheTier): Promise<T> {
-  const r = tier === "shared" ? getRedis() : null;
+  const r = tier === "shared" ? getCacheRedis() : null;
   if (r) {
     try {
       const hit = await r.get<T>(k);

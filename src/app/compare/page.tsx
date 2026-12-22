@@ -5,12 +5,13 @@ import { getPlayersByIds } from "@/lib/server/players";
 import { OUTFIELD_STATS, STAT_LABELS, cardTypeLabel, ratingBand, statValue, type StatKey } from "@/lib/dls/stats";
 import { toIds } from "@/lib/ids";
 import { CompareTabs } from "@/components/compare/compare-tabs";
-import { age, cn, fmtOvr } from "@/lib/utils";
+import { age, cn, floorOvr, fmtOvr } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
 import { StatRadar } from "@/components/player/stat-radar";
 import { CompareControls, RemoveButton } from "@/components/compare/compare-controls";
+import { ScrollTable } from "@/components/ui/scroll-table";
 
 export const metadata: Metadata = { alternates: { canonical: "/compare" }, title: "Compare players", description: "Put up to four Dream League Soccer cards side by side: every stat, the radar overlay and the physical profile." };
 
@@ -27,9 +28,9 @@ export default async function ComparePage({ searchParams }: PageProps<"/compare"
   const val = (p: (typeof players)[number], k: StatKey) => statValue((p.stats as Record<string, number>)[k]);
   const best = (k: StatKey) => Math.max(...players.map((p) => val(p, k)));
   const facts: { label: string; get: (p: (typeof players)[number]) => string | number | null; num?: boolean; lowBetter?: boolean }[] = [
-    { label: "Exact overall", get: (p) => Number(p.ovr_exact ?? p.final_ovr), num: true },
+    { label: "Exact overall", get: (p) => floorOvr(Number(p.ovr_exact ?? p.final_ovr)), num: true },
     { label: "Stat total", get: (p) => (p.total_stat ? p.total_stat / 10 : null), num: true },
-    { label: "Age", get: (p) => age(p.birth_year), num: true, lowBetter: true },
+    { label: "Age", get: (p) => age(p), num: true, lowBetter: true },
     { label: "Height (cm)", get: (p) => p.height, num: true },
     { label: "Weight (kg)", get: (p) => p.weight },
     { label: "Foot", get: (p) => p.foot },
@@ -66,7 +67,7 @@ export default async function ComparePage({ searchParams }: PageProps<"/compare"
                 <Link href={`/players/${p.id}`} className="flex flex-col items-center p-4 text-center hover:bg-hover">
                   <PlayerPhoto id={p.id} name={p.display_name} className="size-24 rounded-xl bg-raised sm:size-28" />
                   <p className="mt-2 font-display text-xl font-bold uppercase leading-tight">{p.display_name}</p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-3"><Flag code={p.flag_code} country={p.country} />{p.country}</p>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-3"><Flag code={p.flag_code} country={p.country} decorative />{p.country}</p>
                   <div className="mt-2 flex items-center gap-2">
                     <PositionBadge pos={p.pos} />
                     <Rating value={p.final_ovr} />
@@ -78,7 +79,7 @@ export default async function ComparePage({ searchParams }: PageProps<"/compare"
           </div>
 
           <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
-            <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+            <ScrollTable label="Stats side by side" className="rounded-xl border border-line bg-panel">
               <table className="w-full text-sm">
                 <tbody>
                   {keys.map((k) => (
@@ -117,7 +118,7 @@ export default async function ComparePage({ searchParams }: PageProps<"/compare"
                   })}
                 </tbody>
               </table>
-            </div>
+            </ScrollTable>
             <div className="rounded-xl border border-line bg-panel p-4">
               <StatRadar keys={keys} series={players.map((p, i) => ({ label: p.display_name, color: COLORS[i], values: Object.fromEntries(keys.map((k) => [k, val(p, k)])) }))} />
               <ul className="mt-2 space-y-1 text-sm">

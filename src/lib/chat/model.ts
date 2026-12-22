@@ -2,7 +2,7 @@ import "server-only";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { simulateReadableStream } from "ai";
 import type { LanguageModel } from "ai";
-import { Cooldowns, failoverModel, type Candidate } from "./failover";
+import { Cooldowns, failoverModel, withGeminiSignatures, withoutReasoning, type Candidate } from "./failover";
 
 export const FREEROUTER_BASE_URL = process.env.FREEROUTER_BASE_URL?.trim() || "https://free-router-mauve.vercel.app/v1";
 export const FREEROUTER_MODEL = process.env.FREEROUTER_MODEL?.trim() || "fr-fast";
@@ -46,7 +46,7 @@ function buildCandidates(): Candidate[] {
     const models = list(process.env[`FALLBACK_MODELS_${d.name.toUpperCase()}`]);
     providerKeys(d.keysVar).forEach((apiKey, i) => {
       const p = createOpenAICompatible({ name: d.name, baseURL: d.baseURL, apiKey, includeUsage: true });
-      for (const m of models.length ? models : d.models) out.push({ id: `${d.name}#${i + 1}/${m}`, model: p(m) as Candidate["model"], firstTokenMs: 25_000 });
+      for (const m of models.length ? models : d.models) out.push({ id: `${d.name}#${i + 1}/${m}`, model: p(m) as Candidate["model"], firstTokenMs: 25_000, prepare: d.name === "gemini" ? withGeminiSignatures : withoutReasoning });
     });
   }
   return out;

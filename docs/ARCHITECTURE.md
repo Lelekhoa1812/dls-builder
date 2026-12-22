@@ -70,6 +70,8 @@ A Redis read therefore costs more than the indexed Postgres queries it would rep
 
 Redis writes happen after the response via `after()`, and Redis failures fall back to the loader. Every key is namespaced by `DATA_VERSION`, so bumping that value invalidates everything after a re-seed.
 
+Public pages without personal content are cached as HTML as well: home, clubs, nations, versions and player pages for an hour, seasons for ten minutes. Posting or moderating a review, renaming and deleting an account call `revalidatePath` for the player pages they change. The cache uses its own Redis client, because the rate limiter's `no-store` requests would otherwise make every page dynamic.
+
 If the Upstash database is recreated in `us-east-1` or `us-east-2`, Redis drops to single-digit milliseconds. More reads could then move to the shared tier.
 
 ## Database

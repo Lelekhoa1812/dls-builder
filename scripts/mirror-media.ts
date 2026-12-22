@@ -102,6 +102,8 @@ async function fetchRemote(url: string): Promise<Remote> {
       }
       if (res.status !== 200) {
         await res.arrayBuffer().catch(() => undefined);
+        // Only "not there" means missing. A refusal (401, 403) is a failure worth seeing.
+        if (res.status !== 404 && res.status !== 410) throw new Error(`HTTP ${res.status}`);
         return { kind: "missing" };
       }
       const contentType = res.headers.get("content-type") ?? "";
@@ -269,6 +271,8 @@ async function main() {
   if (fatal.error) {
     throw fatal.error;
   }
+  const attempted = totals.uploaded + totals.missing + totals.failed;
+  if (totals.failed > 20 && totals.failed > attempted * 0.05) throw new Error(`${totals.failed} of ${attempted} downloads failed`);
 }
 
 main().catch((e) => {

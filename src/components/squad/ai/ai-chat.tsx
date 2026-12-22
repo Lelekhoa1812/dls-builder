@@ -4,7 +4,7 @@ import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIs
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { addPlayerToSquad, isClientTool, mirrorSearchToPicker, runClientTool, serialQueue, snapshotSquad, summarise, type BuilderController, type PickerFilters, type PickerState } from "@/lib/chat/client-tools";
-import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, loadChat, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
+import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, SUMMARY_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, compactConversation, hasStuckTool, isAsking, lastTypedIndex, loadChat, resumePoint, needsCompaction, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import type { SquadState } from "@/lib/dls/squad";
 
 /** What a rewind puts back: the squad and the picker filters as they were just before a message. */
@@ -25,6 +25,10 @@ const SUGGESTIONS = [
   "Which formation suits my current squad best?",
 ];
 const MAX_AUTO_TOOL_CALLS = 200;
+/** One stretch of assistant work. Stop and New chat cancel it, so a builder edit still loading is dropped. */
+type Run = { cancelled: boolean; running: number };
+const newRun = (): Run => ({ cancelled: false, running: 0 });
+const STOPPED = "Stopped by the user before it was applied.";
 
 // The request body is built at send time from this bridge, so it always carries the live squad, including on automatic follow-up rounds.
 const bridge: { controller: BuilderController | null } = { controller: null };
@@ -45,6 +49,8 @@ function errorText(e: Error) {
     const j = JSON.parse(e.message) as { error?: string };
     if (j.error) return j.error;
   } catch {}
+  // Each browser words a dropped connection differently.
+  if (/failed to fetch|load failed|networkerror|network error|connection was lost/i.test(e.message)) return "The connection dropped. Check you're online, then try again.";
   return e.message && e.message.length < 200 ? e.message : "Something went wrong. Please try again.";
 }
 
@@ -87,8 +93,12 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
   useEffect(() => controller.onHistory?.(() => setUndoLabel(controller.undoLabel())), [controller]);
   const [flash, setFlash] = useState<string | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const running = useRef(0);
-  const retried = useRef(0);
+  const run = useRef<Run>(newRun());
+  const [working, setWorking] = useState(false); // a builder tool is running in this browser
+  const [stopped, setStopped] = useState(false);
+  const retried = useRef<string | null>(null);
+  // The summary of a compacted chat lives in its first message: a rewind to that message must not lose it.
+  const carried = useRef<{ type: "text"; text: string } | null>(null);
   // A follow-up typed while the assistant works ("steer"): applied at the next safe point, then sent as its own turn.
   const steerRef = useRef<string | null>(null);
   const [steer, setSteer] = useState<string | null>(null);
@@ -104,21 +114,32 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
   const { messages, setMessages, sendMessage, addToolOutput, status, error, stop, regenerate, clearError } = useChat({
     id: "dls-squad-assistant",
     transport,
-    sendAutomaticallyWhen: (o) => lastAssistantMessageIsCompleteWithToolCalls(o) && toolCallsThisTurn(o.messages) < MAX_AUTO_TOOL_CALLS,
+    sendAutomaticallyWhen: (o) => !run.current.cancelled && lastAssistantMessageIsCompleteWithToolCalls(o) && toolCallsThisTurn(o.messages) < MAX_AUTO_TOOL_CALLS,
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
       const name = toolCall.toolName as string;
       if (name === "ask_user" || !isClientTool(name)) return;
       // Builder edits run one at a time so parallel tool calls can't overwrite each other.
-      running.current += 1;
+      const mine = run.current;
+      mine.running += 1;
+      setWorking(true);
+      const live = () => {
+        if (mine.cancelled) throw new Error(STOPPED);
+        return ctl.current;
+      };
       queue.current = queue.current.then(async () => {
+        if (mine.cancelled) return;
+        let result: object;
         try {
-          const output = await runClientTool(name, toolCall.input, ctl.current);
-          addToolOutput({ tool: name, toolCallId: toolCall.toolCallId, output } as never);
+          const c: BuilderController = { ...ctl.current, getSquad: () => ctl.current.getSquad(), setSquad: (s, l) => live().setSquad(s, l), undo: () => live().undo(), showInPicker: (o) => live().showInPicker(o) };
+          result = { output: await runClientTool(name, toolCall.input, c) };
         } catch (e) {
-          addToolOutput({ tool: name, toolCallId: toolCall.toolCallId, state: "output-error", errorText: e instanceof Error ? e.message.slice(0, 300) : "Failed" } as never);
+          result = { state: "output-error", errorText: e instanceof Error ? e.message.slice(0, 300) : "Failed" };
         }
-        running.current -= 1;
+        mine.running -= 1;
+        if (mine.cancelled) return;
+        if (!mine.running) setWorking(false);
+        addToolOutput({ tool: name, toolCallId: toolCall.toolCallId, ...result } as never);
         setUndoLabel(ctl.current.undoLabel());
       });
     },
@@ -128,12 +149,16 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
   useEffect(() => {
     const stored = loadChat();
     if (stored.length) setMessages(stored);
+    // Work that was stopped or cut off stays that way until the user says something.
+    quiet.current = true;
+    const cutOff = stored.length > 0 && !isAsking(stored) && lastAssistantMessageIsCompleteWithToolCalls({ messages: stored });
     // Snapshots saved before the picker was included hold only the squad.
     squads.current = Object.fromEntries(Object.entries(loadSquadSnapshots<Snap | SquadState>()).map(([k, v]) => [k, "squad" in v ? v : { squad: v, picker: null }]));
     const m = loadMission();
     missionRef.current = m;
     /* eslint-disable react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring must follow hydration */
     setMission(m);
+    setStopped(cutOff);
     setUndoLabel(controller.undoLabel());
     setHydrated(true);
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -150,7 +175,8 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
   // Persist after each completed response; compact old turns once the chat is long (and idle).
   useEffect(() => {
     if (!hydrated || (status !== "ready" && status !== "error")) return;
-    if (running.current === 0 && hasStuckTool(messages)) {
+    const idle = run.current.cancelled || run.current.running === 0;
+    if (idle && hasStuckTool(messages)) {
       setMessages(sanitizeStored(messages, true));
       return;
     }
@@ -161,15 +187,18 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
     saveChat(messages);
     // A tool call written as plain text never ran: nudge the model once per user turn to make it properly.
     const last = messages[messages.length - 1];
-    const turnId = messages.filter((m) => m.role === "user").length;
-    if (running.current === 0 && status === "ready" && !steerRef.current && !quiet.current && leakedToolCall(last) && retried.current !== turnId) {
+    const turnId = messages[lastTypedIndex(messages)]?.id ?? "";
+    // Never over a waiting question, after Stop, or ahead of something the user has queued.
+    if (!idle || run.current.cancelled || status !== "ready" || steerRef.current || quiet.current || isAsking(messages)) return;
+    if (leakedToolCall(last)) {
+      if (retried.current === turnId) return;
       retried.current = turnId;
       void sendMessage({ role: "user", parts: [{ type: "text", text: `${RETRY_MARK} Your last tool call was written as plain text and did not run. Make it again through the tool interface, using only real ids from earlier tool results (never invent ids).` }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
-    } else if (running.current === 0 && status === "ready" && !steerRef.current && !quiet.current && unfinishedTurn(messages)) {
+    } else if (unfinishedTurn(messages)) {
       // The reply announced a next step and stopped: prompt it once to finish in this turn.
       void sendMessage({ role: "user", parts: [{ type: "text", text: CONTINUE_TEXT }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }] });
     }
-  }, [messages, status, hydrated, setMessages, sendMessage]);
+  }, [messages, status, working, hydrated, setMessages, sendMessage]);
 
   // Every filter the assistant applies on the server is also set in the picker's own filters, so the UI shows what it searched.
   // Searches already in the saved chat are not replayed: the picker keeps the filters the user last left.
@@ -202,7 +231,7 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
     if (stick.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
   }, [messages, status, error]);
 
-  const busy = status === "submitted" || status === "streaming";
+  const busy = status === "submitted" || status === "streaming" || working;
 
   // A question waiting for the user: the last assistant message has an ask_user call with no answer yet.
   const pending = (() => {
@@ -230,6 +259,36 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
     inputRef.current?.focus();
   };
 
+  const startRun = useCallback(() => {
+    run.current.cancelled = true;
+    run.current = newRun();
+    queue.current = Promise.resolve();
+    setWorking(false);
+    setStopped(false);
+  }, []);
+  const stopRun = () => {
+    run.current.cancelled = true;
+    queue.current = Promise.resolve();
+    setWorking(false);
+    setStopped(true);
+    // A follow-up still waiting goes back to the box: Stop must not send it.
+    const queued = steerRef.current;
+    if (queued) {
+      steerRef.current = null;
+      setSteer(null);
+      setInput((v) => (v ? `${queued}\n${v}` : queued).slice(0, 2000));
+    }
+    void stop();
+  };
+  // Leaving the page ends the work: nothing may keep running without the panel.
+  useEffect(() => {
+    const current = run;
+    return () => {
+      current.current.cancelled = true;
+      void stop();
+    };
+  }, [stop]);
+
   // Every message the user sends keeps the squad as it was just before it, so Rewind and Edit can restore the builder.
   const sendUser = useCallback(
     (parts: { type: "text"; text: string }[]) => {
@@ -237,9 +296,12 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
       squads.current = trimSnapshots({ ...squads.current, [id]: { squad: ctl.current.getSquad(), picker: ctl.current.getPicker?.() ?? null } });
       saveSquadSnapshots(squads.current);
       quiet.current = false;
-      void sendMessage({ id, role: "user", parts });
+      startRun();
+      const all = carried.current ? [carried.current, ...parts] : parts;
+      carried.current = null;
+      void sendMessage({ id, role: "user", parts: all });
     },
-    [sendMessage],
+    [sendMessage, startRun],
   );
 
   // Deliver a steer: stop the run once no tool is mid-flight, then send the follow-up as the next turn.
@@ -250,8 +312,9 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
       if (safeToSteer(messages)) stop();
       return;
     }
-    if ((status === "ready" || status === "error") && running.current === 0) {
+    if ((status === "ready" || status === "error") && !working) {
       steerRef.current = null;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- delivering a queued message when the run it waited for ends
       setSteer(null);
       clearError();
       stick.current = true;
@@ -259,7 +322,7 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
       const readonly = isReadonlySteer(text) ? [{ type: "text" as const, text: STEER_READONLY_TEXT }] : [];
       sendUser([{ type: "text", text: text.slice(0, 2000) }, { type: "text", text: stateBlock(ctl.current, missionRef.current) }, ...readonly]);
     }
-  }, [messages, status, pending, stop, sendUser, clearError]);
+  }, [messages, status, working, pending, steer, stop, sendUser, clearError]);
 
   const send = useCallback(
     (text: string) => {
@@ -281,6 +344,8 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
   const rewindTo = (id: string): boolean => {
     const before = truncateBefore(messages, id);
     if (!before) return false;
+    const summary = messages[before.length].parts.find((p) => p.type === "text" && p.text.startsWith(SUMMARY_MARK));
+    if (summary?.type === "text") carried.current = { type: "text", text: summary.text };
     const snap = squads.current[id];
     if (snap?.picker) ctl.current.setPicker?.(snap.picker);
     if (snap && JSON.stringify(snapshotSquad(snap.squad)) !== JSON.stringify(snapshotSquad(ctl.current.getSquad()))) {
@@ -291,6 +356,8 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
     setSteer(null);
     quiet.current = true;
     stick.current = true;
+    clearError();
+    setStopped(false);
     setMessages(before);
     return true;
   };
@@ -314,6 +381,8 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
 
   const answer = (answers: Record<string, string | string[]> | null) => {
     if (!pending) return;
+    if (run.current.cancelled) startRun();
+    quiet.current = false;
     const left = answers ? pending.questions.filter((q) => !(q.id in answers)).map((q) => q.id) : [];
     const output = answers
       ? { answers, ...(left.length ? { skipped: left, note: `The user skipped: ${left.join(", ")}. Do NOT ask again, in text or with ask_user: choose sensibly yourself and say what you assumed.` } : {}) }
@@ -321,8 +390,25 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
     addToolOutput({ tool: "ask_user", toolCallId: pending.toolCallId, output } as never);
   };
 
+  // Keep what a half-finished reply already did: starting it over would repeat its squad changes.
+  const tryAgain = () => {
+    clearError();
+    startRun();
+    quiet.current = false;
+    const resume = resumePoint(messages);
+    if (resume) {
+      setMessages(resume);
+      void sendMessage();
+    } else void regenerate();
+  };
+
   const newChat = () => {
-    stop();
+    stopRun();
+    setStopped(false);
+    steerRef.current = null;
+    setSteer(null);
+    carried.current = null;
+    clearError();
     setMessages([]);
     saveChat([]);
     squads.current = {};
@@ -346,7 +432,7 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
   };
 
   const lastIdx = messages.length - 1;
-  const waitingOnTools = busy === false && messages[lastIdx]?.role === "assistant" && !pending && status === "ready" && lastAssistantMessageIsCompleteWithToolCalls({ messages });
+  const waitingOnTools = !busy && !stopped && messages[lastIdx]?.role === "assistant" && !pending && status === "ready" && lastAssistantMessageIsCompleteWithToolCalls({ messages });
 
   return (
     <dialog
@@ -413,10 +499,11 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
         ))}
         {status === "submitted" && <div className="flex items-center gap-2 pl-8 text-xs text-ink-3"><span className="flex gap-1"><i className="size-1.5 animate-bounce rounded-full bg-ink-3 [animation-delay:-0.3s]" /><i className="size-1.5 animate-bounce rounded-full bg-ink-3 [animation-delay:-0.15s]" /><i className="size-1.5 animate-bounce rounded-full bg-ink-3" /></span></div>}
         {waitingOnTools && <div className="pl-8 text-xs text-ink-3">Finishing up…</div>}
+        {stopped && !busy && <p className="pl-8 text-xs text-ink-3">Stopped. Changes already made are kept.</p>}
         {error && (
           <div role="alert" className="rounded-lg border border-low/40 bg-low/10 px-3 py-2 text-sm text-low">
             <p>{errorText(error)}</p>
-            <button type="button" onClick={() => { clearError(); void regenerate(); }} className="mt-1 font-semibold underline">Try again</button>
+            <button type="button" onClick={tryAgain} className="mt-1 font-semibold underline">Try again</button>
           </div>
         )}
       </div>
@@ -467,7 +554,7 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
             className="max-h-[120px] min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1 text-base placeholder:text-ink-3 disabled:opacity-60"
           />
           {busy && (
-            <button type="button" onClick={() => stop()} aria-label="Stop" className="grid size-11 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>
+            <button type="button" onClick={stopRun} aria-label="Stop" className="grid size-11 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>
           )}
           <button
             type="submit"

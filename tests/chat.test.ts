@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { UIMessage } from "ai";
 import { rankCandidates, resolveOne, type Candidate } from "../src/lib/chat/match";
-import { truncateBefore, trimSnapshots, isReadonlySteer, safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, looksUnfinished, needsCompaction, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
+import { truncateBefore, trimSnapshots, isReadonlySteer, safeToSteer, boundHistory, compactConversation, CONTINUE_TEXT, hasStuckTool, isAsking, lastTypedIndex, looksUnfinished, needsCompaction, resumePoint, sanitizeStored, slimMessages, SUMMARY_MARK, STATE_MARK, unfinishedTurn } from "../src/lib/chat/history";
 import { trimToolResults } from "../src/lib/chat/context";
 import { assessFormation, describeFormation } from "../src/lib/chat/formation-info";
 import { INSTRUCTIONS } from "../src/lib/chat/prompt";
@@ -241,6 +241,8 @@ test("a steer that says stop or just tell me is read-only; a new instruction is 
   assert.equal(isReadonlySteer("just tell me the weakest link in one line"), true);
   assert.equal(isReadonlySteer("Also swap the left back for a younger one"), false);
   assert.equal(isReadonlySteer("Make the RW faster"), false);
+  for (const x of ["only use fast wingers", "Don't use Messi, swap in someone faster", "stop, make it 3-5-2 instead", "don’t change the keeper, replace the left back", "only players under 25", "don't change the keeper, change the left back", "Keep the squad but get me a faster striker", "don't change the formation, just upgrade the defence"]) assert.equal(isReadonlySteer(x), false, x);
+  for (const x of ["stop", "Stop it please", "don't change anything", "only tell me the average", "no more changes", "just tell me who to swap", "keep the squad"]) assert.equal(isReadonlySteer(x), true, x);
 });
 
 test("rewind keeps only the messages before the chosen one", () => {
@@ -380,4 +382,35 @@ test("swap_slot takes one change or a batch, and refuses an empty call", async (
   assert.ok(clientToolInputs.swapSlot.safeParse({ swaps: [{ slot: 1, playerId: 2 }, { slot: 2, playerId: 3 }] }).success);
   assert.ok(clientToolInputs.swapSlot.safeParse({ swaps: '[{"slot":1,"playerId":2}]' }).success, "JSON text is read");
   assert.ok(!clientToolInputs.swapSlot.safeParse({}).success);
+});
+
+test("a waiting question is not nudged, and one the chat has moved past is closed", () => {
+  const user = (id: string, text: string) => ({ id, role: "user", parts: [{ type: "text", text }] });
+  const search = { type: "tool-search_players", toolCallId: "s", state: "output-available", input: {}, output: {} };
+  const ask = { id: "a", role: "assistant", parts: [search, { type: "text", text: "Quick question before I build:" }, { type: "tool-ask_user", toolCallId: "q", state: "input-available", input: { questions: [] } }] };
+  const waiting = [user("u", "Build me a team"), ask] as unknown as UIMessage[];
+  assert.equal(isAsking(waiting), true);
+  assert.equal(unfinishedTurn(waiting), false);
+  assert.equal(hasStuckTool(waiting), false);
+  const passed = [...waiting, user("v", "never mind")] as unknown as UIMessage[];
+  assert.equal(hasStuckTool(passed), true);
+  assert.equal(hasStuckTool(sanitizeStored(passed, true)), false);
+  assert.equal(isAsking(sanitizeStored(waiting, true)), true);
+});
+
+test("the last typed message ignores the app's own nudges but not a compacted first message", () => {
+  const user = (id: string, ...texts: string[]) => ({ id, role: "user", parts: texts.map((text) => ({ type: "text", text })) });
+  const chat = [user("a", `${SUMMARY_MARK}\nold`, "Show me wingers", `${STATE_MARK}\nx`), user("b", CONTINUE_TEXT)] as unknown as UIMessage[];
+  assert.equal(lastTypedIndex(chat), 0);
+  assert.equal(lastTypedIndex([]), -1);
+});
+
+test("a reply that broke off resumes from its last tool call without repeating half a sentence", () => {
+  const done = { type: "tool-undo_change", toolCallId: "a", state: "output-available", input: {}, output: { ok: true } };
+  const loading = { type: "tool-build_squad", toolCallId: "b", state: "input-available", input: {} };
+  const chat = (...parts: object[]) => [{ id: "u", role: "user", parts: [{ type: "text", text: "go" }] }, { id: "r", role: "assistant", parts }] as unknown as UIMessage[];
+  const states = (m: UIMessage[] | null) => m?.at(-1)?.parts.map((p) => (p as { state?: string }).state ?? p.type);
+  assert.deepEqual(states(resumePoint(chat(done, loading, { type: "text", text: "Your squad has a weak" }))), ["output-available", "output-error"]);
+  assert.equal(resumePoint(chat(loading)), null);
+  assert.equal(resumePoint(chat({ type: "text", text: "Your" })), null);
 });

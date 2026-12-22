@@ -65,9 +65,10 @@ export function potentialOvr(pos: string, baseRaw: Stats, keys: StatKey[]) {
 export function encodeBuild(build: Build, keys: StatKey[]) {
   return keys.map((k) => Math.round((build[k] ?? 0) * 10)).join(".");
 }
-export function decodeBuild(s: string | null | undefined, keys: StatKey[]): Build | null {
+/** Reads a shared build. It is refitted to the card's stats now, which may have changed since the link was made. */
+export function decodeBuild(s: string | null | undefined, keys: StatKey[], base: Build): Build | null {
   if (!s) return null;
   const parts = s.split(".").map(Number);
   if (parts.length !== keys.length || parts.some((n) => !Number.isFinite(n))) return null;
-  return Object.fromEntries(keys.map((k, i) => [k, parts[i] / 10]));
+  return keys.reduce((cur, k, i) => setStat(base, cur, k, parts[i] / 10), { ...base });
 }
