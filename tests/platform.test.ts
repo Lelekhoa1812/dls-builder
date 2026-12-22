@@ -1,3 +1,4 @@
+import { decodeReward, entryFee, entryRules, medals, passTiers } from "../src/lib/dls/rewards";
 import { baselineOf, diffStats, signedShift } from "../src/lib/dls/version-diff";
 import assert from "node:assert/strict";
 import { age, fmtOvr } from "../src/lib/utils";
@@ -145,4 +146,31 @@ test("stat changes skip rounding noise, read a keeper's old handling name and us
   assert.deepEqual(diffStats("GK", { spe: 600, gkr: 700, gkp: 693 }, { spe: 604, gkr: 690, gkh: 706, gkp: 706 }), [{ key: "gkr", from: 700, to: 690 }, { key: "gkh", from: 693, to: 706 }]);
   assert.deepEqual(diffStats("CF", { spe: 600, gkr: 100 }, { spe: 605, gkr: 300, tac: 400 }), [{ key: "spe", from: 600, to: 605 }]);
   assert.deepEqual([signedShift(182), signedShift(-30), signedShift(0)], ["+18.2", "−3", "0"]);
+});
+
+test("rewards decode staff by rarity, keep currency last and ignore the game's internal switches", () => {
+  const labels = (r: object) => decodeReward(r as never).map((x) => x.label);
+  assert.deepEqual(labels({ Coins: 860, Agents: [0, 0, 1] }), ["Legendary agent", "860 coins"]);
+  assert.deepEqual(labels({ TechnicalCoaches: [2, 0, 0] }), ["2 common technical coaches"]);
+  assert.deepEqual(labels({ Gems: 25, DreamStarAgents: 1, DreamPoints: 450 }), ["Dream Star agent", "25 gems", "450 DP"]);
+  assert.deepEqual(decodeReward({ ym3nuttr: "TXT_PLAYERSOFTHEWEEK_185", SpecialPlayer: 27191 }), [{ label: "Special player", playerId: 27191 }]);
+  assert.deepEqual(labels({ ManagerAccessory: 176 }), ["Manager accessory"]);
+  const tier = passTiers({ Standard: [{ Reward: { Coins: 25 } }], Premium: [{ Reward: { Coins: 500 }, "3k2xdrwd": false, SecondaryReward: { Gems: 20 } }] })[0];
+  assert.deepEqual([tier.standard.length, tier.premium.length], [1, 2]);
+});
+
+test("medals run best first and say what the format asks for", () => {
+  const rewards = [{ Reward: { Coins: 1 } }, { Reward: { Coins: 2 } }, { Reward: { Coins: 3 } }];
+  const n = { Gold: 9, Silver: 7, Bronze: 1 };
+  const need = (type: number) => medals({ type, rewards, wins: n, points: n, streak: n }).map((m) => `${m.medal} ${m.need}`);
+  assert.deepEqual(need(0), ["Gold Win the final", "Silver Reach the final", "Bronze Reach the semi-final"]);
+  assert.deepEqual(need(2), ["Gold 9 wins", "Silver 7 wins", "Bronze 1 win"]);
+  assert.deepEqual(need(9), ["Gold null", "Silver null", "Bronze null"]);
+});
+
+test("entry rules never drop a rule silently, and a varying fee is a range", () => {
+  assert.deepEqual(entryRules({ Rules: { MinTeamRating: 58, PlayerRatings: { Count: 1, Rating: 72 }, RequiredFormation: -1, MinGoldMedals: 0 } }), ["Team rating 58+", "1 player rated 72+"]);
+  assert.deepEqual(entryRules({ Rules: { MinGoldMedals: 2, MinNationalPlayers: 3 } }), ["Another rule shown in the game"]);
+  assert.equal(entryFee({ TeamFees: [170, 90, 190] }), "90–190 coins");
+  assert.equal(entryFee({ TeamFees: [80] }), "80 coins");
 });

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Link from "next/link";
 import { Barlow, Barlow_Condensed } from "next/font/google";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { Analytics } from "@vercel/analytics/next";
@@ -46,10 +47,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-6 text-sm text-ink-3 lg:px-6">
               <p>Fan-made tool. Not affiliated with First Touch Games. Card data mirrored from public community sources.</p>
               <nav aria-label="Footer" className="flex flex-wrap gap-x-4 gap-y-1 max-lg:[&>a]:inline-flex max-lg:[&>a]:min-h-11 max-lg:[&>a]:items-center">
-                <a href="/glossary" className="hover:text-ink">Glossary</a>
-                <a href="/seasons" className="hover:text-ink">Seasons &amp; events</a>
-                <a href="/community" className="hover:text-ink">Community</a>
-                <a href="/favourites" className="hover:text-ink">Favourites</a>
+                <Link href="/glossary" className="hover:text-ink">Glossary</Link>
+                <Link href="/seasons" className="hover:text-ink">Seasons &amp; events</Link>
+                <Link href="/community" className="hover:text-ink">Community</Link>
+                <Link href="/favourites" className="hover:text-ink">Favourites</Link>
                 <a href="https://github.com/Lelekhoa1812/dls-builder" className="hover:text-ink">Source</a>
               </nav>
             </div>

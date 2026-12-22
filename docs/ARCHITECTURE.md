@@ -86,6 +86,10 @@ If the Upstash database is recreated in `us-east-1` or `us-east-2`, Redis drops 
 
 Stat changes are calculated from the stored snapshots (`player_versions`), not from the source's change table, which only covers the newest version. `src/lib/dls/version-diff.ts` holds the one rule for what may be compared: each complete snapshot is measured against the last complete one before it. Partial and whole-number lists are never compared, because rounding would look like changes. A new version needs no setup, but a new partial list must be added to `PARTIAL`.
 
+## Season rewards
+
+`src/lib/dls/rewards.ts` decodes the game's own reward data for passes, events and drafts. Three-slot arrays are counts of common, rare and legendary items; this was checked against the source's readable labels for every event that has them. Medal rewards are stored bronze first. Events need a final, points, a streak or wins depending on their type, but every draft counts wins, cups included. Unknown entry rules show as "Another rule shown in the game" rather than being dropped.
+
 ## Security
 
 - Every write endpoint validates input with zod and is rate limited per IP with Upstash.
