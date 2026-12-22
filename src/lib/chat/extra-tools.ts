@@ -4,7 +4,9 @@ import type { z } from "zod";
 import { aggregatePlayers, getSimilar, getVersionHistory, getPlayersByIds, quickSearch, topPerPosition } from "@/lib/server/players";
 import { FORMATIONS, slotFit, isFormation } from "@/lib/dls/formations";
 import { POSITIONS } from "@/lib/dls/stats";
-import { getChangesForPlayers, getVersionDetail, listVersions } from "@/lib/server/versions";
+import { getVersionDetail, listVersions, versionKeys } from "@/lib/server/versions";
+import { baselineOf, diffStats, shiftText } from "@/lib/dls/version-diff";
+import type { Stats } from "@/lib/dls/stats";
 import type { PlayerRow } from "@/lib/dls/types";
 import type { SquadState } from "@/lib/dls/squad";
 import { CLIENT_TOOL_NAMES } from "./client-tools";
@@ -69,16 +71,23 @@ export function createExtraTools(ctx: Ctx, h: Helpers) {
     }),
 
     player_history: tool({
-      description: "How one card changed across game versions (DLS 17 to now): OVR and team per version and the biggest OVR moves. Use for 'was he better last year', 'who got upgraded', progression and decline questions. Pass an id or a name.",
+      description: "How one card changed across game versions (DLS 17 to now): OVR, team and the exact stats that moved per version. Use for 'was he better last year', 'who got upgraded', progression and decline questions. Pass an id or a name.",
       inputSchema: serverToolInputs.playerHistory,
       execute: async (input) => {
         const p = await pickCard(input);
         if (!p) return { error: "No card found. Try find_players first." };
-        const [versions, changes] = await Promise.all([getVersionHistory(p.id), getChangesForPlayers([p.id])]);
+        const [versions, keys] = await Promise.all([getVersionHistory(p.id), versionKeys()]);
+        const changes = versions.flatMap((v) => {
+          const from = versions.find((x) => x.version_key === baselineOf(v.version_key, keys));
+          if (!from || v.final_ovr == null || from.final_ovr == null) return [];
+          const stats = shiftText(diffStats(v.pos ?? p.pos, from.stats as Stats, v.stats as Stats));
+          const ovrDelta = v.final_ovr - from.final_ovr;
+          return stats || ovrDelta ? [{ version: v.label, comparedWith: from.label, ovrDelta, ovrNow: v.final_ovr, stats }] : [];
+        });
         return {
           player: h.compactPlayer(p),
           versions: versions.slice(0, 14).map((v) => ({ version: v.label, key: v.version_key, ovr: v.final_ovr, pos: v.pos, card: v.card_type, team: v.team_name })),
-          changes: changes.slice(0, 10).map((c) => ({ version: c.label, ovrDelta: c.ovrDelta, ovrNow: c.ovrNow })),
+          changes: changes.slice(0, 10),
         };
       },
     }),
@@ -95,7 +104,7 @@ export function createExtraTools(ctx: Ctx, h: Helpers) {
     }),
 
     version_movers: tool({
-      description: "Who moved in a game version: biggest OVR upgrades, biggest downgrades, or brand-new cards (default: the newest version). Use for 'who got buffed', 'what is new', 'who dropped'.",
+      description: "Who moved in a game version: biggest OVR upgrades, biggest downgrades, cards whose stats moved while the OVR stayed the same, or brand-new cards (default: the newest version), with the exact stat changes. Use for 'who got buffed', 'what is new', 'who dropped'.",
       inputSchema: serverToolInputs.versionMovers,
       execute: async ({ version, direction, pos, limit }) => {
         const versions = await listVersions();
@@ -109,8 +118,8 @@ export function createExtraTools(ctx: Ctx, h: Helpers) {
         const rows =
           dir === "new"
             ? d.newCards.filter((c) => !posSet || posSet.has(c.pos)).slice(0, n).map((c) => ({ id: c.id, name: c.name, pos: c.pos, ovr: c.finalOvr, card: c.cardType, team: c.teamName, country: c.country }))
-            : (dir === "up" ? d.upgrades : d.downgrades).filter((c) => !posSet || posSet.has(c.pos)).slice(0, n).map((c) => ({ id: c.id, name: c.name, pos: c.pos, ovrDelta: c.ovrDelta, statDelta: c.statDelta, team: c.teamName, country: c.country }));
-        return { version: d.version.label, key, totals: d.totals, direction: dir, rows, note: "Only the top movers per version are stored, so a position filter can leave fewer rows than asked." };
+            : (dir === "up" ? d.upgrades : dir === "same" ? d.reshaped : d.downgrades).filter((c) => !posSet || posSet.has(c.pos)).slice(0, n).map((c) => ({ id: c.id, name: c.name, pos: c.pos, ovr: c.ovrTo, ovrDelta: c.ovrDelta, stats: shiftText(c.shifts), team: c.teamName, country: c.country }));
+        return { version: d.version.label, key, comparedWith: d.comparedWith?.label ?? "nothing: no fair comparison exists for this snapshot", totals: d.totals, direction: dir, rows, note: "Only the top movers per version are stored, so a position filter can leave fewer rows than asked." };
       },
     }),
 

@@ -1,3 +1,4 @@
+import { baselineOf, diffStats, signedShift } from "../src/lib/dls/version-diff";
 import assert from "node:assert/strict";
 import { age, fmtOvr } from "../src/lib/utils";
 import { decodeBuild, pointsSpent } from "../src/lib/dls/upgrade";
@@ -129,4 +130,19 @@ test("a shared build is refitted to the card's current stats and points", () => 
   const greedy = decodeBuild("5000.5000", [...keys], base)!;
   assert.ok(greedy.spe! <= 100 && pointsSpent(base, greedy) <= 100);
   assert.equal(decodeBuild("1.2.3", [...keys], base), null);
+});
+
+test("versions are compared with the last complete snapshot, never with a partial list", () => {
+  const keys = ["v122026", "v052026", "v022026", "v122025", "v062025", "v022025", "v122024", "v112023", "v022023", "v112018", "v112017", "v122016"];
+  assert.equal(baselineOf("v122026", keys), "v052026");
+  assert.equal(baselineOf("v022026", keys), "v062025");
+  assert.equal(baselineOf("v062025", keys), "v022023");
+  for (const k of ["v122025", "v022023", "v122016"]) assert.equal(baselineOf(k, keys), null, k);
+  assert.equal(baselineOf("v012027", ["v012027", ...keys]), "v122026");
+});
+
+test("stat changes skip rounding noise, read a keeper's old handling name and use card order", () => {
+  assert.deepEqual(diffStats("GK", { spe: 600, gkr: 700, gkp: 693 }, { spe: 604, gkr: 690, gkh: 706, gkp: 706 }), [{ key: "gkr", from: 700, to: 690 }, { key: "gkh", from: 693, to: 706 }]);
+  assert.deepEqual(diffStats("CF", { spe: 600, gkr: 100 }, { spe: 605, gkr: 300, tac: 400 }), [{ key: "spe", from: 600, to: 605 }]);
+  assert.deepEqual([signedShift(182), signedShift(-30), signedShift(0)], ["+18.2", "−3", "0"]);
 });

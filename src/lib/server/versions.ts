@@ -1,6 +1,8 @@
 import "server-only";
 import { query } from "./db";
 import { cached } from "./cache";
+import { GK_CARD_STATS, OUTFIELD_STATS, type Stats } from "@/lib/dls/stats";
+import { MIN_SHIFT, baselineOf, diffStats, type StatShift } from "@/lib/dls/version-diff";
 
 /** Version keys look like v052026: "v", two-digit month, four-digit year. */
 const KEY_RE = /^v(\d{2})(\d{4})$/;
@@ -18,6 +20,8 @@ export type VersionMeta = {
 };
 
 export type VersionSummary = VersionMeta & {
+  /** The snapshot changes are measured against. Null when no fair comparison exists. */
+  comparedWith: string | null;
   players: number;
   newCards: number;
   upgrades: number;
@@ -32,8 +36,12 @@ export type ChangeRow = {
   flagCode: string | null;
   teamName: string | null;
   hasPhoto: boolean;
+  /** Set when the card's main position changed too, which moves the overall by itself. */
+  oldPos: string | null;
+  ovrFrom: number;
+  ovrTo: number;
   ovrDelta: number;
-  statDelta: number | null;
+  shifts: StatShift[];
 };
 
 export type NewCardRow = {
@@ -50,9 +58,12 @@ export type NewCardRow = {
 
 export type VersionDetail = {
   version: VersionMeta;
-  totals: { players: number; upgrades: number; downgrades: number; newCards: number };
+  comparedWith: { key: string; label: string } | null;
+  totals: { players: number; upgrades: number; downgrades: number; reshaped: number; newCards: number };
   upgrades: ChangeRow[];
   downgrades: ChangeRow[];
+  /** Same overall, different stats. */
+  reshaped: ChangeRow[];
   newCards: NewCardRow[];
 };
 
@@ -69,6 +80,9 @@ type RawMeta = {
   note: string | null;
 };
 
+/** Notes the source wrote in another language. */
+const NOTES: Record<string, string> = { v052026: "The baseline snapshot, taken from the full player table with corrections applied." };
+
 const toIso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
 
 function mapMeta(r: RawMeta): VersionMeta {
@@ -78,13 +92,23 @@ function mapMeta(r: RawMeta): VersionMeta {
     label: r.label,
     gameBuild: r.game_build,
     capturedAt: toIso(r.captured_at),
-    note: r.note,
+    note: NOTES[r.key] ?? r.note,
   };
 }
 
-/** Every recorded version, newest first, with per-version counts. Hidden cards are excluded from change counts. */
+/** Every version key, unsorted. */
+export async function versionKeys(): Promise<string[]> {
+  return cached("game-versions:keys", 3600, async () => (await query<{ key: string }>("select key from game_versions")).map((r) => r.key));
+}
+
+/** Every recorded version, newest first, with per-version counts. Hidden cards are excluded from the counts. */
 export async function listVersions(): Promise<VersionSummary[]> {
-  return cached("game-versions:list", 3600, async () => {
+  return cached("game-versions:summary", 3600, async () => {
+    const keys = await versionKeys();
+    const pairs = keys.flatMap((k) => {
+      const from = baselineOf(k, keys);
+      return from ? [[k, from] as const] : [];
+    });
     const rows = await query<
       RawMeta & { players: number; new_cards: number; upgrades: number; downgrades: number }
     >(
@@ -92,15 +116,24 @@ export async function listVersions(): Promise<VersionSummary[]> {
          (select count(*)::int from player_versions v join players p on p.id = v.player_id where v.version_key = g.key and not p.hidden) as players,
          (select count(*)::int from player_version_new n join players p on p.id = n.player_id
            where n.version_key = g.key and not p.hidden) as new_cards,
-         (select count(*)::int from player_version_changes c join players p on p.id = c.player_id
-           where c.to_key = g.key and c.ovr_delta > 0 and not p.hidden) as upgrades,
-         (select count(*)::int from player_version_changes c join players p on p.id = c.player_id
-           where c.to_key = g.key and c.ovr_delta < 0 and not p.hidden) as downgrades
+         coalesce(m.upgrades, 0) as upgrades, coalesce(m.downgrades, 0) as downgrades
        from game_versions g
+       left join (
+         select b.version_key,
+                count(*) filter (where b.final_ovr > a.final_ovr)::int as upgrades,
+                count(*) filter (where b.final_ovr < a.final_ovr)::int as downgrades
+         from unnest($1::text[], $2::text[]) as pair(cur, prev)
+         join player_versions b on b.version_key = pair.cur
+         join player_versions a on a.version_key = pair.prev and a.player_id = b.player_id
+         join players p on p.id = b.player_id and not p.hidden
+         group by b.version_key
+       ) m on m.version_key = g.key
        order by ${CHRONO_ORDER}`,
+      [pairs.map((x) => x[0]), pairs.map((x) => x[1])],
     );
     return rows.map((r) => ({
       ...mapMeta(r),
+      comparedWith: baselineOf(r.key, keys),
       players: r.players,
       newCards: r.new_cards,
       upgrades: r.upgrades,
@@ -129,8 +162,13 @@ type RawChange = {
   flag_code: string | null;
   team_name: string | null;
   has_photo: boolean;
-  ovr_delta: number;
-  stat_delta: number | null;
+  old_pos: string | null;
+  ovr_from: number;
+  ovr_to: number;
+  old_stats: Stats | null;
+  new_stats: Stats | null;
+  kind: "up" | "down" | "same";
+  total: number;
 };
 
 type RawNew = {
@@ -145,41 +183,48 @@ type RawNew = {
   has_photo: boolean;
 };
 
-/** Full detail for one version: biggest risers and fallers, and new cards. Null if the version does not exist. */
+const sqlKeys = (keys: readonly string[]) => `array[${keys.map((k) => `'${k}'`).join(",")}]`;
+const sqlStat = (t: string) => `(case when k = 'gkh' then coalesce(${t}.stats->>'gkh', ${t}.stats->>'gkp') else ${t}.stats->>k end)::numeric`;
+
+/** The biggest moves between two snapshots, in one pass: up, down, and same overall with different stats. */
+const MOVES_SQL = `
+  with moved as (
+    select b.player_id, a.pos as old_pos, b.pos, a.final_ovr as ovr_from, b.final_ovr as ovr_to, a.stats as old_stats, b.stats as new_stats, s.spread,
+           case when b.final_ovr > a.final_ovr then 'up' when b.final_ovr < a.final_ovr then 'down' else 'same' end as kind
+    from player_versions b
+    join player_versions a on a.player_id = b.player_id and a.version_key = $2
+    cross join lateral (
+      select coalesce(sum(d), 0) as spread, coalesce(max(d), 0) as top
+      from (select abs(${sqlStat("b")} - ${sqlStat("a")}) as d
+            from unnest(case when b.pos = 'GK' then ${sqlKeys(GK_CARD_STATS)} else ${sqlKeys(OUTFIELD_STATS)} end) as k) x
+    ) s
+    where b.version_key = $1 and a.final_ovr is not null and b.final_ovr is not null and (a.final_ovr <> b.final_ovr or s.top >= ${MIN_SHIFT})
+  ), ranked as (
+    select m.*, p.id, p.display_name as name, p.country, p.flag_code, p.team_name, p.has_photo,
+           count(*) over (partition by m.kind)::int as total,
+           row_number() over (partition by m.kind order by abs(m.ovr_to - m.ovr_from) desc, m.spread desc, m.ovr_to desc, p.id) as rn
+    from moved m join players p on p.id = m.player_id
+    where not p.hidden
+  )
+  select id::int as id, name, coalesce(pos, old_pos) as pos, old_pos, country, flag_code, team_name, has_photo, ovr_from, ovr_to, old_stats, new_stats, kind, total
+  from ranked where rn <= ${TOP_CHANGES} order by kind, rn`;
+
+/** Full detail for one version: biggest risers and fallers, reshaped cards, and new cards. Null if the version does not exist. */
 export async function getVersionDetail(key: string): Promise<VersionDetail | null> {
   const version = await getVersion(key);
   if (!version) return null;
-  return cached(`game-versions:detail:${key}`, 3600, async () => {
-    const [counts, upgrades, downgrades, fresh] = await Promise.all([
-      query<{ players: number; upgrades: number; downgrades: number; new_cards: number }>(
+  return cached(`game-versions:moves:${key}`, 3600, async () => {
+    const from = baselineOf(key, await versionKeys());
+    const [counts, moves, base, fresh] = await Promise.all([
+      query<{ players: number; new_cards: number }>(
         `select
            (select count(*)::int from player_versions v join players p on p.id = v.player_id where v.version_key = $1 and not p.hidden) as players,
-           (select count(*)::int from player_version_changes c join players p on p.id = c.player_id
-             where c.to_key = $1 and c.ovr_delta > 0 and not p.hidden) as upgrades,
-           (select count(*)::int from player_version_changes c join players p on p.id = c.player_id
-             where c.to_key = $1 and c.ovr_delta < 0 and not p.hidden) as downgrades,
            (select count(*)::int from player_version_new n join players p on p.id = n.player_id
              where n.version_key = $1 and not p.hidden) as new_cards`,
         [key],
       ),
-      query<RawChange>(
-        `select p.id::int as id, p.display_name as name, p.pos, p.country, p.flag_code, p.team_name, p.has_photo,
-                c.ovr_delta, c.stat_delta
-         from player_version_changes c join players p on p.id = c.player_id
-         where c.to_key = $1 and c.ovr_delta > 0 and not p.hidden
-         order by c.ovr_delta desc, c.stat_delta desc nulls last, p.final_ovr desc, p.id
-         limit ${TOP_CHANGES}`,
-        [key],
-      ),
-      query<RawChange>(
-        `select p.id::int as id, p.display_name as name, p.pos, p.country, p.flag_code, p.team_name, p.has_photo,
-                c.ovr_delta, c.stat_delta
-         from player_version_changes c join players p on p.id = c.player_id
-         where c.to_key = $1 and c.ovr_delta < 0 and not p.hidden
-         order by c.ovr_delta asc, c.stat_delta asc nulls last, p.final_ovr desc, p.id
-         limit ${TOP_CHANGES}`,
-        [key],
-      ),
+      from ? query<RawChange>(MOVES_SQL, [key, from]) : Promise.resolve([]),
+      from ? getVersion(from) : Promise.resolve(null),
       query<RawNew>(
         `select p.id::int as id, p.display_name as name, p.pos, p.card_type, p.final_ovr, p.country, p.flag_code,
                 p.team_name, p.has_photo
@@ -199,21 +244,29 @@ export async function getVersionDetail(key: string): Promise<VersionDetail | nul
       flagCode: r.flag_code,
       teamName: r.team_name,
       hasPhoto: r.has_photo,
-      ovrDelta: r.ovr_delta,
-      statDelta: r.stat_delta,
+      oldPos: r.old_pos && r.old_pos !== r.pos ? r.old_pos : null,
+      ovrFrom: r.ovr_from,
+      ovrTo: r.ovr_to,
+      ovrDelta: r.ovr_to - r.ovr_from,
+      shifts: diffStats(r.pos, r.old_stats, r.new_stats),
     });
 
     const c = counts[0];
+    const of = (kind: RawChange["kind"]) => moves.filter((m) => m.kind === kind);
+    const total = (kind: RawChange["kind"]) => of(kind)[0]?.total ?? 0;
     return {
       version,
+      comparedWith: base ? { key: base.key, label: base.label } : null,
       totals: {
         players: c?.players ?? 0,
-        upgrades: c?.upgrades ?? 0,
-        downgrades: c?.downgrades ?? 0,
+        upgrades: total("up"),
+        downgrades: total("down"),
+        reshaped: total("same"),
         newCards: c?.new_cards ?? 0,
       },
-      upgrades: upgrades.map(toChange),
-      downgrades: downgrades.map(toChange),
+      upgrades: of("up").map(toChange),
+      downgrades: of("down").map(toChange),
+      reshaped: of("same").map(toChange),
       newCards: fresh.map((r) => ({
         id: Number(r.id),
         name: r.name,

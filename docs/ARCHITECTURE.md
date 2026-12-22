@@ -82,6 +82,10 @@ If the Upstash database is recreated in `us-east-1` or `us-east-2`, Redis drops 
 - `search_text` holds an accent-folded, lower-case string with a `pg_trgm` GIN index. It makes "odegaard" match "Ødegaard".
 - User-generated tables (`squads`, `player_reviews`) are kept apart from reference data. The seed never touches them.
 
+## Version changes
+
+Stat changes are calculated from the stored snapshots (`player_versions`), not from the source's change table, which only covers the newest version. `src/lib/dls/version-diff.ts` holds the one rule for what may be compared: each complete snapshot is measured against the last complete one before it. Partial and whole-number lists are never compared, because rounding would look like changes. A new version needs no setup, but a new partial list must be added to `PARTIAL`.
+
 ## Security
 
 - Every write endpoint validates input with zod and is rate limited per IP with Upstash.

@@ -20,6 +20,9 @@ import { Reviews } from "@/components/player/reviews";
 import { OvrHistory } from "@/components/player/ovr-history";
 import { FavouriteButton } from "@/components/favourites/favourite-button";
 import { ScrollTable } from "@/components/ui/scroll-table";
+import { shiftTone } from "@/components/versions/stat-shifts";
+import { baselineOf, diffStats, signedShift, versionStat } from "@/lib/dls/version-diff";
+import { versionKeys } from "@/lib/server/versions";
 
 /** Card data changes weekly. The page is served from the edge and rebuilt in the background at most once an hour. */
 export const revalidate = 3600;
@@ -58,7 +61,7 @@ function Section({ id, title, children, aside }: { id?: string; title: string; c
 export default async function PlayerPage({ params }: PageProps<"/players/[id]">) {
   const p = await load((await params).id);
   if (!p) notFound();
-  const [versions, similar, reviews, others] = await Promise.all([getVersionHistory(p.id), getSimilar(p), getReviews(p.id), getOtherCards(p)]);
+  const [versions, similar, reviews, others, keys] = await Promise.all([getVersionHistory(p.id), getSimilar(p), getReviews(p.id), getOtherCards(p), versionKeys()]);
   const gk = p.pos === "GK";
   const stats = p.stats as Record<string, number>;
   const cardKeys: StatKey[] = gk ? ["spe", "acc", "gkr", "str", "con", "pas", "gkh", "tac"] : [...OUTFIELD_STATS];
@@ -181,23 +184,33 @@ export default async function PlayerPage({ params }: PageProps<"/players/[id]">)
                   </tr>
                 </thead>
                 <tbody>
-                  {versions.map((v) => (
+                  {versions.map((v) => {
+                    const from = versions.find((x) => x.version_key === baselineOf(v.version_key, keys));
+                    const moved = new Map(diffStats(v.pos ?? p.pos, from?.stats, v.stats).map((s) => [s.key, s.to - s.from]));
+                    return (
                     <tr key={v.version_key} className="border-b border-line last:border-b-0">
                       <td className="px-4 py-2 font-medium">{v.label}</td>
                       <td className="px-2 py-2 text-center">{v.final_ovr != null ? <Rating value={v.final_ovr} size="sm" /> : "–"}</td>
                       <td className="px-2 py-2 text-center">{v.pos ? <PositionBadge pos={v.pos} /> : "–"}</td>
                       {cardKeys.map((k) => {
-                        const raw = (v.stats as Record<string, number> | null)?.[k];
-                        const val = raw != null ? statValue(raw) : null;
-                        return <td key={k} className="px-2 py-2 text-center tabular text-ink-2">{val != null ? Math.round(val) : "–"}</td>;
+                        const raw = versionStat(v.stats, k);
+                        const by = moved.get(k);
+                        return (
+                          <td key={k} className="px-2 py-2 text-center align-top tabular text-ink-2">
+                            {raw != null ? Math.round(statValue(raw)) : "–"}
+                            {by != null && <span className={cn("block text-[12px] font-semibold leading-tight", shiftTone(by))}>{signedShift(by)}</span>}
+                          </td>
+                        );
                       })}
                       <td className="px-4 py-2 text-ink-2">{v.team_name ?? "–"}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </ScrollTable>
           </div>
+          <p className="mt-2 text-sm text-ink-3">Coloured numbers show the change since the last complete snapshot. Partial snapshots aren&apos;t compared.</p>
         </Section>
       )}
 

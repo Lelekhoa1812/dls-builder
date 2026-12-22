@@ -202,7 +202,7 @@ export const serverToolInputs = {
   }),
   versionMovers: z.object({
     version: z.string().max(12).optional().describe("Version key like v052026. Default: the newest game version."),
-    direction: z.enum(["up", "down", "new"]).optional().describe("up = biggest OVR gains (default), down = biggest drops, new = cards new in that version."),
+    direction: z.enum(["up", "down", "same", "new"]).optional().describe("up = biggest OVR gains (default), down = biggest drops, same = stats moved but the OVR did not, new = cards new in that version."),
     pos: z.preprocess(expandGroups, list(position)).optional(),
     limit: z.coerce.number().int().min(1).max(25).optional(),
   }),

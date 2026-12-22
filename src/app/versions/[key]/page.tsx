@@ -12,6 +12,8 @@ import {
   type ChangeRow,
   type NewCardRow,
 } from "@/lib/server/versions";
+import { StatShifts, shiftTone } from "@/components/versions/stat-shifts";
+import { noBaselineReason, signedShift } from "@/lib/dls/version-diff";
 import { cn, nf } from "@/lib/utils";
 import { ScrollTable } from "@/components/ui/scroll-table";
 
@@ -25,9 +27,8 @@ type Props = PageProps<"/versions/[key]">;
 const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year: "numeric", timeZone: "Australia/Sydney" });
 const gameName = (g: string) => g.replace(/^dls(\d+)$/i, "DLS $1");
 
-/** Signed change with a true minus sign for falls. */
-const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : "0");
-const deltaTone = (n: number | null | undefined) => (n == null || n === 0 ? "text-ink-2" : n > 0 ? "text-great" : "text-low");
+/** A dash where nothing was measured, so a missing comparison never reads as zero changes. */
+const count = (n: number, known: boolean) => (known ? nf.format(n) : "–");
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { key } = await params;
@@ -36,7 +37,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: `${v.label} changes`,
     alternates: { canonical: `/versions/${key}` },
-    description: `Biggest overall upgrades and downgrades, and new cards, for ${gameName(v.game)} roster version ${v.label}.`,
+    description: `Biggest upgrades and downgrades with the exact stats that changed, and new cards, for ${gameName(v.game)} roster version ${v.label}.`,
   };
 }
 
@@ -87,36 +88,25 @@ function ChangeSection({
       {rows.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line-strong bg-panel px-6 py-10 text-center text-ink-2">{emptyText}</p>
       ) : (
-        <ScrollTable label={`${title} table`} className="rounded-xl border border-line bg-panel">
-          <table className="w-full min-w-[480px] border-collapse text-left">
-            <thead className="text-sm text-ink-3">
-              <tr className="border-b border-line">
-                <th scope="col" className="px-4 py-3 font-medium">Player</th>
-                <th scope="col" className="px-3 py-3 font-medium">Pos</th>
-                <th scope="col" className="px-3 py-3 text-right font-medium">OVR change</th>
-                <th scope="col" className="px-4 py-3 text-right font-medium">Stat change</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="border-b border-line last:border-0 hover:bg-hover">
-                  <td className="px-4 py-2.5">
-                    <PlayerCell id={r.id} name={r.name} country={r.country} flagCode={r.flagCode} teamName={r.teamName} hasPhoto={r.hasPhoto} />
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <PositionBadge pos={r.pos} />
-                  </td>
-                  <td className={cn("px-3 py-2.5 text-right font-display text-xl font-bold tabular", deltaTone(r.ovrDelta))}>
-                    {signed(r.ovrDelta)}
-                  </td>
-                  <td className={cn("px-4 py-2.5 text-right tabular", deltaTone(r.statDelta))}>
-                    {r.statDelta == null ? "–" : signed(r.statDelta)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </ScrollTable>
+        <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
+          {rows.map((r) => (
+            <li key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(0,17rem)_9.5rem_minmax(0,1fr)]">
+              <PlayerCell id={r.id} name={r.name} country={r.country} flagCode={r.flagCode} teamName={r.teamName} hasPhoto={r.hasPhoto} />
+              <div className="flex items-center justify-end gap-3 lg:justify-start">
+                <PositionBadge pos={r.pos} />
+                <p className="flex items-baseline gap-1.5 whitespace-nowrap font-display text-xl font-bold tabular">
+                  <span className="sr-only">Overall </span>
+                  {r.ovrTo}
+                  {r.ovrDelta !== 0 && <span className={cn("text-base", shiftTone(r.ovrDelta))}>{signedShift(r.ovrDelta * 10)}</span>}
+                </p>
+              </div>
+              <div className="col-span-2 lg:col-span-1">
+                <StatShifts shifts={r.shifts} />
+                {r.oldPos ? <p className="mt-1 text-sm text-ink-3">Position changed from {r.oldPos} to {r.pos}</p> : null}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
       {rows.length > 0 && total > rows.length ? (
         <p className="text-sm text-ink-3">Showing the top {rows.length} of {nf.format(total)}.</p>
@@ -189,7 +179,7 @@ export default async function VersionPage({ params }: Props) {
   const { key } = await params;
   const data = await getVersionDetail(key);
   if (!data) notFound();
-  const { version: v, totals } = data;
+  const { version: v, totals, comparedWith } = data;
 
   return (
     <div className="mx-auto max-w-[1100px] px-4 py-6 lg:px-6">
@@ -214,41 +204,62 @@ export default async function VersionPage({ params }: Props) {
           </div>
           <div>
             <dt className="text-sm text-ink-3">New cards</dt>
-            <dd className="font-display text-2xl font-bold tabular">{nf.format(totals.newCards)}</dd>
+            <dd className="font-display text-2xl font-bold tabular">{count(totals.newCards, totals.newCards > 0)}</dd>
           </div>
           <div>
             <dt className="text-sm text-ink-3">Upgrades</dt>
-            <dd className="font-display text-2xl font-bold tabular text-great">{nf.format(totals.upgrades)}</dd>
+            <dd className={cn("font-display text-2xl font-bold tabular", comparedWith && "text-great")}>{count(totals.upgrades, !!comparedWith)}</dd>
           </div>
           <div>
             <dt className="text-sm text-ink-3">Downgrades</dt>
-            <dd className="font-display text-2xl font-bold tabular text-low">{nf.format(totals.downgrades)}</dd>
+            <dd className={cn("font-display text-2xl font-bold tabular", comparedWith && "text-low")}>{count(totals.downgrades, !!comparedWith)}</dd>
           </div>
         </dl>
+        <p className="mt-5 leading-relaxed text-ink-2">
+          {comparedWith ? (
+            <>
+              Changes are measured against{" "}
+              <Link href={`/versions/${comparedWith.key}`} className="font-medium text-ink underline decoration-line-strong underline-offset-4 hover:text-accent">{comparedWith.label}</Link>
+              , the last complete snapshot before this one. Stat moves under 0.5 are left out.
+            </>
+          ) : (
+            noBaselineReason(v.key)
+          )}
+        </p>
       </header>
 
       <div className="space-y-12">
-        <ChangeSection
-          id="biggest-upgrades"
-          title="Biggest upgrades"
-          intro="Cards whose overall rating rose the most in this version."
-          rows={data.upgrades}
-          total={totals.upgrades}
-          emptyText="No overall upgrades are recorded for this version."
-        />
-        <ChangeSection
-          id="biggest-downgrades"
-          title="Biggest downgrades"
-          intro="Cards whose overall rating fell the most in this version."
-          rows={data.downgrades}
-          total={totals.downgrades}
-          emptyText="No overall downgrades are recorded for this version."
-        />
+        {comparedWith && (
+          <>
+            <ChangeSection
+              id="biggest-upgrades"
+              title="Biggest upgrades"
+              intro="Cards whose overall rose the most, with the stats that moved."
+              rows={data.upgrades}
+              total={totals.upgrades}
+              emptyText="No card's overall rose in this version."
+            />
+            <ChangeSection
+              id="biggest-downgrades"
+              title="Biggest downgrades"
+              intro="Cards whose overall fell the most, with the stats that moved."
+              rows={data.downgrades}
+              total={totals.downgrades}
+              emptyText="No card's overall fell in this version."
+            />
+            <ChangeSection
+              id="same-overall"
+              title="Same overall, new stats"
+              intro="Cards that play differently although the overall didn't move, biggest total change first."
+              rows={data.reshaped}
+              total={totals.reshaped}
+              emptyText="No card changed its stats without changing its overall."
+            />
+          </>
+        )}
         <NewCardsSection rows={data.newCards} total={totals.newCards} versionKey={data.version.key} />
       </div>
-      <p className="mt-10 max-w-[68ch] text-sm text-ink-3">
-        Stat change is the value recorded for each card between versions, as stored. Removed cards are not counted.
-      </p>
+      <p className="mt-10 max-w-[68ch] text-sm text-ink-3">Clubs shown are current. Removed cards are not counted.</p>
     </div>
   );
 }
