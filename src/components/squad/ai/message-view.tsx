@@ -412,7 +412,7 @@ function UserBubble({ id, text, locked, onEdit, onRewind }: { id: string; text: 
   );
 }
 
-export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo, onEdit, onRewind, locked = false }: { message: UIMessage; isLast: boolean; streaming: boolean; onAdd: (id: number) => void; onUndo: () => void; canUndo: boolean; onEdit?: (id: string, text: string) => void; onRewind?: (id: string) => void; locked?: boolean }) {
+export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo, onEdit, onRewind, onContinue, locked = false }: { message: UIMessage; isLast: boolean; streaming: boolean; onAdd: (id: number) => void; onUndo: () => void; canUndo: boolean; onEdit?: (id: string, text: string) => void; onRewind?: (id: string) => void; onContinue?: () => void; locked?: boolean }) {
   if (message.role === "user") {
     if (message.parts.some((p) => p.type === "text" && (p.text.startsWith(RETRY_MARK) || p.text.startsWith(CONTINUE_MARK)))) return null;
     const text = message.parts.map((p) => (p.type === "text" && !p.text.startsWith(STATE_MARK) && !p.text.startsWith(SUMMARY_MARK) && !p.text.startsWith(STEER_READONLY_MARK) ? p.text : "")).join("");
@@ -424,6 +424,7 @@ export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo
       </div>
     );
   }
+  const cutOff = !(isLast && streaming) && (message.metadata as { cutOff?: boolean } | undefined)?.cutOff;
   return (
     <div className="group flex gap-2">
       <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-accent"><Sparkles className="size-3.5" /></span>
@@ -436,6 +437,14 @@ export function MessageView({ message, isLast, streaming, onAdd, onUndo, canUndo
           ),
         )}
         {isLast && streaming && message.parts.every((p) => p.type !== "text" || !p.text) && message.parts.length === 0 && <Loader2 className="size-4 animate-spin text-ink-3" />}
+        {cutOff && (
+          <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line-strong bg-raised px-3 py-2 text-sm text-ink">
+            <span>This reply was cut off because it reached the length limit.</span>
+            {isLast && !locked && onContinue && (
+              <button type="button" onClick={onContinue} className="font-semibold text-accent underline underline-offset-4 pointer-coarse:min-h-11">Continue</button>
+            )}
+          </p>
+        )}
         {!(isLast && streaming) && replyText(message.parts) && (
           <div className="mt-1 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
             <CopyButton text={replyText(message.parts)} />

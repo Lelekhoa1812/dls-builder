@@ -153,6 +153,9 @@ export async function POST(req: Request) {
     uiMessages: messages,
     abortSignal: req.signal,
     timeout: { totalMs: 290_000 },
+    // Kept on the message, so the chat can say a reply hit the length limit, even after a reload. Always set on finish:
+    // one reply can span several requests, and the last one decides.
+    messageMetadata: ({ part }) => (part.type === "finish" ? { cutOff: part.finishReason === "length" } : undefined),
     onError: (e) => {
       console.error("chat error", { model: served, message: e instanceof Error ? e.message : String(e) });
       return friendlyError(e);

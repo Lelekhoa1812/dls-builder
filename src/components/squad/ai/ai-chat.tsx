@@ -491,7 +491,7 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
           </div>
         )}
         {messages.map((m: UIMessage, i) => (
-          <MessageView key={m.id} message={m} isLast={i === lastIdx} streaming={busy} onAdd={add} onUndo={undo} canUndo={!!undoLabel} onEdit={editFrom} onRewind={rewind} locked={busy || !!pending} />
+          <MessageView key={m.id} message={m} isLast={i === lastIdx} streaming={busy} onAdd={add} onUndo={undo} canUndo={!!undoLabel} onEdit={editFrom} onRewind={rewind} onContinue={() => send("Continue from where you stopped.")} locked={busy || !!pending} />
         ))}
         {status === "submitted" && <div className="flex items-center gap-2 pl-8 text-xs text-ink-3"><span className="flex gap-1"><i className="size-1.5 animate-bounce rounded-full bg-ink-3 [animation-delay:-0.3s]" /><i className="size-1.5 animate-bounce rounded-full bg-ink-3 [animation-delay:-0.15s]" /><i className="size-1.5 animate-bounce rounded-full bg-ink-3" /></span></div>}
         {waitingOnTools && <div className="pl-8 text-xs text-ink-3">Finishing up…</div>}
