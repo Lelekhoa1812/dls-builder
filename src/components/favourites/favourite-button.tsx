@@ -18,9 +18,9 @@ export function FavouriteButton({ id, name, variant = "button" }: { id: number; 
           e.stopPropagation();
           toggle(id);
         }}
-        className="grid size-8 place-items-center rounded-full bg-black/35 text-white transition-colors hover:bg-black/55"
+        className="relative grid size-8 place-items-center rounded-full bg-black/35 after:absolute after:-inset-1.5 after:content-[''] text-white transition-colors hover:bg-black/55"
       >
-        <Heart className={cn("size-4", on && "fill-current text-[#ff6b7d]")} />
+        <Heart className={cn("size-4", on && "fill-current text-heart")} />
       </button>
     );
   }
@@ -29,7 +29,7 @@ export function FavouriteButton({ id, name, variant = "button" }: { id: number; 
       type="button"
       aria-pressed={on}
       onClick={() => toggle(id)}
-      className={cn("flex h-10 items-center gap-2 rounded-lg border px-4 font-semibold transition-colors", on ? "border-[#ff6b7d]/50 text-[#ff6b7d]" : "border-line text-ink-2 hover:bg-hover hover:text-ink")}
+      className={cn("flex h-11 items-center gap-2 rounded-lg border px-4 font-semibold transition-colors", on ? "border-heart/50 text-heart" : "border-line text-ink-2 hover:bg-hover hover:text-ink")}
     >
       <Heart className={cn("size-4", on && "fill-current")} /> {on ? "Favourite" : "Add to favourites"}
     </button>

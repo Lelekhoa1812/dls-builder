@@ -16,6 +16,7 @@ export async function generateMetadata({ params }: PageProps<"/clubs/[slug]">): 
   if (!team) return { title: "Club not found" };
   return {
     title: team.full_name,
+    alternates: { canonical: `/clubs/${slug}` },
     description: `${team.full_name} squad in Dream League Soccer: formation, team rating and every current player card.`,
   };
 }

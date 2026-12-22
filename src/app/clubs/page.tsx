@@ -8,6 +8,7 @@ import { Rating } from "@/components/ui/rating";
 
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/clubs" },
   title: "Clubs",
   description: "Every club, national side and all-star team in the Dream League Soccer database, with formation, team ratings and squad size.",
 };
@@ -70,7 +71,7 @@ function TeamTable({ teams, caption }: { teams: TeamRow[]; caption: string }) {
               <tr key={t.id} className="border-b border-line last:border-b-0 hover:bg-hover">
                 <td className="py-2 pl-3 pr-2 text-right tabular text-ink-3">{i + 1}</td>
                 <td className="py-2 pl-3 pr-2">
-                  <Link href={`/clubs/${t.slug}`} className="flex items-center gap-3 outline-none hover:text-accent">
+                  <Link href={`/clubs/${t.slug}`} className="flex items-center gap-3 hover:text-accent pointer-coarse:min-h-11">
                     {crest && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={crest} alt="" width={28} height={28} loading="lazy" className="size-7 shrink-0 object-contain" />

@@ -7,6 +7,7 @@ import { Rating } from "@/components/ui/rating";
 import { PlayerPhoto } from "@/components/ui/player-photo";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/seasons" },
   title: "Seasons & events",
   description: "Season passes, events, drafts and classic tours for Dream League Soccer, with what is live now and when each one starts and ends.",
 };
@@ -145,7 +146,7 @@ export default async function SeasonsPage() {
                         >
                           {s.logoUrl ? (
                             // eslint-disable-next-line @next/next/no-img-element
-                            <img src={s.logoUrl} alt="" loading="lazy" className="size-full object-contain p-0.5" />
+                            <img src={s.logoUrl} width={40} height={40} alt="" loading="lazy" className="size-full object-contain p-0.5" />
                           ) : null}
                         </span>
                         {s.name}
@@ -188,7 +189,7 @@ export default async function SeasonsPage() {
                       <span className="flex items-center gap-3">
                         {e.logoUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={e.logoUrl} alt="" loading="lazy" className="size-9 shrink-0 rounded-md bg-raised object-contain p-0.5 ring-1 ring-line" />
+                          <img src={e.logoUrl} width={36} height={36} alt="" loading="lazy" className="size-9 shrink-0 rounded-md bg-raised object-contain p-0.5 ring-1 ring-line" />
                         ) : null}
                         <span>
                           {e.name}

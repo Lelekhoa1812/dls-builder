@@ -1,6 +1,6 @@
 "use client";
 import { DndContext, PointerSensor, KeyboardSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { Check, Download, GripVertical, Link2, Loader2, Plus, RotateCcw, Save, Search, SlidersHorizontal, Trash2, Trophy, X } from "lucide-react";
+import { Check, Download, GripVertical, Link2, Loader2, ArrowLeftRight, Plus, Redo2, RotateCcw, Save, Search, SlidersHorizontal, Trash2, Trophy, Undo2, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FIT_LABEL, FORMATIONS, slotFit, type Fit } from "@/lib/dls/formations";
@@ -18,10 +18,16 @@ import { PitchMarkings, pitchSurface } from "./pitch";
 import { FormationPicker } from "./formation-picker";
 import { AiChatLauncher } from "./ai/ai-launcher";
 import type { BuilderController, PickerState } from "@/lib/chat/client-tools";
+import { useMe } from "@/components/account/use-me";
+import { errorText, fetchJson, sendJson } from "@/lib/fetch-json";
+import { addToSquad, reseat } from "@/lib/dls/reseat";
+import { OPENED_KEY, draftKeyFor, readDraft, readRecord, readShelf, sameLineup, shelve, writeDraft, writeRecord, writeShelf, type Shelved } from "./draft-store";
+import { useSquadHistory } from "./use-squad-history";
 
 type Target = { kind: "slot"; index: number } | { kind: "bench"; index: number };
-// Unsaved lineups: one draft for the builder, and one per saved squad so editing one never overwrites another.
-const DRAFT_KEY = "dls:squad-draft:v1";
+const INTENT_DONE = "dlsIntentDone";
+/** What a link asked the builder to do on arrival. */
+export type BuilderIntent = { kind: "open"; squad: SquadState } | { kind: "add"; player: PlayerRow };
 const PICKER_KEY = "dls:picker-filters:v1";
 const DESKTOP = "(min-width: 1024px)";
 const PICKER_LIMIT = 30;
@@ -139,60 +145,115 @@ function RatingTile({ label, value }: { label: string; value: number | null }) {
   );
 }
 
-export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null; savedId?: string }) {
-  const [squad, setSquad] = useState<SquadState>(() => initial ?? emptySquad());
+export function SquadBuilder({ initial, savedId, intent }: { initial?: SquadState | null; savedId?: string; intent?: BuilderIntent | null }) {
+  const { squad, labels, actions } = useSquadHistory(() => initial ?? (intent?.kind === "open" ? intent.squad : emptySquad()));
   const [target, setTarget] = useState<Target | null>(null);
   const [q, setQ] = useState("");
   const [posFilter, setPosFilter] = useState<string | undefined>();
   const [busy, setBusy] = useState<null | "autofill" | "save" | "png">(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const [shareUrl, setShareUrl] = useState<string | null>(savedId ? null : null);
+  const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shelf, setShelf] = useState<Shelved[]>([]);
+  const shelved = shelf[0]?.squad;
   // The saved record this squad belongs to. Save overwrites it (for its owner) instead of creating another.
   const [recordId, setRecordId] = useState<string | undefined>(savedId);
-  const [me, setMe] = useState<string | null>(null);
+  const me = useMe()?.name ?? null;
   const [publish, setPublish] = useState(false);
   const clearRef = useRef<HTMLDialogElement>(null);
   const pitchRef = useRef<HTMLDivElement>(null);
   // Saving waits until the restored draft is applied, so the empty first render can never overwrite it.
   const [draftReady, setDraftReady] = useState(false);
   const slots = FORMATIONS[squad.formation];
-  // Live handles for the AI assistant: it reads and writes the squad through these, with a short undo history.
-  const squadRef = useRef(squad);
-  useEffect(() => {
-    squadRef.current = squad;
-  });
-  const undoStack = useRef<{ squad: SquadState; label: string }[]>([]);
-  const draftKey = savedId ? `${DRAFT_KEY}:${savedId}` : DRAFT_KEY;
+  const draftKey = draftKeyFor(savedId);
 
-  // Restore this record's unsaved lineup (if any) after mount, so refreshing or coming back keeps the changes.
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(draftKey);
-      if (raw) {
-        const d = JSON.parse(raw) as SquadState;
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring the draft must follow hydration
-        if (d && d.formation in FORMATIONS && Array.isArray(d.slots) && d.slots.length === 11) setSquad(d);
-      }
-    } catch {}
-    setDraftReady(true);
-  }, [draftKey]);
-  useEffect(() => {
-    fetch("/api/auth/me")
-      .then((r) => r.json())
-      .then((d) => setMe(d.user?.username ?? null))
-      .catch(() => {});
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flash = useCallback((text: string, undo = false) => {
+    clearTimeout(toastTimer.current);
+    setToast({ text, undo });
+    toastTimer.current = setTimeout(() => setToast(null), undo ? 6000 : 3000);
   }, []);
-  useEffect(() => {
-    if (!draftReady) return;
-    try {
-      localStorage.setItem(draftKey, JSON.stringify(squad));
-    } catch {}
-  }, [squad, draftKey, draftReady]);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  const flash = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2200);
+  // After mount: bring back this record's unsaved lineup, then do what the link asked for on top of it. A link never loses the
+  // draft: an added player joins it, and a squad opened over it leaves it on the shelf.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current) return;
+    arrived.current = true;
+    const draft = readDraft(draftKey);
+    /* eslint-disable react-hooks/set-state-in-effect -- localStorage only exists after mount; restoring the draft must follow hydration */
+    if (!savedId) setRecordId(readRecord(draftKey));
+    // Going Back to this entry remounts with the same link. The mark in the history entry says it has been acted on already.
+    const todo = window.history.state?.[INTENT_DONE] ? null : intent;
+    if (todo?.kind === "open") {
+      if (draft && sameLineup(draft, todo.squad)) actions.load(draft);
+      else {
+        // Hopping between shared squads must not fill the shelf, so one nobody touched is not kept.
+        if (draft) shelve({ squad: draft, record: readRecord(draftKey) });
+        writeDraft(OPENED_KEY, todo.squad);
+        setRecordId(undefined);
+        actions.load(todo.squad);
+      }
+    } else {
+      if (draft) actions.load(draft);
+      if (todo?.kind === "add") {
+        const r = addToSquad(actions.get(), todo.player);
+        if ("error" in r) flash(r.error);
+        else {
+          actions.change(r.squad, `Add ${todo.player.display_name}`);
+          flash(`Added ${todo.player.display_name} ${r.where}.`, true);
+        }
+      }
+    }
+    // The link has done its job. Drop it from the address, so a refresh shows the draft instead of repeating it.
+    // Keep the router's own state in the entry: without it, Back would change the address but not the page.
+    if (todo) window.history.replaceState({ ...window.history.state, [INTENT_DONE]: true }, "", window.location.pathname);
+    if (!savedId) setShelf(readShelf());
+    setDraftReady(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [draftKey, savedId, intent, actions, flash]);
+  useEffect(() => {
+    if (draftReady) writeDraft(draftKey, squad);
+  }, [squad, draftKey, draftReady]);
+  useEffect(() => {
+    if (draftReady && !savedId) writeRecord(draftKey, recordId);
+  }, [recordId, draftKey, savedId, draftReady]);
+
+  /** Swaps the shelved draft with the squad on the pitch. The undo history starts afresh, so an old step can't be saved over the wrong squad. */
+  const restoreShelved = () => {
+    const [back, ...rest] = shelf;
+    if (!back) return;
+    writeShelf(rest);
+    setShelf(shelve({ squad: actions.get(), record: recordId }));
+    setRecordId(back.record);
+    actions.load(back.squad);
+    setTarget(null);
+    flash("Your earlier draft is back.");
   };
+  const undo = useCallback(() => {
+    const label = actions.undo();
+    if (label) flash(`Undid: ${label}`);
+    setTarget(null);
+  }, [actions, flash]);
+  const redo = useCallback(() => {
+    const label = actions.redo();
+    if (label) flash(`Redid: ${label}`);
+    setTarget(null);
+  }, [actions, flash]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      // Inside a text field these keys belong to the text.
+      if ((e.target as HTMLElement | null)?.closest?.("input,textarea,select,[contenteditable]") || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      if (key === "y" || e.shiftKey) redo();
+      else undo();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
 
   const role = target?.kind === "slot" ? slots[target.index]?.role : undefined;
   const [seenRole, setSeenRole] = useState(role);
@@ -232,6 +293,8 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const pageRef = useRef(1);
   const [retry, setRetry] = useState(0);
   const isDesktop = useIsDesktop();
   const sheetOpen = target !== null && !isDesktop;
@@ -242,11 +305,9 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   });
   const controller = useMemo<BuilderController>(
     () => ({
-      getSquad: () => squadRef.current,
+      getSquad: actions.get,
       setSquad: (next, label) => {
-        undoStack.current = [...undoStack.current.slice(-9), { squad: squadRef.current, label }];
-        squadRef.current = next;
-        setSquad(next);
+        actions.change(next, label);
         setTarget(null);
       },
       showInPicker: ({ fp: nextFp, q: nextQ, pos, slot, keepTarget }) => {
@@ -260,19 +321,17 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
         if (slot !== undefined) setTarget({ kind: "slot", index: slot });
         else {
           setPosFilter(pos);
-          if (!desktopRef.current) setTarget({ kind: "bench", index: squadRef.current.bench.length });
+          if (!desktopRef.current) setTarget({ kind: "bench", index: actions.get().bench.length });
         }
       },
       undo: () => {
-        const last = undoStack.current.pop();
-        if (!last) return null;
-        squadRef.current = last.squad;
-        setSquad(last.squad);
-        setTarget(null);
-        return last.label;
+        const label = actions.undo();
+        if (label) setTarget(null);
+        return label;
       },
-      undoLabel: () => undoStack.current[undoStack.current.length - 1]?.label ?? null,
-      undoDepth: () => undoStack.current.length,
+      undoLabel: actions.undoLabel,
+      undoDepth: actions.depth,
+      onHistory: actions.subscribe,
       getPicker: () => pickerRef.current,
       setPicker: (s) => {
         pickerRef.current = s;
@@ -281,6 +340,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
         setPosFilter(s.pos);
       },
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions only touch refs, so the first set stays valid
     [],
   );
 
@@ -300,8 +360,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
 
   useEffect(() => {
     if (!filtersOpen || facets) return;
-    fetch("/api/facets")
-      .then((r) => r.json())
+    fetchJson<Facets>("/api/facets")
       .then(setFacets)
       .catch(() => {});
   }, [filtersOpen, facets]);
@@ -323,13 +382,11 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     const t = setTimeout(() => {
       setLoading(true);
       setListError(null);
-      fetch(`/api/players?${listQuery}`, { signal: ctrl.signal })
-        .then((r) => {
-          if (!r.ok) throw new Error(r.status === 429 ? "Too many searches. Wait a moment, then try again." : "Players couldn't be loaded. Check your connection and try again.");
-          return r.json();
-        })
+      setMoreError(null);
+      fetchJson<{ items: PlayerRow[]; total: number }>(`/api/players?${listQuery}`, { signal: ctrl.signal })
         .then((d) => {
           if (ctrl.signal.aborted) return;
+          pageRef.current = 1;
           setList(d.items ?? []);
           setTotal(d.total ?? 0);
         })
@@ -337,7 +394,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
           if (ctrl.signal.aborted) return;
           setList([]);
           setTotal(0);
-          setListError(error instanceof Error && error.message.startsWith("Too many searches.") ? error.message : "Players couldn't be loaded. Check your connection and try again.");
+          setListError(errorText(error));
         })
         .finally(() => {
           if (!ctrl.signal.aborted) setLoading(false);
@@ -348,6 +405,27 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       ctrl.abort();
     };
   }, [listQuery, q, retry]);
+  const [more, setMore] = useState(false);
+  const queryRef = useRef(listQuery);
+  useEffect(() => {
+    queryRef.current = listQuery;
+  });
+  const loadMore = async () => {
+    if (more || loading) return;
+    setMore(true);
+    setMoreError(null);
+    try {
+      const d = await fetchJson<{ items: PlayerRow[] }>(`/api/players?${listQuery}&page=${pageRef.current + 1}`);
+      // The filters may have changed while this page was on its way; then it belongs to a list no longer shown.
+      if (queryRef.current !== listQuery) return;
+      pageRef.current++;
+      setList((cur) => [...cur, ...d.items.filter((p) => !cur.some((x) => x.id === p.id))]);
+    } catch (e) {
+      if (queryRef.current === listQuery) setMoreError(errorText(e));
+    } finally {
+      setMore(false);
+    }
+  };
 
   // Bottom sheet behaviour on small screens: lock page scroll, close on Escape, move focus into the sheet.
   useEffect(() => {
@@ -389,7 +467,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   }, [list, role]);
 
   const assign = (p: PlayerRow) => {
-    setSquad((s) => {
+    actions.change((s) => {
       const next: SquadState = { ...s, slots: s.slots.map((x) => (x?.id === p.id ? null : x)), bench: s.bench.filter((x) => x.id !== p.id) };
       let t = target;
       if (!t) {
@@ -405,7 +483,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
         next.bench = b;
       }
       return next;
-    });
+    }, `Add ${p.display_name}`);
     // Desktop: advance to the next empty slot so building an XI is a quick run of clicks.
     // Mobile: close the sheet so the player lands on the pitch where the user can see it.
     setTarget((t) => {
@@ -416,8 +494,10 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     setQ("");
   };
 
-  const removeAt = (t: Target) =>
-    setSquad((s) => (t.kind === "slot" ? { ...s, slots: s.slots.map((x, i) => (i === t.index ? null : x)) } : { ...s, bench: s.bench.filter((_, i) => i !== t.index) }));
+  const removeAt = (t: Target) => {
+    const p = t.kind === "slot" ? squad.slots[t.index] : squad.bench[t.index];
+    actions.change((s) => (t.kind === "slot" ? { ...s, slots: s.slots.map((x, i) => (i === t.index ? null : x)) } : { ...s, bench: s.bench.filter((_, i) => i !== t.index) }), `Remove ${p?.display_name ?? "player"}`);
+  };
 
   const parse = (id: string): Target => {
     const [kind, i] = id.split(":");
@@ -427,7 +507,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
     if (!e.over || e.over.id === e.active.id) return;
     const a = parse(String(e.active.id));
     const b = parse(String(e.over.id));
-    setSquad((s) => {
+    actions.change((s) => {
       const slotsN = [...s.slots];
       const bench = [...s.bench];
       const get = (t: Target) => (t.kind === "slot" ? slotsN[t.index] : bench[t.index] ?? null);
@@ -441,24 +521,22 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       set(b, pa);
       set(a, pb);
       return { ...s, slots: slotsN, bench: bench.filter(Boolean).slice(0, BENCH_SIZE) };
-    });
+    }, "Move players");
   };
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
 
   const autofill = useCallback(async () => {
     setBusy("autofill");
     try {
-      const r = await fetch(`/api/squads/autofill?formation=${encodeURIComponent(squad.formation)}`);
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error);
-      setSquad((s) => ({ ...s, slots: d.slots, bench: d.bench.slice(0, BENCH_SIZE) }));
-      flash("Filled with the highest-rated standard cards for each role");
-    } catch {
-      flash("Couldn't auto-fill right now. Try again.");
+      const d = await fetchJson<Pick<SquadState, "slots" | "bench">>(`/api/squads/autofill?formation=${encodeURIComponent(squad.formation)}`);
+      actions.change((s) => ({ ...s, formation: squad.formation, slots: d.slots, bench: d.bench.slice(0, BENCH_SIZE) }), "Best XI");
+      flash("Filled with the highest-rated standard cards for each role.", true);
+    } catch (e) {
+      flash(errorText(e));
     } finally {
       setBusy(null);
     }
-  }, [squad.formation]);
+  }, [squad.formation, actions, flash]);
 
   /** Clipboard can hang indefinitely in some browsers/tabs; never let it block the UI. */
   const copyLink = async (text: string): Promise<boolean> => {
@@ -474,13 +552,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
   const save = async () => {
     setBusy("save");
     try {
-      const r = await fetch("/api/squads", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: squad.name || "My XI", formation: squad.formation, slots: squad.slots.map((p) => p?.id ?? null), bench: squad.bench.map((p) => p.id), avgOvr: ratings.overall, isPublic: publish, replaceId: recordId }),
-      });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error);
+      const d = await sendJson<{ id: string; updated: boolean }>("/api/squads", "POST", { name: squad.name.trim() || "My XI", formation: squad.formation, slots: squad.slots.map((p) => p?.id ?? null), bench: squad.bench.map((p) => p.id), isPublic: publish, replaceId: recordId });
       const url = `${window.location.origin}/squad-builder/${d.id}`;
       setRecordId(d.id);
       setShareUrl(url);
@@ -489,7 +561,7 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
       const base = d.updated ? "Saved changes to your squad" : publish ? "Saved and published to Community" : "Saved";
       flash(copied ? `${base}. Share link copied to your clipboard.` : `${base}. Couldn't copy automatically; use the share link below.`);
     } catch (e) {
-      flash((e as Error).message || "Couldn't save the squad.");
+      flash(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -527,7 +599,10 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
               <span className="mb-1 block text-xs font-semibold text-ink-2">Squad name</span>
               <input
               value={squad.name}
-              onChange={(e) => setSquad((s) => ({ ...s, name: e.target.value.slice(0, 48) }))}
+              onChange={(e) => {
+                const name = e.target.value.slice(0, 48);
+                actions.change((s) => ({ ...s, name }), "Rename squad", true);
+              }}
               aria-label="Squad name"
               className="h-11 w-full min-w-0 rounded-lg border border-line bg-panel px-3 font-display text-xl font-bold uppercase tracking-wide outline-none focus:border-accent"
               />
@@ -535,10 +610,14 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
             <FormationPicker
               value={squad.formation}
               onChange={(f) => {
-                setSquad((s) => ({ ...s, formation: f }));
+                actions.change((s) => reseat(s, f), `Formation ${f}`);
                 setTarget(null);
               }}
             />
+            <div role="group" aria-label="History" className="flex h-11 rounded-lg ring-1 ring-inset ring-line-strong">
+              <button type="button" onClick={undo} disabled={!labels.undo} title={labels.undo ? `Undo: ${labels.undo}` : "Nothing to undo"} aria-label={labels.undo ? `Undo: ${labels.undo}` : "Undo"} aria-keyshortcuts="Meta+Z Control+Z" className="grid w-11 place-items-center rounded-l-lg hover:bg-hover disabled:opacity-40"><Undo2 className="size-4" /></button>
+              <button type="button" onClick={redo} disabled={!labels.redo} title={labels.redo ? `Redo: ${labels.redo}` : "Nothing to redo"} aria-label={labels.redo ? `Redo: ${labels.redo}` : "Redo"} aria-keyshortcuts="Meta+Shift+Z Control+Y" className="grid w-11 place-items-center rounded-r-lg border-l border-line hover:bg-hover disabled:opacity-40"><Redo2 className="size-4" /></button>
+            </div>
             <button onClick={autofill} disabled={busy !== null} className="flex h-11 items-center gap-2 rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover disabled:opacity-60">
               {busy === "autofill" ? <Loader2 className="size-4 animate-spin" /> : <Trophy className="size-4" />} Best XI
             </button>
@@ -546,6 +625,14 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
               <RotateCcw className="size-4" /> Clear
             </button>
           </div>
+
+          {shelved && (
+            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-strong bg-panel px-4 py-2 text-sm">
+              <p className="min-w-0 flex-1 basis-56 text-ink-2">Your earlier draft <b className="break-words text-ink">{shelved.name}</b> ({shelved.formation}) is safe. You opened another squad over it.</p>
+              <button type="button" onClick={restoreShelved} className="h-11 rounded-lg px-3 font-semibold text-accent hover:bg-hover">Restore it</button>
+              <button type="button" onClick={() => setShelf(writeShelf(shelf.slice(1)))} className="h-11 rounded-lg px-3 font-semibold text-ink-3 hover:text-ink">Discard</button>
+            </div>
+          )}
 
           <div className="mx-auto w-full" style={{ maxWidth: "min(680px, max(320px, calc((100dvh - 190px) * 0.708)))" }}>
             <div ref={pitchRef} className="relative overflow-hidden rounded-2xl border border-line shadow-card" style={pitchSurface}>
@@ -631,6 +718,11 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                 {busy === "png" ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} PNG
               </button>
             </div>
+            {ratings.filled > 0 && (
+              <Link href={`/compare/squads?a=${encodeURIComponent(encodeSquad(squad))}`} className="flex h-11 items-center justify-center gap-1.5 rounded-lg border border-line-strong text-sm font-semibold hover:bg-hover">
+                <ArrowLeftRight className="size-4" /> Compare with another squad
+              </Link>
+            )}
             {shareUrl && (
               <p className="break-all rounded-lg bg-raised px-3 py-2 text-sm">
                 <a href={shareUrl} className="text-accent underline">{shareUrl}</a>
@@ -748,7 +840,12 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
                 );
               })}
               {list.length > 0 && total > list.length && (
-                <li className="px-3 py-3 text-center text-xs text-ink-3">Top {list.length} of {total.toLocaleString("en-AU")}. Search or add filters to narrow down.</li>
+                <li className="px-1 py-2">
+                  {moreError && <p role="alert" className="pb-1 text-center text-sm text-danger">{moreError}</p>}
+                  <button type="button" onClick={loadMore} disabled={more || loading} className="flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-line text-sm font-semibold text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-60">
+                    {more && <Loader2 className="size-4 animate-spin" />} Show {Math.min(PICKER_LIMIT, total - list.length)} more
+                  </button>
+                </li>
               )}
             </ul>
           </section>
@@ -769,13 +866,14 @@ export function SquadBuilder({ initial, savedId }: { initial?: SquadState | null
         <p className="mt-2 text-sm text-ink-2">This removes all starters and substitutes from your draft. Saved squad links will still work.</p>
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={() => clearRef.current?.close()} className="h-11 rounded-lg border border-line-strong px-4 font-semibold hover:bg-hover">Keep squad</button>
-          <button type="button" onClick={() => { setSquad((s) => ({ ...emptySquad(s.formation), name: s.name })); setTarget(null); setRecordId(undefined); setShareUrl(null); clearRef.current?.close(); }} className="h-11 rounded-lg bg-danger px-4 font-semibold text-[#090d0b]">Clear squad</button>
+          <button type="button" onClick={() => { actions.change((s) => ({ ...emptySquad(s.formation), name: s.name }), "Clear squad"); flash("Squad cleared.", true); setTarget(null); setRecordId(undefined); setShareUrl(null); clearRef.current?.close(); }} className="h-11 rounded-lg bg-danger px-4 font-semibold text-danger-ink">Clear squad</button>
         </div>
       </dialog>
       <FilterDialog open={filtersOpen} onClose={() => setFiltersOpen(false)} facets={facets} fieldApi={fieldApi} count={chips.length} total={total} loading={loading} onReset={resetFilters} />
       {toast && (
-        <div role="status" className="fixed bottom-24 left-1/2 z-[90] lg:bottom-5 -translate-x-1/2 w-max max-w-[calc(100vw-32px)] rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-sm font-medium shadow-card">
-          {toast}
+        <div role="status" className="fixed bottom-24 left-1/2 z-[90] lg:bottom-5 -translate-x-1/2 flex w-max max-w-[calc(100vw-32px)] items-center gap-2 rounded-lg border border-line-strong bg-panel px-4 py-1 text-sm font-medium shadow-card">
+          <span className="py-1.5">{toast.text}</span>
+          {toast.undo && <button type="button" onClick={undo} className="h-11 rounded-md px-2 font-semibold text-accent hover:bg-hover">Undo</button>}
         </div>
       )}
     </DndContext>

@@ -69,6 +69,35 @@ async function postJson(url: string, key: string, body: unknown, timeoutMs = 30_
   return res!;
 }
 
+/** Tavily called directly: the backup when FreeRouter's search is down. Null when no key works, so the caller reports the first error. */
+async function tavilySearch(query: string, numResults: number, opts: WebSearchOptions) {
+  for (const key of (process.env.TAVILY_API_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean)) {
+    try {
+      const res = await fetch("https://api.tavily.com/search", {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ query: query.slice(0, 300), max_results: numResults, ...(opts.domains?.length ? { include_domains: opts.domains.slice(0, 5) } : {}) }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) continue;
+      const rows = ((await res.json()) as { results?: { title?: string; url?: string; content?: string; published_date?: string }[] }).results ?? [];
+      if (!rows.length) return null;
+      const linked = opts.link === false ? [] : await linkPlayers(rows.map((r) => `${r.title ?? ""}\n${r.content ?? ""}`)).catch(() => []);
+      return {
+        query,
+        today: new Date().toISOString().slice(0, 10),
+        provider: "tavily (direct)",
+        results: rows.map((r): WebHit => ({ title: r.title ?? "", url: r.url ?? "", published: r.published_date?.slice(0, 10) ?? null, excerpt: (r.content ?? "").replace(/\s+/g, " ").slice(0, 700) })),
+        ...(linked.length ? { playersInDatabase: linked, linkNote: "Names found in those pages that match cards in the database. A page naming someone is not proof of the attribute you searched for: confirm before you rely on it." } : {}),
+        note: "External pages: unverified. Cite the source URL; prefer the database for player stats.",
+      };
+    } catch {
+      /* try the next key */
+    }
+  }
+  return null;
+}
+
 export type WebSearchOptions = { numResults?: number; recentDays?: number; domains?: string[]; link?: boolean };
 
 export async function webSearch(rawQuery: string, opts: WebSearchOptions = {}) {
@@ -78,7 +107,7 @@ export async function webSearch(rawQuery: string, opts: WebSearchOptions = {}) {
   if (!recentDays && /\b(latest|newest|recent|current|new|update[sd]?|this season|now)\b/i.test(rawQuery)) recentDays = 400;
   const query = rawQuery.replace(/\b20(1\d|2\d)\b/g, (y) => (Number(y) < new Date().getFullYear() - 1 ? "" : y)).replace(/\s+/g, " ").trim();
   const key = process.env.FREEROUTER_API_KEY;
-  if (!key) return { error: "Web search is not configured on this server." };
+  if (!key) return (await tavilySearch(query, numResults, opts)) ?? { error: "Web search is not configured on this server." };
   let lastError = "no search provider answered";
   // Each provider is tried with the date filter first, then without it: a narrow recent window often matches nothing.
   const attempts = SEARCH_MODELS.flatMap((model) => (recentDays ? [{ model, dated: true }, { model, dated: false }] : [{ model, dated: false }]));
@@ -124,6 +153,8 @@ export async function webSearch(rawQuery: string, opts: WebSearchOptions = {}) {
       lastError = `${model}: ${e instanceof Error ? e.message : "failed"}`;
     }
   }
+  const direct = await tavilySearch(query, numResults, opts);
+  if (direct) return direct;
   return { error: `Web search failed (${lastError}). Say you could not look it up rather than guessing.` };
 }
 

@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import { toId } from "@/lib/ids";
 import { getPlayer } from "@/lib/server/players";
 import { CARD_TYPES, statValue } from "@/lib/dls/stats";
 
@@ -9,7 +10,8 @@ export const alt = "Player card";
 const BAND = (v: number) => (v >= 90 ? "#38d9ea" : v >= 80 ? "#4fd67f" : v >= 70 ? "#f1d14b" : v >= 60 ? "#f59b40" : "#ef5a50");
 
 export default async function Image({ params }: { params: Promise<{ id: string }> }) {
-  const p = await getPlayer(Number((await params).id));
+  const id = toId((await params).id);
+  const p = id ? await getPlayer(id) : null;
   if (!p) return new ImageResponse(<div style={{ display: "flex", width: "100%", height: "100%", background: "#090d0b" }} />, size);
   const tone = p.card_type === "normal" ? "#151d19" : (CARD_TYPES[p.card_type]?.tone ?? "#151d19");
   const gk = p.pos === "GK";

@@ -72,7 +72,7 @@ export function QuestionDock({ questions, onDone }: { questions: AskQuestion[]; 
         if (e.key === "ArrowRight" && i < questions.length - 1) setI(i + 1);
         if (e.key === "ArrowLeft" && i > 0) setI(i - 1);
       }}
-      className="mx-3 mb-2 flex max-h-[46dvh] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel p-3 shadow-card outline-none"
+      className="mx-3 mb-2 flex max-h-[46dvh] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel p-3 shadow-card outline-none focus-visible:border-accent"
     >
       {q.header && <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-3">{q.header}</p>}
       <p className="text-sm font-medium leading-snug text-ink">{q.question}</p>
@@ -117,7 +117,7 @@ export function QuestionDock({ questions, onDone }: { questions: AskQuestion[]; 
               maxLength={200}
               placeholder="Something else"
               aria-label="Something else: type your own answer"
-              className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-3"
+              className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:underline focus-visible:decoration-accent placeholder:text-ink-3"
             />
             {other.trim() && <button type="button" onClick={submitOther} className="h-7 rounded-md bg-accent px-2 text-xs font-semibold text-accent-ink">Send</button>}
           </div>

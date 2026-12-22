@@ -11,6 +11,7 @@ import { Pagination } from "@/components/players/pagination";
 import { PersistPlayerFilters } from "@/components/players/persist-filters";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/players" },
   title: "Player database",
   description: "Every Dream League Soccer card with filters for position, overall, card type, club, nation, height, foot and individual stats.",
 };

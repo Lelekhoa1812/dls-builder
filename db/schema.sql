@@ -205,3 +205,30 @@ update squads set updated_at = created_at where updated_at is null;
 alter table squads alter column updated_at set default now();
 alter table squads alter column updated_at set not null;
 create index if not exists squads_updated_idx on squads (updated_at desc);
+
+-- Public names -----------------------------------------------------------
+-- Usernames can be an email address on older accounts, so nothing public ever shows one: see publicName() in auth.ts.
+alter table users add column if not exists display_name text;
+create unique index if not exists users_display_name_lc_idx on users (lower(display_name));
+
+-- Favourites that follow the account --------------------------------------
+create table if not exists favourites (
+  user_id bigint not null references users(id) on delete cascade,
+  player_id bigint not null references players(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, player_id)
+);
+
+-- Community reports: enough distinct reports take a squad out of the listing until a moderator looks. ------
+alter table squads add column if not exists hidden boolean not null default false;
+create table if not exists squad_reports (
+  squad_id text not null references squads(id) on delete cascade,
+  reporter text not null,
+  created_at timestamptz not null default now(),
+  primary key (squad_id, reporter)
+);
+create index if not exists sessions_expires_idx on sessions (expires_at);
+
+-- Reviews keep the author's name as text. Older ones by people whose username is an email would show it, so use the public name.
+update player_reviews r set author = coalesce(u.display_name, 'Player ' || u.id)
+from users u where u.id = r.user_id and r.author like '%@%';

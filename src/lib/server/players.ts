@@ -2,6 +2,7 @@ import "server-only";
 import { query } from "./db";
 import { cached } from "./cache";
 import { filtersKey, type PlayerFilters } from "@/lib/dls/filters";
+import { cleanText } from "@/lib/ids";
 import { adaptersTo } from "@/lib/dls/formations";
 import type { PlayerDetail, PlayerRow, Review, Team, VersionSnapshot } from "@/lib/dls/types";
 
@@ -15,11 +16,11 @@ const SORT_SQL: Record<string, string> = {
 };
 
 export const asciiFold = (s: string) =>
-  s.replace(/[øØ]/g, "o").replace(/[æÆ]/g, "ae").replace(/ß/g, "ss").replace(/[đĐ]/g, "d").replace(/[łŁ]/g, "l")
+  cleanText(s).replace(/[øØ]/g, "o").replace(/[æÆ]/g, "ae").replace(/ß/g, "ss").replace(/[đĐ]/g, "d").replace(/[łŁ]/g, "l")
     .normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 
 /** Escapes LIKE wildcards so a typed "_" or "%" is matched literally. */
-const likeEscape = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
+export const likeEscape = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
 /** SQL for "this text, lower-cased and accent-folded" so a typed "A" matches "Álvaro" and "Ø" matches "Ødegaard". */
 const fold = (col: string) => `lower(unaccent(${col}))`;
 const ALL_STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
@@ -150,8 +151,10 @@ export async function getPlayer(id: number): Promise<PlayerDetail | null> {
 }
 
 export async function getPlayersByIds(ids: number[]): Promise<PlayerRow[]> {
-  if (!ids.length) return [];
-  return query<PlayerRow>(`select ${LIST_COLUMNS} from players where id = any($1)`, [ids]);
+  // Ids reach here from share links and request bodies, so drop anything a bigint column cannot hold.
+  const safe = ids.filter((n) => Number.isSafeInteger(n) && n > 0);
+  if (!safe.length) return [];
+  return query<PlayerRow>(`select ${LIST_COLUMNS} from players where id = any($1)`, [safe]);
 }
 
 export async function getVersionHistory(id: number): Promise<VersionSnapshot[]> {

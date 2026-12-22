@@ -2,6 +2,7 @@
 import { LayoutGrid, Rows3, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn, nf } from "@/lib/utils";
+import { SavedSearches } from "./saved-searches";
 import { useQueryUpdate } from "./use-query-update";
 
 const SORT_OPTIONS: [string, string][] = [
@@ -35,21 +36,21 @@ export function ResultsToolbar({ total, filters }: { total: number; filters: Rea
           onChange={(e) => setQ(e.target.value)}
           placeholder="Filter by name, club or nation"
           aria-label="Filter by name, club or nation"
-          className="h-10 w-full rounded-lg border border-line bg-panel pl-9 pr-9 text-[15px] outline-none transition-colors placeholder:text-ink-3 hover:border-line-strong focus:border-accent"
+          className="h-11 w-full rounded-lg border border-line bg-panel pl-9 pr-9 text-[15px] outline-none transition-colors placeholder:text-ink-3 hover:border-line-strong focus:border-accent"
         />
         {q && (
-          <button onClick={() => setQ("")} aria-label="Clear search" className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-ink-3 hover:bg-hover">
+          <button onClick={() => setQ("")} aria-label="Clear search" className="absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-md text-ink-3 hover:bg-hover">
             <X className="size-4" />
           </button>
         )}
       </div>
       {filters}
-      <label className="flex h-10 items-center gap-2 rounded-lg border border-line bg-panel pl-3 text-sm text-ink-3">
+      <label className="flex h-11 items-center gap-2 rounded-lg bg-panel pl-3 ring-1 ring-inset ring-line text-sm text-ink-3">
         Sort
         <select
           value={params.get("sort") ?? "ovr"}
           onChange={(e) => update({ sort: e.target.value === "ovr" ? null : e.target.value, dir: null })}
-          className="h-full rounded-r-lg bg-transparent pr-2 font-semibold text-ink outline-none"
+          className="h-full rounded-r-lg bg-transparent pr-2 font-semibold text-ink"
         >
           {SORT_OPTIONS.map(([v, l]) => (
             <option key={v} value={v} className="bg-panel">
@@ -58,7 +59,8 @@ export function ResultsToolbar({ total, filters }: { total: number; filters: Rea
           ))}
         </select>
       </label>
-      <div className="flex h-10 rounded-lg border border-line bg-panel p-0.5" role="group" aria-label="Layout">
+      <SavedSearches />
+      <div className="flex h-11 overflow-hidden rounded-lg bg-panel ring-1 ring-inset ring-line" role="group" aria-label="Layout">
         {(
           [
             ["table", Rows3, "Table"],
@@ -70,7 +72,7 @@ export function ResultsToolbar({ total, filters }: { total: number; filters: Rea
             aria-pressed={view === v}
             aria-label={`${label} view`}
             onClick={() => update({ view: v === "table" ? null : v }, { resetPage: false })}
-            className={cn("grid w-9 place-items-center rounded-md transition-colors", view === v ? "bg-hover text-ink" : "text-ink-3 hover:text-ink")}
+            className={cn("grid w-11 place-items-center transition-colors", view === v ? "bg-hover text-ink" : "text-ink-3 hover:text-ink")}
           >
             <Icon className="size-4" />
           </button>

@@ -2,25 +2,66 @@ import "server-only";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { simulateReadableStream } from "ai";
 import type { LanguageModel } from "ai";
+import { Cooldowns, failoverModel, type Candidate } from "./failover";
 
 export const FREEROUTER_BASE_URL = process.env.FREEROUTER_BASE_URL?.trim() || "https://free-router-mauve.vercel.app/v1";
 export const FREEROUTER_MODEL = process.env.FREEROUTER_MODEL?.trim() || "fr-fast";
 
+type Direct = { name: string; keysVar: string; baseURL: string; models: string[] };
+
+/**
+ * Direct providers used only when FreeRouter cannot answer, in the order FreeRouter itself prefers for tool calling.
+ * Each needs a comma-separated key list in its variable; a provider with no key is skipped. All model ids were checked
+ * with a live tool call on 22 December 2026; FALLBACK_MODELS_<NAME> overrides the list without a code change.
+ */
+const DIRECT: Direct[] = [
+  { name: "nim", keysVar: "NVIDIA_NIM_API_KEYS", baseURL: "https://integrate.api.nvidia.com/v1", models: ["poolside/laguna-xs-2.1", "nvidia/nemotron-3.5-super-vl-120b-a12b"] },
+  { name: "gemini", keysVar: "GEMINI_API_KEYS", baseURL: "https://generativelanguage.googleapis.com/v1beta/openai", models: ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"] },
+  { name: "openrouter", keysVar: "OPENROUTER_API_KEYS", baseURL: "https://openrouter.ai/api/v1", models: ["nvidia/nemotron-3.5-super-vl:free"] },
+  { name: "mistral", keysVar: "MISTRAL_API_KEYS", baseURL: "https://api.mistral.ai/v1", models: ["ministral-14b-2512"] },
+  { name: "groq", keysVar: "GROQ_API_KEYS", baseURL: "https://api.groq.com/openai/v1", models: ["openai/gpt-oss-120b"] },
+];
+
+const list = (v: string | undefined) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+export const providerKeys = (name: string) => list(process.env[name]);
+
 export function chatConfigured() {
-  return !!process.env.FREEROUTER_API_KEY || mockEnabled();
+  return !!process.env.FREEROUTER_API_KEY || DIRECT.some((d) => providerKeys(d.keysVar).length > 0) || mockEnabled();
 }
 const mockEnabled = () => process.env.CHAT_MOCK === "1" && process.env.NODE_ENV !== "production";
 
-export async function getChatModel(): Promise<LanguageModel> {
+// Shared by every request on this instance, so one user's failed call spares the next user the same wait.
+const cooldowns = new Cooldowns();
+let candidates: Candidate[] | null = null;
+
+function buildCandidates(): Candidate[] {
+  const out: Candidate[] = [];
+  if (process.env.FREEROUTER_API_KEY) {
+    // includeUsage: ask for usage on streamed responses so token spend can be logged.
+    const fr = createOpenAICompatible({ name: "freerouter", baseURL: FREEROUTER_BASE_URL, apiKey: process.env.FREEROUTER_API_KEY, includeUsage: true });
+    // FreeRouter walks its own chain of providers, so it gets longer to produce a first token.
+    out.push({ id: `freerouter/${FREEROUTER_MODEL}`, model: fr(FREEROUTER_MODEL) as Candidate["model"], firstTokenMs: 45_000 });
+  }
+  for (const d of DIRECT) {
+    const models = list(process.env[`FALLBACK_MODELS_${d.name.toUpperCase()}`]);
+    providerKeys(d.keysVar).forEach((apiKey, i) => {
+      const p = createOpenAICompatible({ name: d.name, baseURL: d.baseURL, apiKey, includeUsage: true });
+      for (const m of models.length ? models : d.models) out.push({ id: `${d.name}#${i + 1}/${m}`, model: p(m) as Candidate["model"], firstTokenMs: 25_000 });
+    });
+  }
+  return out;
+}
+
+export async function getChatModel(onServed?: (id: string) => void): Promise<LanguageModel> {
   if (mockEnabled()) return scriptedModel();
-  const provider = createOpenAICompatible({
-    name: "freerouter",
-    baseURL: FREEROUTER_BASE_URL,
-    apiKey: process.env.FREEROUTER_API_KEY,
-    // Ask for usage on streamed responses so token spend can be logged.
-    includeUsage: true,
+  candidates ??= buildCandidates();
+  return failoverModel(candidates, cooldowns, {
+    onServed: (id, tried) => {
+      onServed?.(id);
+      if (tried > 1) console.warn("chat failover", { served: id, tried });
+    },
+    onFailed: (id, reason) => console.warn("chat provider failed", { id, reason }),
   });
-  return provider(FREEROUTER_MODEL);
 }
 
 // ---- deterministic stand-in model for local end-to-end tests (never enabled in production) ---------------------------

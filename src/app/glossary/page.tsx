@@ -3,6 +3,7 @@ import { GLOSSARY, GLOSSARY_GROUPS, groupId } from "@/lib/dls/glossary";
 import { GlossaryFilter } from "./glossary-filter";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/glossary" },
   title: "Glossary",
   description:
     "What the stats, positions, card types, ratings, development points, fit levels and site terms mean in this Dream League Soccer player database.",

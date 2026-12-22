@@ -1,17 +1,19 @@
+import { SQUAD_ID } from "@/lib/ids";
 import { query } from "@/lib/server/db";
 import { currentUser } from "@/lib/server/auth";
-import { clientFingerprint, limit } from "@/lib/server/ratelimit";
+import { problem, route, tooMany } from "@/lib/server/http";
+import { clientFingerprint } from "@/lib/server/ratelimit";
 
 /** Toggle a like. Signed-in users vote as themselves; guests as a hashed device fingerprint. */
-export async function POST(req: Request, ctx: RouteContext<"/api/squads/[id]/vote">) {
+export const POST = route(async (req: Request, ctx: RouteContext<"/api/squads/[id]/vote">) => {
   const id = (await ctx.params).id;
-  if (!/^[a-z0-9]{6,12}$/.test(id)) return Response.json({ error: "Invalid squad id" }, { status: 400 });
-  const fp = await clientFingerprint(req);
-  if (!(await limit("vote", fp.ip, 30)).success) return Response.json({ error: "Slow down a little" }, { status: 429 });
+  if (!SQUAD_ID.test(id)) return problem(400, "Invalid squad id");
+  const slow = await tooMany(req, "vote", 30, "Slow down a little");
+  if (slow) return slow;
   const user = await currentUser();
-  const voter = user ? `u:${user.id}` : `g:${fp.hash}`;
-  const exists = await query(`select 1 from squads where id = $1 and is_public`, [id]);
-  if (!exists.length) return Response.json({ error: "Squad not found" }, { status: 404 });
+  const voter = user ? `u:${user.id}` : `g:${(await clientFingerprint(req)).hash}`;
+  const exists = await query(`select 1 from squads where id = $1 and is_public and not hidden`, [id]);
+  if (!exists.length) return problem(404, "Squad not found");
   const removed = await query(`delete from squad_votes where squad_id = $1 and voter = $2 returning 1`, [id, voter]);
   if (!removed.length) await query(`insert into squad_votes (squad_id, voter) values ($1, $2) on conflict do nothing`, [id, voter]);
   const rows = await query<{ likes: number }>(
@@ -19,4 +21,4 @@ export async function POST(req: Request, ctx: RouteContext<"/api/squads/[id]/vot
     [id],
   );
   return Response.json({ liked: !removed.length, likes: rows[0]?.likes ?? 0 });
-}
+});

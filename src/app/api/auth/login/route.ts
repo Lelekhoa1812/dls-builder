@@ -1,24 +1,24 @@
 import { query } from "@/lib/server/db";
 import { credentialsSchema, startSession, verifyPassword } from "@/lib/server/auth";
-import { clientFingerprint, limit } from "@/lib/server/ratelimit";
+import { problem, readJson, route, tooMany } from "@/lib/server/http";
+import { limit } from "@/lib/server/ratelimit";
 
 // Dummy hash so unknown usernames cost the same as wrong passwords.
 const DUMMY = "scrypt$16384$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
-export async function POST(req: Request) {
-  const fp = await clientFingerprint(req);
-  if (!(await limit("login", fp.ip, 10)).success) return Response.json({ error: "Too many attempts. Try again in a minute." }, { status: 429 });
-  const parsed = credentialsSchema.safeParse(await req.json().catch(() => ({})));
-  const bad = () => Response.json({ error: "Wrong username or password" }, { status: 401 });
+export const POST = route(async (req: Request) => {
+  const slow = await tooMany(req, "login", 10, "Too many attempts. Try again in a minute.");
+  if (slow) return slow;
+  const parsed = credentialsSchema.safeParse(await readJson(req));
+  const bad = () => problem(401, "Wrong username or password");
   if (!parsed.success) return bad();
   const { username, password } = parsed.data;
-  const rows = await query<{ id: string; username: string; password_hash: string }>(
-    `select id::int as id, username, password_hash from users where username_lc = lower($1)`,
-    [username],
-  );
+  // Also per account, so guessing one password from many addresses is slowed down too.
+  if (!(await limit("login-name", username.toLowerCase(), 20)).success) return problem(429, "Too many attempts for this account. Try again in a minute.", {}, { "Retry-After": "60" });
+  const rows = await query<{ id: string; password_hash: string }>(`select id::int as id, password_hash from users where username_lc = lower($1)`, [username]);
   const u = rows[0];
   const ok = await verifyPassword(password, u?.password_hash ?? DUMMY);
   if (!u || !ok) return bad();
   await startSession(Number(u.id));
-  return Response.json({ ok: true, username: u.username });
-}
+  return Response.json({ ok: true });
+});

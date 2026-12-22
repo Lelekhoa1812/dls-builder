@@ -6,11 +6,15 @@ import { cn, nf, fmtOvr } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
+import { JsonLd } from "@/components/shell/json-ld";
+import { SITE_NAME, SITE_URL } from "@/lib/site";
 import { HomeSearch } from "./home-search";
 import { FORMATION_NAMES } from "@/lib/dls/formations";
 
 
 const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year: "numeric" });
+
+export const metadata = { alternates: { canonical: "/" } };
 
 export default async function Home() {
   const [facets, top, versions] = await Promise.all([getFacets(), getTopByGroup(5), listVersions()]);
@@ -19,6 +23,7 @@ export default async function Home() {
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 lg:px-6">
+      <JsonLd data={{ "@context": "https://schema.org", "@type": "WebSite", name: SITE_NAME, url: SITE_URL, potentialAction: { "@type": "SearchAction", target: { "@type": "EntryPoint", urlTemplate: `${SITE_URL}/players?q={search_term_string}` }, "query-input": "required name=search_term_string" } }} />
       <section className="grid gap-8 border-b border-line py-10 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:py-14">
         <div>
           <h1 className="max-w-[16ch] font-display text-5xl font-bold uppercase leading-[0.95] tracking-wide sm:text-6xl">
@@ -52,14 +57,14 @@ export default async function Home() {
       <section className="py-10" aria-labelledby="best-h">
         <div className="mb-4 flex items-end justify-between">
           <h2 id="best-h" className="font-display text-3xl font-bold uppercase tracking-wide">Best in the game</h2>
-          <Link href="/players" className="text-sm text-ink-3 hover:text-ink">Full database</Link>
+          <Link href="/players" className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">Full database</Link>
         </div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {top.map((g) => (
             <div key={g.group} className="rounded-xl border border-line bg-panel">
               <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
                 <h3 className="font-semibold">{g.group}</h3>
-                <Link href={`/players?pos=${g.pos}`} className="text-xs text-ink-3 hover:text-ink">See all</Link>
+                <Link href={`/players?pos=${g.pos}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-xs text-ink-3 hover:text-ink">See all</Link>
               </div>
               <ol>
                 {g.players.map((p, i) => (
@@ -88,7 +93,7 @@ export default async function Home() {
               <h2 id="moves-h" className="font-display text-3xl font-bold uppercase tracking-wide">Who moved in {detail.version.label}</h2>
               <p className="text-ink-2">{nf.format(detail.totals.upgrades)} cards went up and {nf.format(detail.totals.downgrades)} went down.</p>
             </div>
-            <Link href={`/versions/${detail.version.key}`} className="shrink-0 text-sm text-ink-3 hover:text-ink">All changes</Link>
+            <Link href={`/versions/${detail.version.key}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center shrink-0 text-sm text-ink-3 hover:text-ink">All changes</Link>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             {(
@@ -127,7 +132,7 @@ export default async function Home() {
         <section className="border-t border-line py-10" aria-labelledby="new-h">
           <div className="mb-4 flex items-end justify-between">
             <h2 id="new-h" className="font-display text-3xl font-bold uppercase tracking-wide">New cards</h2>
-            <Link href={`/versions/${detail.version.key}#new`} className="text-sm text-ink-3 hover:text-ink">All {nf.format(detail.totals.newCards)}</Link>
+            <Link href={`/versions/${detail.version.key}#new`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">All {nf.format(detail.totals.newCards)}</Link>
           </div>
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
             {detail.newCards.slice(0, 8).map((c) => (

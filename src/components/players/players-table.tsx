@@ -50,7 +50,7 @@ export function PlayersTable({ items, sort, dir, sortHref }: { items: PlayerRow[
           {items.map((p) => (
             <tr key={p.id} className="group border-b border-line last:border-b-0 hover:bg-hover">
               <td className="py-1.5 pl-3 pr-2">
-                <Link href={`/players/${p.id}`} className="flex items-center gap-3 outline-none">
+                <Link href={`/players/${p.id}`} className="flex items-center gap-3 pointer-coarse:min-h-11">
                   <PlayerPhoto id={p.id} name={p.display_name} className="size-10 shrink-0 rounded-lg bg-raised" />
                   <span className="min-w-0">
                     <span className="flex items-center gap-2">

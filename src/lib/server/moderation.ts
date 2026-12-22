@@ -21,5 +21,12 @@ export function screenReview(text: string): Verdict {
   return { kind: "ok" };
 }
 
+/** Squad and display names are too short to hold for review: junk and promotion are simply refused. Null when the name is fine. */
+export function nameProblem(name: string): string | null {
+  if (/(.)\1{5,}/u.test(name)) return "That name repeats one character. Please pick another.";
+  if (LINK.test(name) || CONTACT.test(name)) return "Names can't include links or contact details.";
+  return null;
+}
+
 /** Distinct reports at which a review is hidden pending moderator review. */
 export const REPORT_HIDE_THRESHOLD = 3;

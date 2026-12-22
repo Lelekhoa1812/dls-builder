@@ -1,4 +1,5 @@
-import { FORMATIONS, normalizeFormation, positionGroup, slotFit, type Fit } from "./formations";
+import { FORMATIONS, normalizeFormation, positionGroup, slotFit, type Fit, isFormation } from "./formations";
+import { cleanText, toId } from "@/lib/ids";
 import type { PlayerRow } from "./types";
 import { age } from "@/lib/utils";
 
@@ -38,17 +39,25 @@ export function encodeSquad(s: SquadState) {
 export function decodeSquadIds(code: string | null | undefined) {
   if (!code) return null;
   const [rawFormation, ids = "", bench = "", name = ""] = code.split("~");
-  const slots = ids.split(".").slice(0, 11).map((x) => (x ? parseInt(x, 36) : null));
+  // A hand-made link could repeat a card or carry an impossible id: keep the first use of each valid one.
+  const seen = new Set<number>();
+  const card = (x: string) => {
+    const id = toId(parseInt(x, 36));
+    if (id === null || seen.has(id)) return null;
+    seen.add(id);
+    return id;
+  };
+  const slots = ids.split(".").slice(0, 11).map(card);
   while (slots.length < 11) slots.push(null);
-  const normalized = normalizeFormation(rawFormation, slots.map((n) => (n && Number.isFinite(n) ? n : null)));
-  if (!(normalized.formation in FORMATIONS)) return null;
+  const normalized = normalizeFormation(rawFormation, slots);
+  if (!isFormation(normalized.formation)) return null;
   return {
     formation: normalized.formation,
     slots: normalized.slots,
-    bench: bench.split(".").filter(Boolean).map((x) => parseInt(x, 36)).filter(Number.isFinite).slice(0, BENCH_SIZE),
+    bench: bench.split(".").map(card).filter((n) => n !== null).slice(0, BENCH_SIZE),
     name: (() => {
       try {
-        return decodeURIComponent(name) || "My XI";
+        return cleanText(decodeURIComponent(name)).slice(0, 48) || "My XI";
       } catch {
         return "My XI";
       }

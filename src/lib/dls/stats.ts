@@ -83,15 +83,15 @@ export const CARD_TYPES: Record<string, { label: string; tone: string }> = {
   classic: { label: "Classic", tone: "#6b6b6b" },
   dynamicstar: { label: "Dynamic Star", tone: "#b3122e" },
   champion: { label: "Champion", tone: "#1d3d78" },
-  champion26: { label: "Champion 26", tone: "#9a8740" },
+  champion26: { label: "Champion 26", tone: "#7d6c2c" },
   dreamstar25: { label: "Dream Star 25", tone: "#7a2a86" },
   dreamstar26: { label: "Dream Star 26", tone: "#7a2a86" },
-  cultheroes: { label: "Cult Heroes", tone: "#9c6a3a" },
+  cultheroes: { label: "Cult Heroes", tone: "#936234" },
   team2025: { label: "Team of 2025", tone: "#1f6b39" },
   team2026: { label: "Team of 2026", tone: "#1f6b39" },
   world_cup_heroes: { label: "World Cup Heroes", tone: "#1a3a63" },
   kickoff: { label: "Kick-off", tone: "#7a1d2c" },
   kickoff27: { label: "Kick-off 27", tone: "#1d3d78" },
-  seasonpass: { label: "Season Pass", tone: "#9a7a3c" },
+  seasonpass: { label: "Season Pass", tone: "#866832" },
 };
 export const cardTypeLabel = (t: string) => CARD_TYPES[t]?.label ?? t.replace(/_/g, " ");

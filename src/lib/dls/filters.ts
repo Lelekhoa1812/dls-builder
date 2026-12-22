@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cleanText } from "@/lib/ids";
 import { OUTFIELD_STATS, POSITIONS } from "./stats";
 
 export const SORTS = ["ovr", "total", "name", "age", "height", "weight", "newest", ...OUTFIELD_STATS, "gkr", "gkh"] as const;
@@ -98,6 +99,7 @@ export function parseFilters(input: Record<string, string | string[] | undefined
   } else {
     for (const [k, v] of Object.entries(input)) if (v !== undefined) obj[k] = v;
   }
+  for (const [k, v] of Object.entries(obj)) obj[k] = Array.isArray(v) ? v.map(cleanText) : cleanText(v);
   return playerFilterSchema.parse(obj);
 }
 

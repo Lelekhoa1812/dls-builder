@@ -5,6 +5,7 @@ import { nf } from "@/lib/utils";
 
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/versions" },
   title: "Game versions",
   description: "Every recorded Dream League Soccer roster version, newest first, with card counts and the overall changes between them.",
 };

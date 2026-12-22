@@ -24,7 +24,7 @@ function RangeInputs({ label, min, max, lo, hi, onCommit }: { label: string; min
   const [a, setA] = useState(lo ?? "");
   const [b, setB] = useState(hi ?? "");
   const commit = () => onCommit(a, b);
-  const cls = "h-9 w-full rounded-lg border border-line bg-sunk px-2.5 text-sm tabular outline-none transition-colors placeholder:text-ink-3 hover:border-line-strong focus:border-accent";
+  const cls = "h-9 w-full rounded-lg border border-line bg-sunk px-2.5 pointer-coarse:h-11 text-sm tabular outline-none transition-colors placeholder:text-ink-3 hover:border-line-strong focus:border-accent";
   return (
     <div className="flex items-center gap-2" role="group" aria-label={label}>
       <input inputMode="numeric" aria-label={`${label} minimum`} placeholder={String(min)} value={a} onChange={(e) => setA(e.target.value.replace(/\D/g, ""))} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} className={cls} />
@@ -42,7 +42,7 @@ function Toggle({ on, onClick, children, title }: { on: boolean; onClick: () => 
       title={title}
       onClick={onClick}
       className={cn(
-        "h-8 rounded-md border px-2.5 text-[13px] font-semibold transition-colors",
+        "h-8 rounded-md border px-2.5 pointer-coarse:h-11 pointer-coarse:min-w-11 text-[13px] font-semibold transition-colors",
         on ? "border-accent bg-accent-soft text-accent" : "border-line text-ink-2 hover:border-line-strong hover:text-ink",
       )}
     >
@@ -50,6 +50,9 @@ function Toggle({ on, onClick, children, title }: { on: boolean; onClick: () => 
     </button>
   );
 }
+
+/** Hundreds of clubs: show the biggest, and let typing find the rest. */
+const LIST_MAX = 40;
 
 function SearchableList({ items, selected, onToggle, placeholder, renderLabel }: { items: { value: string; n: number }[]; selected: string[]; onToggle: (v: string) => void; placeholder: string; renderLabel?: (v: string) => React.ReactNode }) {
   const [q, setQ] = useState("");
@@ -59,14 +62,14 @@ function SearchableList({ items, selected, onToggle, placeholder, renderLabel }:
     <div>
       <div className="relative mb-2">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-3" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} aria-label={placeholder} className="h-8 w-full rounded-lg border border-line bg-sunk pl-8 pr-2 text-sm outline-none placeholder:text-ink-3 focus:border-accent" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} aria-label={placeholder} className="h-9 w-full rounded-lg border border-line bg-sunk pl-8 pointer-coarse:h-11 pr-2 text-sm outline-none placeholder:text-ink-3 focus:border-accent" />
       </div>
       <ul className="max-h-48 overflow-y-auto pr-1">
-        {ordered.slice(0, 200).map((i) => {
+        {ordered.slice(0, Math.max(LIST_MAX, selected.length)).map((i) => {
           const on = selected.includes(i.value);
           return (
             <li key={i.value}>
-              <label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-hover">
+              <label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-hover pointer-coarse:min-h-11">
                 <input type="checkbox" checked={on} onChange={() => onToggle(i.value)} className="size-3.5 accent-[var(--accent)]" />
                 <span className="flex-1 truncate">{renderLabel ? renderLabel(i.value) : i.value}</span>
                 <span className="text-xs tabular text-ink-3">{nf.format(i.n)}</span>
@@ -74,6 +77,7 @@ function SearchableList({ items, selected, onToggle, placeholder, renderLabel }:
             </li>
           );
         })}
+        {ordered.length > LIST_MAX && <li className="px-1.5 py-2 text-xs text-ink-3">{nf.format(ordered.length - LIST_MAX)} more. Type to find them.</li>}
         {ordered.length === 0 && <li className="px-1.5 py-2 text-sm text-ink-3">No match.</li>}
       </ul>
     </div>
@@ -223,7 +227,7 @@ export function FilterFields({ facets, get, update, omit = [] }: { facets: Facet
                 aria-label={`Minimum ${STAT_LABELS[s].long}`}
                 onBlur={(e) => update({ [`min_${s}`]: e.target.value.replace(/\D/g, "") || null })}
                 onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-                className="h-8 w-16 rounded-md border border-line bg-sunk px-2 text-right tabular outline-none focus:border-accent"
+                className="h-8 w-16 rounded-md pointer-coarse:h-11 border border-line bg-sunk px-2 text-right tabular outline-none focus:border-accent"
               />
             </label>
           ))}
@@ -251,7 +255,7 @@ export function FilterPanel({ facets }: { facets: Facets }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex h-9 items-center gap-2 rounded-lg border border-line px-3 text-sm font-semibold text-ink-2 hover:border-line-strong lg:hidden"
+        className="flex h-11 items-center gap-2 rounded-lg border border-line px-3 text-sm font-semibold text-ink-2 hover:border-line-strong lg:hidden"
       >
         <SlidersHorizontal className="size-4" /> Filters {activeCount ? <span className="rounded bg-accent px-1.5 text-xs text-accent-ink">{activeCount}</span> : null}
       </button>

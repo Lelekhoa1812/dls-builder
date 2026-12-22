@@ -4,7 +4,7 @@ import { FORMATION_NAMES } from "@/lib/dls/formations";
 import { INSTRUCTIONS } from "@/lib/chat/prompt";
 import { trimToolResults } from "@/lib/chat/context";
 import { STEER_READONLY_MARK, hiddenUserText } from "@/lib/chat/history";
-import { FREEROUTER_MODEL, chatConfigured, getChatModel } from "@/lib/chat/model";
+import { chatConfigured, getChatModel } from "@/lib/chat/model";
 import { squadSnapshotSchema } from "@/lib/chat/schemas";
 import { clientToolDefs, createServerTools, hydrateSquad, newToolContext, type ToolContext } from "@/lib/chat/server-tools";
 import { isChurning, planProgress, playbookHint, withHint } from "@/lib/chat/playbooks";
@@ -34,6 +34,8 @@ export async function POST(req: Request) {
   const fp = await clientFingerprint(req);
   const rl = await limit("chat", fp.ip, 90);
   if (!rl.success) return json("You're sending messages very quickly. Give it a moment and try again.", 429, "rate_limited");
+  // One message can take several requests while tools run, so this is far above normal use. It bounds what one visitor can spend.
+  if (!(await limit("chat-day", fp.ip, 1500, "1 d")).success) return json("You've reached today's limit for the assistant. It resets within a day.", 429, "daily_limit");
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json("That request wasn't valid.", 400, "bad_request");
@@ -61,9 +63,9 @@ export async function POST(req: Request) {
 
   const lastUserIdx = messages.map((m) => m.role).lastIndexOf("user");
   const lastUser = messages[lastUserIdx];
+  if (!lastUser) return json("No message to answer.", 400, "bad_request");
   // A steer that says stop / just tell me: no builder edits this turn, text only.
   const steerReadonly = lastUser.parts.some((p) => p.type === "text" && p.text.startsWith(STEER_READONLY_MARK));
-  if (!lastUser) return json("No message to answer.", 400, "bad_request");
   // The client appends a hidden builder-state block to every user message; what the user actually typed excludes it.
   const typed = lastUser.parts.map((p) => (p.type === "text" && !hiddenUserText(p.text) ? p.text : "")).join(" ").trim();
   const userText = lastUser.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
@@ -77,8 +79,12 @@ export async function POST(req: Request) {
   const playbook = steerReadonly ? null : playbookHint(typed);
   // A pure lookup never edits the squad or asks a question: take those tools away rather than hoping the model holds back.
   const readOnly = !steerReadonly && isReadOnlyAsk(typed);
+  // Which provider answered: FreeRouter normally, a direct one when it is down.
+  let served = "none";
   const agent = new ToolLoopAgent({
-    model: await getChatModel(),
+    model: await getChatModel((id) => {
+      served = id;
+    }),
     instructions: INSTRUCTIONS,
     // Context optimisation inside the tool loop: old, bulky tool results shrink; the newest stay whole.
     prepareStep: ({ messages, stepNumber }) => {
@@ -120,7 +126,7 @@ export async function POST(req: Request) {
     onStepFinish: (step) => {
       // Token spend per step, including how much of the prompt the provider served from its cache.
       const u = step.usage as { inputTokens?: number; outputTokens?: number; inputTokenDetails?: { cacheReadTokens?: number } } | undefined;
-      console.info("chat step", { model: FREEROUTER_MODEL, in: u?.inputTokens, out: u?.outputTokens, cached: u?.inputTokenDetails?.cacheReadTokens });
+      console.info("chat step", { model: served, in: u?.inputTokens, out: u?.outputTokens, cached: u?.inputTokenDetails?.cacheReadTokens });
     },
     temperature: 0.3,
     maxOutputTokens: 4000,
@@ -132,7 +138,7 @@ export async function POST(req: Request) {
     abortSignal: req.signal,
     timeout: { totalMs: 290_000 },
     onError: (e) => {
-      console.error("chat error", { model: FREEROUTER_MODEL, message: e instanceof Error ? e.message : String(e) });
+      console.error("chat error", { model: served, message: e instanceof Error ? e.message : String(e) });
       return friendlyError(e);
     },
   });

@@ -23,7 +23,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-2 px-4 sm:gap-4 lg:px-6">
-        <Link href="/" className="flex shrink-0 items-center gap-2" aria-label="DLS Builder home">
+        <Link href="/" className="flex min-h-11 min-w-11 shrink-0 items-center gap-2" aria-label="DLS Builder home">
           <svg viewBox="0 0 64 64" className="size-8" aria-hidden>
             <rect width="64" height="64" rx="14" fill="var(--accent)" />
             <g fill="none" stroke="var(--accent-ink)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">

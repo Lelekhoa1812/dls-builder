@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useMe } from "@/components/account/use-me";
+import { errorText, fetchJson } from "@/lib/fetch-json";
 import type { PlayerRow } from "@/lib/dls/types";
 import type { PlayerChange } from "@/lib/server/versions";
 import { cn } from "@/lib/utils";
@@ -8,29 +10,34 @@ import { useFavourites } from "@/components/favourites/use-favourites";
 import { PlayerCard } from "@/components/players/player-card";
 
 export function FavouritesView() {
-  const { ids, clear } = useFavourites();
+  const { ids, clear, restore } = useFavourites();
+  const me = useMe();
+  const [cleared, setCleared] = useState<number[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [players, setPlayers] = useState<PlayerRow[] | null>(null);
   const key = ids.join(",");
   useEffect(() => {
     if (!key) return;
     const ctrl = new AbortController();
-    fetch(`/api/players/batch?ids=${key}`, { signal: ctrl.signal })
-      .then((r) => r.json())
-      .then((d: { items: PlayerRow[] }) => {
+    fetchJson<{ items: PlayerRow[] }>(`/api/players/batch?ids=${key}`, { signal: ctrl.signal })
+      .then((d) => {
+        setError(null);
         const order = key.split(",").map(Number);
         setPlayers([...d.items].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)));
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        if (!ctrl.signal.aborted) setError(errorText(e));
+      });
     return () => ctrl.abort();
-  }, [key]);
+  }, [key, attempt]);
 
   const [changes, setChanges] = useState<PlayerChange[]>([]);
   useEffect(() => {
     if (!key) return;
     const ctrl = new AbortController();
-    fetch(`/api/players/changes?ids=${key}`, { signal: ctrl.signal })
-      .then((r) => r.json())
-      .then((d: { items: PlayerChange[] }) => setChanges(d.items))
+    fetchJson<{ items: PlayerChange[] }>(`/api/players/changes?ids=${key}`, { signal: ctrl.signal })
+      .then((d) => setChanges(d.items))
       .catch(() => {});
     return () => ctrl.abort();
   }, [key]);
@@ -40,8 +47,9 @@ export function FavouritesView() {
     return (
       <div className="rounded-xl border border-dashed border-line-strong bg-panel px-6 py-14 text-center">
         <p className="font-display text-2xl font-bold uppercase">No favourites yet</p>
-        <p className="mx-auto mt-2 max-w-md text-ink-2">Tap the heart on any player card or player page. Favourites stay on this device.</p>
-        <Link href="/players" className="mt-4 inline-flex h-10 items-center rounded-lg bg-accent px-4 font-semibold text-accent-ink">Browse players</Link>
+        <p className="mx-auto mt-2 max-w-md text-ink-2">Tap the heart on any player card or player page. {me ? "They follow your account to every device." : "They stay on this device unless you sign in."}</p>
+        {cleared && <button type="button" onClick={() => { restore(cleared); setCleared(null); }} className="mt-4 mr-2 inline-flex h-11 items-center rounded-lg border border-line-strong px-4 font-semibold hover:bg-hover">Undo clear</button>}
+        <Link href="/players" className="mt-4 inline-flex h-11 items-center rounded-lg bg-accent px-4 font-semibold text-accent-ink">Browse players</Link>
       </div>
     );
   }
@@ -49,9 +57,9 @@ export function FavouritesView() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-ink-2">{ids.length} {ids.length === 1 ? "player" : "players"}</p>
-        <Link href={`/compare?ids=${ids.slice(0, 4).join(",")}`} className="ml-auto flex h-9 items-center rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover">Compare first {Math.min(4, ids.length)}</Link>
-        <button onClick={clear} className="h-9 rounded-lg px-3 text-sm font-semibold text-ink-3 hover:text-danger">Clear all</button>
+        <p className="text-ink-2">{ids.length} {ids.length === 1 ? "player" : "players"} · {me ? "synced with your account" : "saved on this device"}</p>
+        <Link href={`/compare?ids=${ids.slice(0, 4).join(",")}`} className="ml-auto flex h-11 items-center rounded-lg border border-line-strong px-3 text-sm font-semibold hover:bg-hover">Compare first {Math.min(4, ids.length)}</Link>
+        <button onClick={() => { setCleared(ids); clear(); }} className="h-11 rounded-lg px-3 text-sm font-semibold text-ink-3 hover:text-danger">Clear all</button>
       </div>
       {changes.length > 0 && (
         <section aria-labelledby="changes-h" className="rounded-xl border border-line bg-panel p-4">
@@ -68,7 +76,12 @@ export function FavouritesView() {
           </ul>
         </section>
       )}
-      {!shown ? (
+      {error && !shown ? (
+        <div role="alert" className="rounded-xl border border-dashed border-line-strong bg-panel px-6 py-10 text-center">
+          <p className="text-ink-2">{error}</p>
+          <button type="button" onClick={() => { setError(null); setAttempt((n) => n + 1); }} className="mt-4 h-11 rounded-lg border border-line-strong px-4 font-semibold hover:bg-hover">Try again</button>
+        </div>
+      ) : !shown ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
           {ids.slice(0, 10).map((id) => (
             <div key={id} className="skeleton h-64 rounded-xl" />

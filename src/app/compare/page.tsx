@@ -3,6 +3,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { getPlayersByIds } from "@/lib/server/players";
 import { OUTFIELD_STATS, STAT_LABELS, cardTypeLabel, ratingBand, statValue, type StatKey } from "@/lib/dls/stats";
+import { toIds } from "@/lib/ids";
+import { CompareTabs } from "@/components/compare/compare-tabs";
 import { age, cn, fmtOvr } from "@/lib/utils";
 import { Rating } from "@/components/ui/rating";
 import { Flag, PositionBadge } from "@/components/ui/badges";
@@ -10,13 +12,13 @@ import { PlayerPhoto } from "@/components/ui/player-photo";
 import { StatRadar } from "@/components/player/stat-radar";
 import { CompareControls, RemoveButton } from "@/components/compare/compare-controls";
 
-export const metadata: Metadata = { title: "Compare players", description: "Put up to four Dream League Soccer cards side by side: every stat, the radar overlay and the physical profile." };
+export const metadata: Metadata = { alternates: { canonical: "/compare" }, title: "Compare players", description: "Put up to four Dream League Soccer cards side by side: every stat, the radar overlay and the physical profile." };
 
 const COLORS = ["var(--accent)", "#38d9ea", "#ff8a7a", "#c792ff"];
 
 export default async function ComparePage({ searchParams }: PageProps<"/compare">) {
   const sp = await searchParams;
-  const ids = (typeof sp.ids === "string" ? sp.ids : "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 4);
+  const ids = toIds(typeof sp.ids === "string" ? sp.ids : "", 4);
   const rows = await getPlayersByIds(ids);
   const players = ids.map((id) => rows.find((r) => r.id === id)).filter((p) => !!p);
   const anyGk = players.some((p) => p.pos === "GK");
@@ -41,6 +43,7 @@ export default async function ComparePage({ searchParams }: PageProps<"/compare"
         <h1 className="font-display text-4xl font-bold uppercase tracking-wide">Compare players</h1>
         <p className="mt-1 text-ink-2">Up to four cards side by side. The best value in each row is highlighted.</p>
       </header>
+      <CompareTabs on="players" />
       <Suspense>
         <CompareControls ids={players.map((p) => p.id)} />
       </Suspense>

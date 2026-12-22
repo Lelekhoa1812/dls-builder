@@ -18,3 +18,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      # Unit tests only: tests/tools.test.ts reads the live database.
+      - run: pnpm test:unit

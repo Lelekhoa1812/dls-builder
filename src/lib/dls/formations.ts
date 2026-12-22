@@ -44,6 +44,8 @@ export const FORMATIONS: Record<string, Slot[]> = {
   "3-1-2-1-3": [GK, ...back3(), { role: "DM", x: 50, y: 42 }, { role: "CM", x: 36, y: 54 }, { role: "CM", x: 64, y: 54 }, { role: "AM", x: 50, y: 66 }, { role: "LW", x: 18, y: 83 }, { role: "CF", x: 50, y: 84 }, { role: "RW", x: 82, y: 83 }],
 };
 export const FORMATION_NAMES = Object.keys(FORMATIONS);
+/** For names from outside. `in` would also accept inherited keys such as "constructor". */
+export const isFormation = (name: string) => Object.hasOwn(FORMATIONS, name);
 
 /**
  * Formations renamed after squads were saved. `slotMap[oldIndex]` is the slot the player moves to
@@ -56,7 +58,7 @@ const RENAMED_FORMATIONS: Record<string, { to: string; slotMap: number[] }> = {
 
 /** Maps a stored formation name and its slot array onto a formation that still exists. */
 export function normalizeFormation<T>(formation: string, slots: T[]): { formation: string; slots: (T | null)[] } {
-  const renamed = RENAMED_FORMATIONS[formation];
+  const renamed = Object.hasOwn(RENAMED_FORMATIONS, formation) ? RENAMED_FORMATIONS[formation] : undefined;
   if (!renamed) return { formation, slots };
   const moved: (T | null)[] = Array(11).fill(null);
   slots.forEach((s, i) => {

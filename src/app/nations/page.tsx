@@ -8,6 +8,7 @@ import { Rating } from "@/components/ui/rating";
 
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/nations" },
   title: "Nations",
   description: "Every nation in the Dream League Soccer database, ranked by the average overall of its best 11 players.",
 };
@@ -62,7 +63,7 @@ export default async function NationsPage() {
                 <tr key={n.country} className="border-b border-line last:border-b-0 hover:bg-hover">
                   <td className="py-2 pl-3 pr-2 text-right tabular text-ink-3">{i + 1}</td>
                   <td className="py-2 pl-3 pr-2">
-                    <Link href={`/nations/${slugify(n.country)}`} className="flex items-center gap-3 outline-none hover:text-accent">
+                    <Link href={`/nations/${slugify(n.country)}`} className="flex items-center gap-3 hover:text-accent pointer-coarse:min-h-11">
                       <Flag code={n.flag_code} country={n.country} />
                       <span className="font-semibold">{n.country}</span>
                     </Link>

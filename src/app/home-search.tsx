@@ -23,7 +23,7 @@ export function HomeSearch() {
         aria-label="Search a player, club or nation"
         className="h-14 w-full rounded-xl border border-line-strong bg-panel pl-12 pr-28 text-lg outline-none placeholder:text-ink-3 focus:border-accent"
       />
-      <button className="absolute right-2 top-1/2 h-10 -translate-y-1/2 rounded-lg bg-accent px-4 font-semibold text-accent-ink">Search</button>
+      <button className="absolute right-1.5 top-1/2 h-11 -translate-y-1/2 rounded-lg bg-accent px-4 font-semibold text-accent-ink">Search</button>
     </form>
   );
 }

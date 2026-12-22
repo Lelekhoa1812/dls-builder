@@ -36,7 +36,7 @@ export function RemoveButton({ ids, id, name }: { ids: number[]; id: number; nam
     <button
       onClick={() => router.replace(next.length ? `${path}?ids=${next.join(",")}` : path, { scroll: false })}
       aria-label={`Remove ${name} from comparison`}
-      className="absolute right-2 top-2 grid size-7 place-items-center rounded-md bg-black/40 text-white hover:bg-black/60"
+      className="absolute right-0 top-1 z-10 grid size-11 place-items-center rounded-lg text-ink-2 hover:bg-hover hover:text-ink"
     >
       <X className="size-4" />
     </button>

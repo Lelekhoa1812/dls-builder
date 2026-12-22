@@ -84,6 +84,7 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
   const [input, setInput] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const [undoLabel, setUndoLabel] = useState<string | null>(null);
+  useEffect(() => controller.onHistory?.(() => setUndoLabel(controller.undoLabel())), [controller]);
   const [flash, setFlash] = useState<string | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const running = useRef(0);

@@ -6,7 +6,7 @@ export function Pagination({ page, pages, href }: { page: number; pages: number;
   if (pages <= 1) return null;
   const nums = new Set([1, pages, page - 1, page, page + 1, page - 2, page + 2].filter((n) => n >= 1 && n <= pages));
   const list = [...nums].sort((a, b) => a - b);
-  const cls = "grid h-9 min-w-9 place-items-center rounded-lg border px-2 text-sm font-semibold tabular transition-colors";
+  const cls = "grid h-9 min-w-9 pointer-coarse:h-11 pointer-coarse:min-w-11 place-items-center rounded-lg border px-2 text-sm font-semibold tabular transition-colors";
   return (
     <nav className="flex flex-wrap items-center justify-center gap-1.5" aria-label="Pagination">
       {page > 1 ? (

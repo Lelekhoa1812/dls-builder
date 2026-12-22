@@ -19,6 +19,8 @@ export function PlayerPhoto({ id, name, className, priority }: { id: number; nam
     <img
       src={photoUrl(id)}
       alt={name}
+      width={96}
+      height={96}
       loading={priority ? "eager" : "lazy"}
       decoding="async"
       onError={() => setFailed(true)}

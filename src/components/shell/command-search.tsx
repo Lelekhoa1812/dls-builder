@@ -6,22 +6,32 @@ import type { PlayerRow } from "@/lib/dls/types";
 import { Rating } from "@/components/ui/rating";
 import { PositionBadge, Flag } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
+import { useRecents } from "@/components/players/recents";
+import { errorText, fetchJson } from "@/lib/fetch-json";
 import { cn } from "@/lib/utils";
 
 export function usePlayerSearch(query: string, pos?: string) {
   const [results, setResults] = useState<PlayerRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const q = query.trim();
     if (q.length < 2) return;
     const ctrl = new AbortController();
     const t = setTimeout(() => {
       setLoading(true);
-      fetch(`/api/search?q=${encodeURIComponent(q)}${pos ? `&pos=${pos}` : ""}`, { signal: ctrl.signal })
-        .then((r) => (r.ok ? r.json() : { items: [] }))
-        .then((d) => setResults(d.items ?? []))
-        .catch(() => {})
-        .finally(() => setLoading(false));
+      fetchJson<{ items: PlayerRow[] }>(`/api/search?q=${encodeURIComponent(q)}${pos ? `&pos=${pos}` : ""}`, { signal: ctrl.signal })
+        .then((d) => {
+          setResults(d.items);
+          setError(null);
+        })
+        .catch((e: unknown) => {
+          if (!ctrl.signal.aborted) setError(errorText(e));
+        })
+        .finally(() => {
+          // A newer search may already be running: only the latest one may say it has finished.
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
     }, 140);
     return () => {
       clearTimeout(t);
@@ -29,7 +39,7 @@ export function usePlayerSearch(query: string, pos?: string) {
     };
   }, [query, pos]);
   const active = query.trim().length >= 2;
-  return { results: active ? results : [], loading: active && loading };
+  return { results: active ? results : [], loading: active && loading, error: active ? error : null };
 }
 
 export function CommandSearch() {
@@ -38,7 +48,7 @@ export function CommandSearch() {
   const [active, setActive] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const router = useRouter();
-  const { results, loading } = usePlayerSearch(q);
+  const { results, loading, error } = usePlayerSearch(q);
 
   const show = useCallback(() => {
     setOpen(true);
@@ -66,7 +76,8 @@ export function CommandSearch() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open, show, hide]);
 
-  const go = (p: PlayerRow) => {
+  const recents = useRecents();
+  const go = (p: { id: number }) => {
     hide();
     router.push(`/players/${p.id}`);
   };
@@ -88,7 +99,7 @@ export function CommandSearch() {
         onClick={(e) => e.target === dialog.current && hide()}
         className="m-0 mx-auto mt-[12vh] w-[min(640px,calc(100vw-32px))] max-w-none rounded-2xl border border-line-strong bg-panel p-0 text-ink shadow-card backdrop:bg-black/60"
       >
-        <div className="flex items-center gap-3 border-b border-line px-4">
+        <div className="flex items-center gap-3 border-b border-line px-4 focus-within:border-accent">
           <Search className="size-5 text-ink-3" />
           <input
             autoFocus
@@ -108,13 +119,28 @@ export function CommandSearch() {
             }}
             placeholder="Player, club or nation…"
             aria-label="Search players"
-            className="h-14 flex-1 bg-transparent text-base outline-none placeholder:text-ink-3"
+            className="h-14 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-ink-3 focus-visible:caret-accent"
           />
           {loading && <span className="size-4 animate-spin rounded-full border-2 border-line-strong border-t-accent" />}
         </div>
         <ul role="listbox" className="max-h-[50vh] overflow-y-auto p-2">
           {q.trim().length < 2 ? (
-            <li className="px-3 py-6 text-center text-sm text-ink-3">Type at least two letters. Accents are optional: “odegaard” finds Ødegaard.</li>
+            <>
+              {recents.length > 0 && <li role="presentation" className="px-2 pb-1 pt-2 text-sm font-semibold text-ink-2">Recently viewed</li>}
+              {recents.map((p) => (
+                <li key={p.id} role="option" aria-selected={false}>
+                  <button type="button" onClick={() => go(p)} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-hover">
+                    <PlayerPhoto id={p.id} name="" className="size-9 rounded-md bg-raised" />
+                    <span className="min-w-0 flex-1 truncate font-semibold">{p.name}</span>
+                    <PositionBadge pos={p.pos} />
+                    <Rating value={p.ovr} size="sm" />
+                  </button>
+                </li>
+              ))}
+              <li role="presentation" className="px-3 py-5 text-center text-sm text-ink-3">Type at least two letters. Accents are optional: “odegaard” finds Ødegaard.</li>
+            </>
+          ) : error ? (
+            <li role="alert" className="px-3 py-6 text-center text-sm text-danger">{error}</li>
           ) : results.length === 0 && !loading ? (
             <li className="px-3 py-6 text-center text-sm text-ink-3">No players match “{q}”.</li>
           ) : (

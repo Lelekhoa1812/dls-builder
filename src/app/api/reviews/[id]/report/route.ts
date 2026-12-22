@@ -1,15 +1,17 @@
+import { toId } from "@/lib/ids";
 import { query } from "@/lib/server/db";
 import { currentUser } from "@/lib/server/auth";
-import { clientFingerprint, limit } from "@/lib/server/ratelimit";
+import { problem, route, tooMany } from "@/lib/server/http";
+import { clientFingerprint } from "@/lib/server/ratelimit";
 import { REPORT_HIDE_THRESHOLD } from "@/lib/server/moderation";
 
-export async function POST(req: Request, ctx: RouteContext<"/api/reviews/[id]/report">) {
-  const id = Number((await ctx.params).id);
-  if (!Number.isInteger(id) || id <= 0) return Response.json({ error: "Invalid review" }, { status: 400 });
-  const fp = await clientFingerprint(req);
-  if (!(await limit("report", fp.ip, 10)).success) return Response.json({ error: "Too many reports. Try again in a minute." }, { status: 429 });
+export const POST = route(async (req: Request, ctx: RouteContext<"/api/reviews/[id]/report">) => {
+  const id = toId((await ctx.params).id);
+  if (!id) return problem(400, "Invalid review");
+  const slow = await tooMany(req, "report", 10, "Too many reports. Try again in a minute.");
+  if (slow) return slow;
   const user = await currentUser();
-  const reporter = user ? `u:${user.id}` : `g:${fp.hash}`;
+  const reporter = user ? `u:${user.id}` : `g:${(await clientFingerprint(req)).network}`;
   const ins = await query(
     `insert into review_reports (review_id, reporter) select $1, $2 where exists (select 1 from player_reviews where id = $1)
      on conflict do nothing returning 1`,
@@ -23,4 +25,4 @@ export async function POST(req: Request, ctx: RouteContext<"/api/reviews/[id]/re
     );
   }
   return Response.json({ ok: true });
-}
+});

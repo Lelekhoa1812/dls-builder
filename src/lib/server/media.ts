@@ -13,7 +13,7 @@ export async function proxyImage(sources: (string | null)[], fallbackStatus = 40
   for (const src of sources) {
     if (!src) continue;
     try {
-      const res = await fetch(src, { headers: { "User-Agent": "dls-builder/1.0" }, next: { revalidate: 2592000 } });
+      const res = await fetch(src, { headers: { "User-Agent": "dls-builder/1.0" }, next: { revalidate: 2592000 }, signal: AbortSignal.timeout(8000) });
       const type = res.headers.get("content-type") ?? "";
       if (res.ok && type.startsWith("image/")) {
         return new Response(res.body, { headers: { "Content-Type": type, "Cache-Control": IMMUTABLE, "X-Image-Source": new URL(src).hostname } });

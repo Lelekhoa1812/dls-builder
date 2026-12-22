@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { getPlayer } from "@/lib/server/players";
 import { DEV_COEFFICIENTS, STAT_LABELS, POSITION_NAMES } from "@/lib/dls/stats";
+import { toId } from "@/lib/ids";
 import { fmtOvr } from "@/lib/utils";
 import { UpgradeLab } from "@/components/player/upgrade-lab";
 import { UpgradePicker } from "./picker";
@@ -11,14 +12,15 @@ import { Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
 
 export const metadata: Metadata = {
+  alternates: { canonical: "/upgrade" },
   title: "Upgrade",
   description: "Simulate Dream League Soccer player development: spend 100 development points, see each stat's cost and the overall you end up with.",
 };
 
 export default async function UpgradePage({ searchParams }: PageProps<"/upgrade">) {
   const sp = await searchParams;
-  const id = Number(sp.p);
-  const p = Number.isInteger(id) && id > 0 ? await getPlayer(id) : null;
+  const id = toId(sp.p);
+  const p = id ? await getPlayer(id) : null;
   return (
     <div className="mx-auto max-w-[1100px] px-4 py-6 lg:px-6">
       <header className="mb-5">

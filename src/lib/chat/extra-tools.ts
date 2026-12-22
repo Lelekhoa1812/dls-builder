@@ -2,7 +2,7 @@ import "server-only";
 import { tool } from "ai";
 import type { z } from "zod";
 import { aggregatePlayers, getSimilar, getVersionHistory, getPlayersByIds, quickSearch, topPerPosition } from "@/lib/server/players";
-import { FORMATIONS, slotFit } from "@/lib/dls/formations";
+import { FORMATIONS, slotFit, isFormation } from "@/lib/dls/formations";
 import { POSITIONS } from "@/lib/dls/stats";
 import { getChangesForPlayers, getVersionDetail, listVersions } from "@/lib/server/versions";
 import type { PlayerRow } from "@/lib/dls/types";
@@ -134,7 +134,7 @@ export function createExtraTools(ctx: Ctx, h: Helpers) {
           const best = top.filter((p) => p.pos === pos).sort((a, b) => Number(b.ovr_exact ?? b.final_ovr) - Number(a.ovr_exact ?? a.final_ovr)).slice(0, per).map((p) => h.compactPlayer(p));
           return { pos, natural: prim.get(pos) ?? 0, secondary: sec.get(pos) ?? 0, adaptable: adapted, best };
         });
-        const name = formation && formation in FORMATIONS ? formation : ctx.squad?.formation ?? "4-3-3";
+        const name = formation && isFormation(formation) ? formation : ctx.squad?.formation ?? "4-3-3";
         const roles = (FORMATIONS[name] ?? []).map((r, i) => {
           const c = positions.find((x) => x.pos === r.role)!;
           const can = c.natural > 0 ? "natural" : c.secondary > 0 ? "secondary" : c.adaptable > 0 ? "adapted only" : "nobody";

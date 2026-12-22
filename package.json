@@ -12,7 +12,8 @@
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "tsx scripts/seed.ts",
     "media:mirror": "tsx scripts/mirror-media.ts",
-    "test": "node --require ./tests/setup.cjs --import tsx --test tests/*.test.ts"
+    "test": "node --require ./tests/setup.cjs --import tsx --test tests/*.test.ts",
+    "test:unit": "node --require ./tests/setup.cjs --import tsx --test $(ls tests/*.test.ts | grep -v tools.test.ts)"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.107",

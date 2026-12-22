@@ -30,6 +30,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!v) return { title: "Version not found" };
   return {
     title: `${v.label} changes`,
+    alternates: { canonical: `/versions/${key}` },
     description: `Biggest overall upgrades and downgrades, and new cards, for ${gameName(v.game)} roster version ${v.label}.`,
   };
 }

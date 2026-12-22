@@ -54,7 +54,17 @@ export async function cached<T>(key: string, ttlSeconds: number, loader: () => P
   const k = `dls:${DATA_VERSION}:${key}`;
   const local = l1Get<T>(k);
   if (local !== undefined) return local;
+  // Concurrent misses for one key share a single load instead of all hitting the database.
+  const running = inflight.get(k) as Promise<T> | undefined;
+  if (running) return running;
+  const p = load(k, ttlSeconds, loader, tier).finally(() => inflight.delete(k));
+  inflight.set(k, p);
+  return p;
+}
 
+const inflight = new Map<string, Promise<unknown>>();
+
+async function load<T>(k: string, ttlSeconds: number, loader: () => Promise<T>, tier: CacheTier): Promise<T> {
   const r = tier === "shared" ? getRedis() : null;
   if (r) {
     try {

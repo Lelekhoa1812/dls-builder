@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { FORMATIONS, FORMATION_NAMES, slotFit } from "@/lib/dls/formations";
+import { FORMATIONS, FORMATION_NAMES, slotFit, isFormation } from "@/lib/dls/formations";
 import { assessFormation } from "./formation-info";
 import { BENCH_SIZE, emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import type { PlayerRow } from "@/lib/dls/types";
@@ -21,6 +21,8 @@ export type BuilderController = {
   undo(): string | null;
   undoLabel(): string | null;
   undoDepth(): number;
+  /** Calls back after any change, by hand or by the assistant, so an Undo button never shows a stale label. Returns the unsubscribe. */
+  onHistory?(cb: () => void): () => void;
 };
 
 export const CLIENT_TOOL_NAMES = ["apply_lineup", "set_formation", "remove_players", "clear_squad", "autofill_squad", "show_in_picker", "rename_squad", "undo_change", "swap_slot", "update_mission", "build_squad"] as const;
@@ -61,6 +63,8 @@ export async function mirrorSearchToPicker(input: PickerFilters, c: BuilderContr
   } catch {
     p = await pickerParams({ ...input, team: undefined, country: undefined, card: undefined });
   }
+  // The picker holds one position and only known names. Showing part of the search would look like all of it, so leave it alone.
+  if ((slot === undefined && (input.pos?.length ?? 0) > 1) || p.unresolved.length) return;
   c.showInPicker({ fp: p.fp, q: input.q, pos: slot === undefined ? p.pos : undefined, slot, keepTarget: true });
 }
 
@@ -101,11 +105,14 @@ export function summarise(s: SquadState) {
   };
 }
 
+/** Longest a builder tool may wait for the server. Without it, a stuck request would leave the assistant "working" for good. */
+const TOOL_MS = 30_000;
+
 async function fetchPlayers(ids: number[]): Promise<Map<number, PlayerRow>> {
   const out = new Map<number, PlayerRow>();
   const unique = [...new Set(ids)];
   for (let i = 0; i < unique.length; i += 40) {
-    const r = await fetch(`/api/players/batch?ids=${unique.slice(i, i + 40).join(",")}`);
+    const r = await fetch(`/api/players/batch?ids=${unique.slice(i, i + 40).join(",")}`, { signal: AbortSignal.timeout(TOOL_MS) });
     if (!r.ok) throw new Error("Could not load those players");
     const d = (await r.json()) as { items: PlayerRow[] };
     for (const p of d.items) out.set(p.id, p);
@@ -116,7 +123,7 @@ async function fetchPlayers(ids: number[]): Promise<Map<number, PlayerRow>> {
 type Resolved = { team: { value: string | null }[]; country: { value: string | null }[]; card: { value: string | null }[] };
 async function resolveStored(input: { team?: string[]; country?: string[]; card?: string[] }): Promise<Resolved> {
   if (!input.team?.length && !input.country?.length && !input.card?.length) return { team: [], country: [], card: [] };
-  const r = await fetch("/api/chat/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  const r = await fetch("/api/chat/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal: AbortSignal.timeout(TOOL_MS) });
   if (!r.ok) throw new Error("Could not resolve those names");
   return r.json();
 }
@@ -143,7 +150,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
       const input = clientToolInputs.applyLineup.parse(rawInput);
       if (!input.formation && !input.name && !input.slots?.length && !input.bench?.length) return { ok: false, error: "Nothing to apply. Pass the apply object from optimize_xi, build_squad or plan_lineup (formation, slots, bench)." };
       let s = c.getSquad();
-      if (input.formation && !(input.formation in FORMATIONS)) return { ok: false, error: `Unknown formation "${input.formation}"`, available: FORMATION_NAMES };
+      if (input.formation && !isFormation(input.formation)) return { ok: false, error: `Unknown formation "${input.formation}"`, available: FORMATION_NAMES };
       if (input.replace) s = { ...emptySquad(input.formation ?? s.formation), name: s.name };
       else if (input.formation) s = { ...s, formation: input.formation };
       if (input.name) s = { ...s, name: input.name };
@@ -190,7 +197,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
         formation = ranked[0].formation;
         auto = ranked.slice(0, 3).map((r) => ({ formation: r.formation, counts: r.counts }));
       }
-      if (!(formation in FORMATIONS)) return { ok: false, error: `Unknown formation "${formation}"`, available: FORMATION_NAMES };
+      if (!isFormation(formation)) return { ok: false, error: `Unknown formation "${formation}"`, available: FORMATION_NAMES };
       let s: SquadState = { ...cur, formation };
       if (keepPlayers !== false && have.length) {
         const a = assessFormation(formation, have);
@@ -268,7 +275,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
       const input = clientToolInputs.autofillSquad.parse(rawInput);
       const cur = c.getSquad();
       const formation = input.formation ?? cur.formation;
-      if (!(formation in FORMATIONS)) return { ok: false, error: `Unknown formation "${formation}"`, available: FORMATION_NAMES };
+      if (!isFormation(formation)) return { ok: false, error: `Unknown formation "${formation}"`, available: FORMATION_NAMES };
       const res = await resolveStored({ team: input.team ? [input.team] : [], country: input.country ? [input.country] : [] });
       const team = res.team[0]?.value;
       const country = res.country[0]?.value;
@@ -278,7 +285,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
       if (country) p.set("country", country);
       if (input.maxOvr) p.set("maxOvr", String(input.maxOvr));
       if (input.includeSpecial) p.set("special", "1");
-      const r = await fetch(`/api/squads/autofill?${p}`);
+      const r = await fetch(`/api/squads/autofill?${p}`, { signal: AbortSignal.timeout(TOOL_MS) });
       const d = await r.json();
       if (!r.ok) return { ok: false, error: d.error ?? "Autofill failed" };
       const s: SquadState = { ...cur, formation, slots: d.slots, bench: (d.bench as PlayerRow[]).slice(0, BENCH_SIZE) };
@@ -299,7 +306,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
     case "build_squad": {
       const input = clientToolInputs.buildSquad.parse(rawInput);
       const cur = c.getSquad();
-      const r = await fetch("/api/chat/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input, squad: snapshotSquad(cur) }) });
+      const r = await fetch("/api/chat/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input, squad: snapshotSquad(cur) }), signal: AbortSignal.timeout(TOOL_MS) });
       const plan = await r.json();
       if (!r.ok) return { ok: false, error: plan.error ?? "Planning failed" };
       if (plan.problem) return { ok: false, error: plan.problem, didYouMean: plan.didYouMean };

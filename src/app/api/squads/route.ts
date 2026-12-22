@@ -1,19 +1,8 @@
-import { z } from "zod";
 import { query } from "@/lib/server/db";
-import { clientFingerprint, limit } from "@/lib/server/ratelimit";
 import { currentUser } from "@/lib/server/auth";
-import { FORMATIONS } from "@/lib/dls/formations";
-
-const squadSchema = z.object({
-  name: z.string().trim().min(1).max(48),
-  formation: z.string().refine((f) => f in FORMATIONS, "Unknown formation"),
-  slots: z.array(z.number().int().positive().nullable()).length(11),
-  bench: z.array(z.number().int().positive()).max(12).default([]),
-  avgOvr: z.number().min(0).max(100).nullable().optional(),
-  isPublic: z.boolean().optional(),
-  /** The saved squad this save came from. The owner's record is overwritten; anyone else gets a new copy. */
-  replaceId: z.string().regex(/^[a-z0-9]{6,12}$/).optional(),
-});
+import { problem, readJson, route, tooMany } from "@/lib/server/http";
+import { nameProblem } from "@/lib/server/moderation";
+import { checkSquad, squadSchema } from "@/lib/server/squad-write";
 
 const shortId = () => {
   const a = "23456789abcdefghjkmnpqrstuvwxyz";
@@ -21,35 +10,40 @@ const shortId = () => {
   return Array.from(bytes, (b) => a[b % a.length]).join("");
 };
 
-export async function POST(req: Request) {
-  const fp = await clientFingerprint(req);
-  const rl = await limit("squad", fp.ip, 20);
-  if (!rl.success) return Response.json({ error: "Too many saves. Try again in a minute." }, { status: 429 });
-  const parsed = squadSchema.safeParse(await req.json().catch(() => ({})));
-  if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? "Invalid squad" }, { status: 422 });
+export const POST = route(async (req: Request) => {
+  const slow = await tooMany(req, "squad", 20, "Too many saves. Try again in a minute.");
+  if (slow) return slow;
+  const parsed = squadSchema.safeParse(await readJson(req));
+  if (!parsed.success) return problem(422, parsed.error.issues[0]?.message ?? "Invalid squad");
   const s = parsed.data;
-  const id = shortId();
   const user = await currentUser();
   // Only signed-in users can publish to the community page; guest saves are link-only.
-  const publish = !!user && s.isPublic === true && s.slots.filter(Boolean).length >= 11;
-  if (s.isPublic && !user) return Response.json({ error: "Sign in to publish a squad to the community" }, { status: 401 });
-  if (s.isPublic && !publish) return Response.json({ error: "Fill all 11 slots before publishing" }, { status: 422 });
+  if (s.isPublic && !user) return problem(401, "Sign in to publish a squad to the community");
+  const checked = await checkSquad(s);
+  if ("error" in checked) return problem(422, checked.error);
+
+  const mine = user && s.replaceId ? (await query<{ is_public: boolean }>(`select is_public from squads where id = $1 and user_id = $2`, [s.replaceId, user.id]))[0] : undefined;
+  // A plain save never unpublishes, so a squad that is already public has to keep meeting the rules for public squads.
+  const isPublic = !!user && (s.isPublic === true || !!mine?.is_public);
+  if (isPublic && checked.filled < 11) return problem(422, mine?.is_public ? "This squad is published, so it needs all 11 starters. Fill the gaps, or unpublish it from your account." : "Fill all 11 slots before publishing");
+  const badName = isPublic ? nameProblem(s.name) : null;
+  if (badName) return problem(422, badName);
+
   const payload = JSON.stringify({ slots: s.slots, bench: s.bench });
-  if (user && s.replaceId) {
-    // Owner only. A plain save never unpublishes: publishing can turn on here, but not off.
+  if (user && mine) {
     const updated = await query<{ id: string }>(
-      `update squads set name = $3, formation = $4, payload = $5, avg_ovr = $6, updated_at = now(),
-         is_public = is_public or $7,
+      `update squads set name = $3, formation = $4, payload = $5, avg_ovr = $6, updated_at = now(), is_public = $7,
          published_at = case when $7 and published_at is null then now() else published_at end
        where id = $1 and user_id = $2 returning id`,
-      [s.replaceId, user.id, s.name, s.formation, payload, s.avgOvr ?? null, publish],
+      [s.replaceId, user.id, s.name, s.formation, payload, checked.avgOvr, isPublic],
     );
     if (updated[0]) return Response.json({ id: updated[0].id, updated: true });
   }
+  const id = shortId();
   await query(
     `insert into squads (id, name, formation, payload, avg_ovr, user_id, is_public, published_at)
      values ($1, $2, $3, $4, $5, $6, $7, case when $7 then now() end)`,
-    [id, s.name, s.formation, payload, s.avgOvr ?? null, user?.id ?? null, publish],
+    [id, s.name, s.formation, payload, checked.avgOvr, user?.id ?? null, isPublic],
   );
   return Response.json({ id, updated: false }, { status: 201 });
-}
+});

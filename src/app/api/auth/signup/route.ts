@@ -1,18 +1,23 @@
 import { query } from "@/lib/server/db";
-import { credentialsSchema, hashPassword, startSession } from "@/lib/server/auth";
-import { clientFingerprint, limit } from "@/lib/server/ratelimit";
+import { hashPassword, isAdmin, nameTaken, signupSchema, startSession } from "@/lib/server/auth";
+import { problem, readJson, route, tooMany } from "@/lib/server/http";
+import { nameProblem } from "@/lib/server/moderation";
 
-export async function POST(req: Request) {
-  const fp = await clientFingerprint(req);
-  if (!(await limit("signup", fp.ip, 5)).success) return Response.json({ error: "Too many attempts. Try again in a minute." }, { status: 429 });
-  const parsed = credentialsSchema.safeParse(await req.json().catch(() => ({})));
-  if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? "Invalid details" }, { status: 422 });
+export const POST = route(async (req: Request) => {
+  const slow = await tooMany(req, "signup", 5, "Too many attempts. Try again in a minute.");
+  if (slow) return slow;
+  const parsed = signupSchema.safeParse(await readJson(req));
+  if (!parsed.success) return problem(422, parsed.error.issues[0]?.message ?? "Invalid details");
   const { username, password } = parsed.data;
+  const bad = nameProblem(username);
+  if (bad) return problem(422, bad);
+  // A moderator's name can't be claimed by signing up with it, even before that account exists.
+  if (isAdmin(username) || (await nameTaken(username))) return problem(409, "That username is taken");
   const rows = await query<{ id: string }>(
     `insert into users (username, password_hash) values ($1, $2) on conflict (username_lc) do nothing returning id::int as id`,
     [username, await hashPassword(password)],
   );
-  if (!rows.length) return Response.json({ error: "That username is taken" }, { status: 409 });
+  if (!rows.length) return problem(409, "That username is taken");
   await startSession(Number(rows[0].id));
-  return Response.json({ ok: true, username }, { status: 201 });
-}
+  return Response.json({ ok: true }, { status: 201 });
+});

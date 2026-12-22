@@ -1,52 +1,65 @@
-import { query } from "@/lib/server/db";
-import { getPlayersByIds } from "@/lib/server/players";
-import { currentUser } from "@/lib/server/auth";
 import { z } from "zod";
+import { cleanText, SQUAD_ID } from "@/lib/ids";
+import { query } from "@/lib/server/db";
+import { currentUser } from "@/lib/server/auth";
+import { problem, readJson, route, tooMany, tooManyReads } from "@/lib/server/http";
+import { nameProblem } from "@/lib/server/moderation";
+import { getPlayersByIds } from "@/lib/server/players";
+import { getSavedSquad } from "@/lib/server/squads";
 
-export async function GET(_req: Request, ctx: RouteContext<"/api/squads/[id]">) {
+type Ctx = RouteContext<"/api/squads/[id]">;
+
+export const GET = route(async (req: Request, ctx: Ctx) => {
   const id = (await ctx.params).id;
-  if (!/^[a-z0-9]{6,12}$/.test(id)) return Response.json({ error: "Invalid squad id" }, { status: 400 });
-  const rows = await query<{ id: string; name: string; formation: string; payload: { slots: (number | null)[]; bench: number[] }; created_at: string }>(
-    `update squads set views = views + 1 where id = $1 returning id, name, formation, payload, created_at`,
-    [id],
-  );
-  const squad = rows[0];
-  if (!squad) return Response.json({ error: "Squad not found" }, { status: 404 });
-  const ids = [...squad.payload.slots.filter((x): x is number => !!x), ...squad.payload.bench];
-  const players = await getPlayersByIds(ids);
-  return Response.json({ squad, players });
-}
+  if (!SQUAD_ID.test(id)) return problem(400, "Invalid squad id");
+  const slow = await tooManyReads(req, "squad-read");
+  if (slow) return slow;
+  const squad = await getSavedSquad(id);
+  if (!squad) return problem(404, "Squad not found");
+  const players = await getPlayersByIds([...squad.payload.slots.filter((x): x is number => !!x), ...squad.payload.bench]);
+  return Response.json({ squad: { id: squad.id, name: squad.name, formation: squad.formation, payload: squad.payload, created_at: squad.created_at }, players }, { headers: { "Cache-Control": "no-store" } });
+});
 
-const patchSchema = z.object({ isPublic: z.boolean().optional(), name: z.string().trim().min(1).max(48).optional() });
+const patchSchema = z.object({ isPublic: z.boolean().optional(), name: z.string().transform(cleanText).pipe(z.string().trim().min(1).max(48)).optional() });
 
 /** Owner-only: rename or publish/unpublish. */
-export async function PATCH(req: Request, ctx: RouteContext<"/api/squads/[id]">) {
+export const PATCH = route(async (req: Request, ctx: Ctx) => {
   const id = (await ctx.params).id;
+  if (!SQUAD_ID.test(id)) return problem(400, "Invalid squad id");
+  const slow = await tooMany(req, "squad", 20);
+  if (slow) return slow;
   const user = await currentUser();
-  if (!user) return Response.json({ error: "Sign in first" }, { status: 401 });
-  const parsed = patchSchema.safeParse(await req.json().catch(() => ({})));
-  if (!parsed.success) return Response.json({ error: "Invalid change" }, { status: 422 });
+  if (!user) return problem(401, "Sign in first");
+  const parsed = patchSchema.safeParse(await readJson(req));
+  if (!parsed.success) return problem(422, "Invalid change");
   const { isPublic, name } = parsed.data;
-  const rows = await query<{ id: string; is_public: boolean }>(
-    `update squads set
-       name = coalesce($3, name),
-       updated_at = now(),
-       is_public = coalesce($4, is_public),
-       published_at = case when $4 is true and not is_public then now() when $4 is false then null else published_at end
-     where id = $1 and user_id = $2
-       and ($4 is not true or (select count(*) from jsonb_array_elements(payload->'slots') e where e <> 'null'::jsonb) >= 11)
-     returning id, is_public`,
-    [id, user.id, name ?? null, isPublic ?? null],
+  const cur = (
+    await query<{ name: string; is_public: boolean; filled: number }>(
+      `select name, is_public, (select count(*)::int from jsonb_array_elements(payload->'slots') e where e <> 'null'::jsonb) as filled
+       from squads where id = $1 and user_id = $2`,
+      [id, user.id],
+    )
+  )[0];
+  if (!cur) return problem(404, "Squad not found, or it isn't yours");
+  const next = isPublic ?? cur.is_public;
+  if (isPublic && cur.filled < 11) return problem(422, "Fill all 11 slots before publishing");
+  const badName = next ? nameProblem(name ?? cur.name) : null;
+  if (badName) return problem(422, badName);
+  await query(
+    `update squads set name = coalesce($3, name), updated_at = now(), is_public = $4,
+       published_at = case when $4 and not is_public then now() when not $4 then null else published_at end
+     where id = $1 and user_id = $2`,
+    [id, user.id, name ?? null, next],
   );
-  if (!rows.length) return Response.json({ error: "Squad not found, not yours, or not full (11 players needed to publish)" }, { status: 404 });
-  return Response.json({ ok: true, isPublic: rows[0].is_public });
-}
+  return Response.json({ ok: true, isPublic: next });
+});
 
-export async function DELETE(_req: Request, ctx: RouteContext<"/api/squads/[id]">) {
+export const DELETE = route(async (_req: Request, ctx: Ctx) => {
   const id = (await ctx.params).id;
+  if (!SQUAD_ID.test(id)) return problem(400, "Invalid squad id");
   const user = await currentUser();
-  if (!user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  if (!user) return problem(401, "Sign in first");
   const rows = await query(`delete from squads where id = $1 and (user_id = $2 or $3) returning id`, [id, user.id, user.isAdmin]);
-  if (!rows.length) return Response.json({ error: "Squad not found" }, { status: 404 });
+  if (!rows.length) return problem(404, "Squad not found");
   return Response.json({ ok: true });
-}
+});

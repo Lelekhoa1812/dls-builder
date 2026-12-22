@@ -4,6 +4,10 @@ import { notFound } from "next/navigation";
 import { ArrowLeftRight, ChevronRight, Shirt } from "lucide-react";
 import { getPlayer, getReviews, getSimilar, getVersionHistory } from "@/lib/server/players";
 import { CARD_TYPES, OUTFIELD_STATS, POSITION_NAMES, STAT_LABELS, cardTypeLabel, statValue, type StatKey } from "@/lib/dls/stats";
+import { toId } from "@/lib/ids";
+import { SITE_URL } from "@/lib/site";
+import { JsonLd } from "@/components/shell/json-ld";
+import { RecordRecent } from "@/components/players/recents";
 import { age, cn, crestUrl, fmtOvr } from "@/lib/utils";
 import { Rating, StatBar } from "@/components/ui/rating";
 import { CardTypeBadge, Flag, PositionBadge } from "@/components/ui/badges";
@@ -17,15 +21,15 @@ import { FavouriteButton } from "@/components/favourites/favourite-button";
 
 
 async function load(idParam: string) {
-  const id = Number(idParam);
-  if (!Number.isInteger(id) || id <= 0) return null;
-  return getPlayer(id);
+  const id = toId(idParam);
+  return id ? getPlayer(id) : null;
 }
 
 export async function generateMetadata({ params }: PageProps<"/players/[id]">): Promise<Metadata> {
   const p = await load((await params).id);
   if (!p) return { title: "Player not found" };
   return {
+    alternates: { canonical: `/players/${p.id}` },
     title: `${p.display_name} ${p.final_ovr} ${p.pos} (${p.year})`,
     description: `${p.display_name}: ${p.final_ovr} rated ${POSITION_NAMES[p.pos] ?? p.pos} for ${p.team_name}. Stats, upgrade simulator, version history and reviews.`,
   };
@@ -69,8 +73,10 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 py-6 lg:px-6">
+      <JsonLd data={{ "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Players", item: `${SITE_URL}/players` }, { "@type": "ListItem", position: 2, name: p.display_name, item: `${SITE_URL}/players/${p.id}` }] }} />
+      <RecordRecent player={{ id: p.id, name: p.display_name, pos: p.pos, ovr: p.final_ovr }} />
       <nav aria-label="Breadcrumb" className="mb-4 flex items-center gap-1 text-sm text-ink-3">
-        <Link href="/players" className="hover:text-ink">Players</Link>
+        <Link href="/players" className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center hover:text-ink">Players</Link>
         <ChevronRight className="size-3.5" />
         <span className="text-ink-2">{p.display_name}</span>
       </nav>
@@ -93,7 +99,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
               <Flag code={p.flag_code} country={p.country} className="h-4 w-6" />
               {crest && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={crest} alt={p.team_name ?? ""} className="size-8 object-contain" loading="lazy" />
+                <img src={crest} alt={p.team_name ?? ""} width={32} height={32} className="size-8 object-contain" loading="lazy" />
               )}
             </div>
             <div className="mt-auto max-w-[60%] pt-6">
@@ -113,15 +119,15 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
             ))}
           </dl>
           <div className="flex flex-wrap gap-2">
-            <Link href={`/squad-builder?add=${p.id}`} className="flex h-10 items-center gap-2 rounded-lg bg-accent px-4 font-semibold text-accent-ink">
+            <Link href={`/squad-builder?add=${p.id}`} className="flex h-11 items-center gap-2 rounded-lg bg-accent px-4 font-semibold text-accent-ink">
               <Shirt className="size-4" /> Add to squad
             </Link>
-            <Link href={`/compare?ids=${p.id}${similar[0] ? `,${similar[0].id}` : ""}`} className="flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 font-semibold hover:bg-hover">
+            <Link href={`/compare?ids=${p.id}${similar[0] ? `,${similar[0].id}` : ""}`} className="flex h-11 items-center gap-2 rounded-lg border border-line-strong px-4 font-semibold hover:bg-hover">
               <ArrowLeftRight className="size-4" /> Compare
             </Link>
             <FavouriteButton id={p.id} name={p.display_name} />
-            <a href="#upgrade" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Upgrade</a>
-            <a href="#reviews" className="flex h-10 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Reviews{reviews.count ? ` (${reviews.count})` : ""}</a>
+            <a href="#upgrade" className="flex h-11 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Upgrade</a>
+            <a href="#reviews" className="flex h-11 items-center rounded-lg border border-line px-4 font-semibold text-ink-2 hover:bg-hover hover:text-ink">Reviews{reviews.count ? ` (${reviews.count})` : ""}</a>
           </div>
         </div>
       </div>
@@ -143,7 +149,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
         </div>
       </Section>
 
-      <Section id="upgrade" title="Upgrade" aside={<Link href={`/upgrade?p=${p.id}`} className="text-sm text-ink-3 hover:text-ink">Open full screen</Link>}>
+      <Section id="upgrade" title="Upgrade" aside={<Link href={`/upgrade?p=${p.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">Open full screen</Link>}>
         <UpgradeLab key={p.id} pos={p.pos} stats={p.stats} cardType={p.card_type} initial={typeof sp.build === "string" ? sp.build : null} />
       </Section>
 
@@ -189,7 +195,7 @@ export default async function PlayerPage({ params, searchParams }: PageProps<"/p
       )}
 
       {similar.length > 0 && (
-        <Section title="Similar players" aside={<Link href={`/players?pos=${p.pos}&ovrMin=${p.final_ovr - 4}&ovrMax=${p.final_ovr + 2}`} className="text-sm text-ink-3 hover:text-ink">See more {p.pos}s</Link>}>
+        <Section title="Similar players" aside={<Link href={`/players?pos=${p.pos}&ovrMin=${p.final_ovr - 4}&ovrMax=${p.final_ovr + 2}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">See more {p.pos}s</Link>}>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {similar.map((s) => (
               <PlayerCard key={s.id} p={s} />

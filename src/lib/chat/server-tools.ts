@@ -1,7 +1,7 @@
 import "server-only";
 import { tool } from "ai";
 import type { z } from "zod";
-import { FORMATIONS, FORMATION_NAMES, slotFit, type Fit } from "@/lib/dls/formations";
+import { FORMATIONS, FORMATION_NAMES, slotFit, type Fit, isFormation } from "@/lib/dls/formations";
 import { parseFilters, type PlayerFilters } from "@/lib/dls/filters";
 import { emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import { CARD_TYPES, POSITIONS, cardTypeLabel } from "@/lib/dls/stats";
@@ -207,7 +207,7 @@ async function relaxHints(f: FilterInput, resolved: Resolved) {
 // ---- squad context -----------------------------------------------------------------------------------------------
 
 export async function hydrateSquad(snap: SquadSnapshot | null | undefined): Promise<SquadState | null> {
-  if (!snap || !(snap.formation in FORMATIONS)) return null;
+  if (!snap || !isFormation(snap.formation)) return null;
   const ids = [...snap.slots.filter((x): x is number => !!x), ...snap.bench];
   const rows = ids.length ? await getPlayersByIds([...new Set(ids)]) : [];
   const byId = new Map(rows.map((p) => [p.id, p]));
@@ -244,7 +244,7 @@ export function describeSquad(s: SquadState) {
 
 export async function planLineup(input: z.infer<typeof serverToolInputs.planLineup>, squadIn: SquadState | null) {
     const squad = squadIn ?? emptySquad();
-    const formation = input.formation && input.formation in FORMATIONS ? input.formation : squad.formation;
+    const formation = input.formation && isFormation(input.formation) ? input.formation : squad.formation;
     const { formation: _f, benchSize, maxFit, ...rest } = input;
     const passes = (["natural", "secondary", "adapted"] as const).slice(0, ["natural", "secondary", "adapted"].indexOf(maxFit ?? "adapted") + 1);
     void _f;
@@ -397,7 +397,7 @@ export async function optimizeXiPlan(input: OptimizeInput, ctx: ToolContext = { 
   const squadBound = !!keepSlots?.length || !!onlySlots?.length;
   const notes: string[] = [];
   if (squadBound && !squad) return { problem: "keepSlots / onlySlots need the user's current squad, which was not provided. Use slotRules with pin instead." };
-  let names = formations?.length ? formations.filter((x) => x in FORMATIONS) : ctx.namedFormations?.length ? ctx.namedFormations : FORMATION_NAMES;
+  let names = formations?.length ? formations.filter((x) => isFormation(x)) : ctx.namedFormations?.length ? ctx.namedFormations : FORMATION_NAMES;
   if (!formations?.length && ctx.namedFormations?.length) notes.push(`You named ${ctx.namedFormations.join(", ")}, so only that formation was solved.`);
   if (squadBound && squad) {
     if (formations?.length && !(formations.length === 1 && formations[0] === squad.formation)) notes.push(`keepSlots / onlySlots work on the current formation (${squad.formation}), so only that one was solved.`);

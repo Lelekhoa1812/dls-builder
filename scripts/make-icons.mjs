@@ -14,3 +14,7 @@ const dirs = pngs.map((p, i) => {
 });
 fs.writeFileSync("src/app/favicon.ico", Buffer.concat([head, ...dirs, ...pngs]));
 console.log("ok");
+// Home-screen icons. The maskable one has padding, because Android crops it to a circle or squircle.
+for (const s of [192, 512]) await sharp(svg, { density: 600 }).resize(s, s).png().toFile(`public/icon-${s}.png`);
+const inner = await sharp(svg, { density: 600 }).resize(400, 400).png().toBuffer();
+await sharp({ create: { width: 512, height: 512, channels: 4, background: "#c9f23e" } }).composite([{ input: inner }]).png().toFile("public/icon-maskable-512.png");
