@@ -135,7 +135,10 @@ export async function pageContext(state: CoachState): Promise<string> {
     `Plan shown: style "${plan.role.id}", coaches "${plan.path}", targets ${JSON.stringify(goal.targets)}; reaches ${plan.ovr} overall.`,
     `Plan steps: ${plan.steps.map((s) => `${STAT_LABELS[s.stat].long} ${s.from} to ${s.to} (${COACH_LABELS[s.coach].inGame})`).join("; ") || "none"}.`,
     `Coach mix: ${plan.coaches.map((c) => `${COACH_LABELS[c.coach].inGame} ${Math.round(c.share * 100)}%`).join(", ")}.`,
-    `Physical or Technical: ${versusLine(card.pos, card.stats, goal, state.now as Build | null) || "keepers use only Goalkeeping coaches."}`,
+    // Every style, so a question about another one is answered from its own numbers, not from the plan shown.
+    ...(card.pos === "GK"
+      ? ["Physical or Technical: keepers use only Goalkeeping coaches."]
+      : rolesFor(card.pos).map((r) => `Physical or Technical for style "${r.id}": ${versusLine(card.pos, card.stats, { ...goal, role: r.id }, state.now as Build | null)}`)),
     `Styles for this position: ${rolesFor(card.pos).map((r) => `${r.id} (${r.label}: ${r.blurb})`).join("; ")}.`,
   ].join("\n");
 }
@@ -150,7 +153,7 @@ How development works here:
 
 Rules:
 - Every number about a card or a plan comes from the page data below or a tool result, copied exactly. Never calculate, estimate or invent stats, costs or ratings.
-- "Physical or Technical?" is answered by the "Physical or Technical" line or physicalVsTechnical: give its recommendation and reason for the style the user wants. If they have not said a style, answer for the plan shown and name it.
+- "Physical or Technical?" is answered from the "Physical or Technical for style" line of the style the user means (the shown style if they named none): give its recommendation, its reason and both overalls. Never use another style's line or the shown plan's coach mix for it.
 - To plan, call plan_upgrade. It updates the page, so the user sees the plan: reply with the gist (coach type, the two or three stats that matter, planned overall, anything that does not fit), not the whole table.
 - If you do not know the card, call find_player. If several standard cards fit the name, ask which with ask_user.
 - If the wish is unclear (no role or goal to go on), ask at most three short questions with ask_user: position role, Physical or Technical preference, and whether the card is already part-upgraded. Skip what you already know. Never ask in plain text, and write no text alongside ask_user. Style options must be real styles from the list.
