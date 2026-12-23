@@ -172,37 +172,69 @@ export function planUpgrade(pos: string, stats: Stats, goal: Goal, now?: Build |
   if (spent > DEV_POINTS_TOTAL + 1) notes.push("These stats use more than 100 points. Check the numbers you entered; the card may also have been updated in a newer game version.");
 
   const allowed = path === "auto" ? keys : keys.filter((k) => COACH_STATS[path].includes(k));
-  const build: Build = { ...cur };
-  let budget = left;
-  const unmet: Plan["unmet"] = [];
-
+  const ovrOf = (b: Build) => cutOvr(exactOvr(pos, toRaw(stats, b)));
   // Explicit targets come first, the ones this role cares about most before the rest.
   const wanted = keys
     .filter((k) => goal.targets[k] != null)
     .sort((a, b) => (chosen.weights[b] ?? 0) - (chosen.weights[a] ?? 0));
+  const want = (k: StatKey) => r1(Math.min(STAT_CAP, goal.targets[k] as number));
+
+  // The plan is drawn from the base card, so following it step by step never moves the targets.
+  const ideal: Build = { ...base };
+  let budget = DEV_POINTS_TOTAL;
   for (const k of wanted) {
-    const want = r1(Math.min(STAT_CAP, goal.targets[k] as number));
-    const from = build[k] ?? 0;
-    if (want <= from) continue;
-    if (!allowed.includes(k)) {
-      unmet.push({ stat: k, wanted: want, reached: from, why: `${STAT_LABELS[k].long} comes from a ${COACH_LABELS[coachFor(k)].inGame}, outside the ${path} path.` });
-      continue;
+    const from = ideal[k] ?? 0;
+    if (want(k) <= from || !allowed.includes(k)) continue;
+    const add = Math.max(0, down1(Math.min(want(k) - from, budget / DEV_COEFFICIENTS[k])));
+    ideal[k] = r1(from + add);
+    budget -= add * DEV_COEFFICIENTS[k];
+  }
+  // Whatever is left follows the role. A target above the base is a ceiling; one the card already meets is just a minimum.
+  const free = allowed.filter((k) => goal.targets[k] == null || want(k) <= (base[k] ?? 0));
+  const fill = (points: number) => {
+    const b: Build = { ...ideal };
+    let left = spread(b, free, chosen.weights, points);
+    // With every coach open, a full role hands the rest to other stats. A single path keeps them for the user to decide.
+    if (left > 0.5 && path === "auto") left = spread(b, free, Object.fromEntries(free.map((k) => [k, 1])), left);
+    return b;
+  };
+  const target = goal.targetOvr;
+  // A target overall is met as cheaply as the role allows: the smallest share of `max` that still reaches it.
+  const cheapest = (max: number, buildAt: (x: number) => Build) => {
+    if (!target || ovrOf(buildAt(max)) < target) return max;
+    let lo = 0;
+    let hi = max;
+    for (let i = 0; i < 20; i++) {
+      const mid = (lo + hi) / 2;
+      if (ovrOf(buildAt(mid)) >= target) hi = mid;
+      else lo = mid;
     }
-    const add = down1(Math.min(want - from, budget / DEV_COEFFICIENTS[k]));
-    build[k] = r1(from + Math.max(0, add));
-    budget -= Math.max(0, add) * DEV_COEFFICIENTS[k];
-    if (build[k]! < want - 0.05) unmet.push({ stat: k, wanted: want, reached: build[k]!, why: "Not enough development points left." });
+    return hi;
+  };
+  const drawn = fill(cheapest(budget, fill));
+
+  // What was really rolled counts first; the points still left close the gaps to the plan, evenly if they cannot all fit.
+  const gaps = keys.map((k) => [k, Math.max(0, (drawn[k] ?? 0) - (cur[k] ?? 0))] as const).filter(([, g]) => g > 0.05);
+  const gapCost = gaps.reduce((n, [k, g]) => n + g * DEV_COEFFICIENTS[k], 0);
+  const closed = (scale: number): Build => ({ ...cur, ...Object.fromEntries(gaps.map(([k, g]) => [k, r1((cur[k] ?? 0) + (scale === 1 ? g : down1(g * scale)))])) });
+  // Lucky rolls elsewhere can mean a target overall needs less than the gaps.
+  const build = closed(cheapest(gapCost > left ? left / gapCost : 1, closed));
+
+  const unmet: Plan["unmet"] = [];
+  for (const k of wanted) {
+    const reached = build[k] ?? 0;
+    if (reached >= want(k) - 0.05) continue;
+    const why = allowed.includes(k) ? "Not enough development points left." : `${STAT_LABELS[k].long} comes from a ${COACH_LABELS[coachFor(k)].inGame}, outside the ${path} path.`;
+    unmet.push({ stat: k, wanted: want(k), reached, why });
   }
 
-  // Whatever is left follows the role. Stats with a target stop at that target.
-  const free = allowed.filter((k) => goal.targets[k] == null);
-  budget = spread(build, free, chosen.weights, budget);
-  if (budget > 0.5) {
-    // The role's own stats are full: the rest of the path (or of the card) takes what remains, so no point is wasted.
-    budget = spread(build, free, Object.fromEntries(free.map((k) => [k, 1])), budget);
+  const spare = left - gaps.reduce((n, [k]) => n + (build[k]! - cur[k]!) * DEV_COEFFICIENTS[k], 0);
+  if (spare > 1) {
+    const n = spare.toFixed(1);
+    if (target && ovrOf(build) >= target) notes.push(`${n} points are left over once the card reaches ${target} overall.`);
+    else if (wanted.length) notes.push(`${n} points are spare because targeted stats stop at their targets. Raise or clear a target to use them.`);
+    else if (path !== "auto") notes.push(`${n} points are spare: nothing else on the ${path} path suits this style. Switch to "Best mix" to use them.`);
   }
-  if (budget > 1 && wanted.length) notes.push(`${budget.toFixed(1)} points are spare because targeted stats stop at their targets. Raise or clear a target to use them.`);
-  else if (budget > 1 && path !== "auto") notes.push(`The ${path} path is full with ${budget.toFixed(1)} points to spare. Switch to "Best mix" to use them.`);
 
   const order = (k: StatKey) => chosen.weights[k] ?? 0;
   const steps: PlanStep[] = keys
@@ -219,7 +251,6 @@ export function planUpgrade(pos: string, stats: Stats, goal: Goal, now?: Build |
     .filter((c) => c.points > 0.05)
     .sort((a, b) => b.points - a.points);
 
-  const ovrOf = (b: Build) => cutOvr(exactOvr(pos, toRaw(stats, b)));
   const max: Build = { ...cur };
   // Every point buys about the same overall, so spending the rest anywhere shows the ceiling.
   spread(max, keys, Object.fromEntries(keys.map((k) => [k, 1])), left);
@@ -269,19 +300,60 @@ export const decodeTargets = (s: string | null | undefined): Goal["targets"] =>
   Object.fromEntries((s ?? "").split(",").map((p) => p.split(":")).filter((p) => p.length === 2 && p[0] in STAT_LABELS).map(([k, v]) => [k, Number(v)]));
 
 /** How people name each stat when they type it. */
-const SAID: Partial<Record<StatKey, RegExp>> = {
-  spe: /\b(speed|spe|pace)\b/i, acc: /\b(accel\w*|acc)\b/i, sta: /\b(stamina|sta)\b/i, str: /\b(strength|str)\b/i,
-  con: /\b(ball control|control|con|dribbl\w*)\b/i, pas: /\b(pass\w*|pas)\b/i, sho: /\b(shoot\w*|shot|sho)\b/i, tac: /\b(tackl\w*|tac)\b/i,
-  gkr: /\b(reactions?|gkr)\b/i, gkh: /\b(handling|gkh)\b/i,
+const SAID: Partial<Record<StatKey, string>> = {
+  spe: "speed|spe|pace", acc: "accel\\w*|acc", sta: "stamina|stam|sta", str: "strength|str",
+  con: "ball control|control|con|dribbl\\w*", pas: "pass\\w*|pas", sho: "shoot\\w*|shot|sho|finishing", tac: "tackl\\w*|tac",
+  gkr: "reactions?|reflex\\w*|gkr", gkh: "handling|gkh",
 };
+const NUM = "(\\d+(?:\\.\\d+)?)";
 
 /**
- * Keeps only the "stats now" the user actually gave: the stat must be named and its number typed (or the page already
- * holds that value). A model that fills in the rest of a card from imagination would otherwise move the plan.
+ * True when the user tied this number to this stat. "speed is 75" wins over "75 speed", so two stats named in one
+ * sentence cannot swap values.
+ */
+function said(stat: StatKey, value: number, typed: string): boolean {
+  const name = `\\b(?:${SAID[stat]})\\b`;
+  const after = [...typed.matchAll(new RegExp(`${name}(?:\\s|:|=|-|\\b(?:is|are|now|at|of|up|to|currently|around|about|level|rating|stat)\\b|\\bfrom\\s+${NUM}\\b)*${NUM}`, "gi"))];
+  if (after.length) return after.some((m) => Number(m[m.length - 1]) === value);
+  return [...typed.matchAll(new RegExp(`${NUM}\\+?\\s*(?:in\\s+|for\\s+)?${name}`, "gi"))].some((m) => Number(m[1]) === value);
+}
+
+/**
+ * Keeps only the "stats now" the user actually gave: the stat must be named with its number (or the page already holds
+ * that value). A model that fills in the rest of a card from imagination would otherwise move the plan.
  */
 export function statedStats(sent: Build, typed: string, known: Build | null): { now: Build; ignored: StatKey[] } {
-  const numbers = new Set((typed.match(/\d+(?:\.\d+)?/g) ?? []).map(Number));
   const entries = Object.entries(sent) as [StatKey, number][];
-  const ok = ([k, v]: [StatKey, number]) => known?.[k] === v || (numbers.has(v) && !!SAID[k]?.test(typed));
+  const ok = ([k, v]: [StatKey, number]) => known?.[k] === v || said(k, v, typed);
   return { now: Object.fromEntries(entries.filter(ok)), ignored: entries.filter((e) => !ok(e)).map(([k]) => k) };
+}
+
+/**
+ * Plain statements of what the card has now ("dribbling is 90", "speed now 92"), read without the model, which
+ * sometimes drops them. The latest mention wins.
+ */
+export function heardStats(typed: string): Build {
+  const out: Build = {};
+  for (const [k, names] of Object.entries(SAID) as [StatKey, string][]) {
+    const found = [...typed.matchAll(new RegExp(`\\b(?:${names})\\b\\s+(?:(?:is|are)(?:\\s+(?:now|currently|at))*|(?:now|currently)(?:\\s+(?:is|at))?)\\s+${NUM}`, "gi"))].pop();
+    if (found && Number(found[1]) <= STAT_CAP) out[k] = Number(found[1]);
+  }
+  return out;
+}
+
+/** The same test for what the model proposes as a goal, so it cannot set targets or a coach the user never asked for. */
+export function statedGoal(sent: { path?: Path; targets?: Build; focus?: StatKey[]; targetOvr?: number }, typed: string, before: Goal | null) {
+  const targets = Object.entries(sent.targets ?? {}) as [StatKey, number][];
+  // "Max his speed" names no number but plainly means 100.
+  const ok = ([k, v]: [StatKey, number]) => before?.targets[k] === v || said(k, v, typed) || (v === STAT_CAP && new RegExp(`\\b(?:max\\w*)\\b[^.!?]*\\b(?:${SAID[k]})\\b`, "i").test(typed));
+  // "More tackling" has no number: the named stat is raised as far as the points allow.
+  const focus = (sent.focus ?? []).filter((k) => new RegExp(`\\b(?:${SAID[k]})\\b`, "i").test(typed)).map((k) => [k, STAT_CAP] as [StatKey, number]);
+  const pathOk = !sent.path || sent.path === "auto" || sent.path === before?.path || /\b(physical|fitness|technical)\b/i.test(typed);
+  const ovrOk = sent.targetOvr == null || sent.targetOvr === before?.targetOvr || (typed.match(/\d+(?:\.\d+)?/g) ?? []).map(Number).includes(sent.targetOvr);
+  return {
+    path: pathOk ? sent.path : undefined,
+    targets: Object.fromEntries([...focus, ...targets.filter(ok)]) as Build,
+    targetOvr: ovrOk ? sent.targetOvr : undefined,
+    ignored: [...targets.filter((t) => !ok(t)).map(([k]) => `${STAT_LABELS[k].long} target`), ...(pathOk ? [] : ["coach path"]), ...(ovrOk ? [] : ["target overall"])],
+  };
 }

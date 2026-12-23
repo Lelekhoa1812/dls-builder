@@ -60,7 +60,7 @@ export function UpgradeWorkspace({ player, header }: { player: LabPlayer | null;
   const developable = !!player && canDevelop(player.cardType);
   const [state, setState] = useState<(Saved & { id: number }) | null>(null);
   // What a coach plan or a shared link replaced, newest last, so either can be undone on the card it changed.
-  const [history, setHistory] = useState<(Saved & { id: number })[]>([]);
+  const [history, setHistory] = useState<(Saved & { id: number; note?: string })[]>([]);
   const [sliderBuild, setSliderBuild] = useState<{ id: number; build: string } | null>(null);
   const [pinned, setPinned] = useState<(Pinned & { id: number }) | null>(null);
   const [tab, setTab] = useState<Tab>(params.get("build") ? "sliders" : "plan");
@@ -106,6 +106,12 @@ export function UpgradeWorkspace({ player, header }: { player: LabPlayer | null;
       return v;
     });
   }, []);
+
+  // A tick is one tap away from a mistake, so it can be undone like any other replacement.
+  const reached = (now: Build, stat: string) => {
+    if (current) setHistory((h) => [...h.slice(-19), { id: current.id, goal: current.goal, now: current.now, note: `${stat} marked as reached.` }]);
+    update({ now });
+  };
 
   // A plan from the chat drives the page. It only moves to another card if the user is still where they asked from.
   const onCoachPlan = useCallback(
@@ -173,7 +179,7 @@ export function UpgradeWorkspace({ player, header }: { player: LabPlayer | null;
         </div>}
         {canUndo && tab !== "coach" && (
           <p role="status" className="flex items-center justify-between gap-3 rounded-lg border border-accent/40 bg-accent-soft py-1 pl-3 pr-1 text-sm">
-            Your plan was replaced.
+            {history[history.length - 1].note ?? "Your plan was replaced."}
             <button type="button" onClick={undo} className="flex min-h-10 items-center gap-1.5 rounded-md px-3 font-semibold hover:bg-hover">
               <Undo2 className="size-4" /> Undo
             </button>
@@ -215,6 +221,7 @@ export function UpgradeWorkspace({ player, header }: { player: LabPlayer | null;
               pinned={pinned?.id === player.id ? pinned : null}
               onGoal={(goal) => update({ goal })}
               onNow={(now) => update({ now })}
+              onReached={reached}
               onPin={(p) => setPinned(p ? { ...p, id: player.id } : null)}
               onShare={share}
               copied={copied}

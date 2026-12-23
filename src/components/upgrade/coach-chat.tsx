@@ -182,16 +182,19 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
               }
               if (!isToolUIPart(p)) return null;
               const name = getToolName(p);
-              const out = (p.state === "output-available" ? p.output : null) as { error?: string; playerId?: number; card?: { name: string }; plannedOvr?: number; cards?: unknown[] } | null;
+              const out = (p.state === "output-available" ? p.output : null) as { error?: string; playerId?: number; card?: { name: string }; plannedOvr?: number; cards?: unknown[]; ignoredStats?: string } | null;
               if (name === "ask_user") return out ? <p key={i} className="text-xs text-ink-3">Thanks, noted your answers.</p> : null;
               return (
-                <p key={i} className="flex items-center gap-1.5 text-xs text-ink-3">
+                <div key={i}>
+                <p className="flex items-center gap-1.5 text-xs text-ink-3">
                   {out ? <Check className="size-3.5 shrink-0 text-great" /> : <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" />}
                   {name === "find_player"
                     ? out ? `Found ${out.cards?.length ?? 0} cards` : "Searching cards"
                     : out ? (out.error ?? `Plan saved: ${out.card?.name}, ${out.plannedOvr?.toFixed(1)} OVR`) : "Working out the plan"}
                   {name === "plan_upgrade" && out?.playerId && out.playerId !== context.playerId && <Link href={`/upgrade?p=${out.playerId}`} className="ml-auto min-h-8 font-semibold text-accent underline">Open</Link>}
                 </p>
+                {out?.ignoredStats && <p className="mt-0.5 text-xs text-fair">{out.ignoredStats}</p>}
+                </div>
               );
             })}
           </div>

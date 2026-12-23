@@ -53,8 +53,11 @@ export const POST = route(async (req: Request) => {
     instructions: `${COACH_INSTRUCTIONS}\n\n${page}`,
     tools,
     stopWhen: isStepCount(MAX_STEPS),
-    // The last step has to answer: no more tool calls.
-    prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: "none" as const } : {}),
+    // The last step has to answer: no more tool calls. Nor after two plans, which stops a model re-planning the same wish.
+    prepareStep: ({ stepNumber, steps }) => {
+      const plans = steps.flatMap((s) => s.toolCalls).filter((c) => c.toolName === "plan_upgrade").length;
+      return stepNumber >= MAX_STEPS - 1 || plans >= 2 ? { toolChoice: "none" as const } : {};
+    },
     temperature: 0.3,
     maxOutputTokens: 1500,
   });

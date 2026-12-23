@@ -17,8 +17,10 @@ const chip = (on: boolean) =>
 /** A number field that lets the user type freely and commits when they leave it or press Enter. */
 function StatField({ value, onCommit, label, placeholder }: { value: number | undefined; onCommit: (v: number | undefined) => void; label: string; placeholder?: string }) {
   const [draft, setDraft] = useState<string | null>(null);
+  // A slip such as 939 for 93.9 must not quietly become 100.
+  const invalid = !!draft && !(Number(draft) >= 0 && Number(draft) <= 100);
   const commit = () => {
-    if (draft === null) return;
+    if (draft === null || invalid) return;
     const n = Number(draft);
     onCommit(draft.trim() === "" || !Number.isFinite(n) ? undefined : n);
     setDraft(null);
@@ -33,10 +35,12 @@ function StatField({ value, onCommit, label, placeholder }: { value: number | un
       value={draft ?? value ?? ""}
       placeholder={placeholder}
       aria-label={label}
+      aria-invalid={invalid || undefined}
+      title={invalid ? "Enter a value from 0 to 100" : undefined}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && commit()}
-      className="h-10 w-full min-w-0 rounded-lg border border-line bg-sunk px-2 text-base tabular placeholder:text-ink-3 hover:border-line-strong focus:border-accent"
+      className="h-10 w-full min-w-0 rounded-lg border border-line bg-sunk px-2 text-base tabular placeholder:text-ink-3 hover:border-line-strong focus:border-accent aria-invalid:border-fair"
     />
   );
 }
@@ -49,6 +53,7 @@ export function CoachPlanner({
   pinned,
   onGoal,
   onNow,
+  onReached,
   onPin,
   onShare,
   copied,
@@ -61,6 +66,7 @@ export function CoachPlanner({
   pinned: Pinned | null;
   onGoal: (g: Goal) => void;
   onNow: (now: Build) => void;
+  onReached: (now: Build, stat: string) => void;
   onPin: (p: Pinned | null) => void;
   onShare: () => void;
   copied: boolean;
@@ -191,7 +197,7 @@ export function CoachPlanner({
                     <span className={cn("text-xl font-bold", `band-${ratingBand(s.to)}`)}>{s.to.toFixed(1)}</span>
                     <span className="block text-xs font-semibold text-great">+{s.gain.toFixed(1)}</span>
                   </span>
-                  <button type="button" onClick={() => log(s.stat, s.to)} aria-label={`Mark ${STAT_LABELS[s.stat].long} as reached`} title="Mark as reached" className="grid size-11 shrink-0 place-items-center rounded-lg border border-line text-ink-3 hover:border-accent hover:text-accent">
+                  <button type="button" onClick={() => onReached({ ...plan.now, [s.stat]: s.to }, STAT_LABELS[s.stat].long)} aria-label={`Mark ${STAT_LABELS[s.stat].long} as reached`} title="Mark as reached" className="grid size-11 shrink-0 place-items-center rounded-lg border border-line text-ink-3 hover:border-accent hover:text-accent">
                     <Check className="size-4" />
                   </button>
                 </li>

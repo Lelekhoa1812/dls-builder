@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanGoal, coachFor, currentBuild, decodeTargets, encodeTargets, findRole, planUpgrade, rolesFor, statedStats, type Goal } from "@/lib/dls/coach";
+import { cleanGoal, coachFor, currentBuild, decodeTargets, encodeTargets, findRole, heardStats, planUpgrade, rolesFor, statedGoal, statedStats, type Goal } from "@/lib/dls/coach";
 import { DEV_POINTS_TOTAL, POSITIONS, upgradeableStats } from "@/lib/dls/stats";
 import { pointsSpent, toDisplay } from "@/lib/dls/upgrade";
 
@@ -87,4 +87,54 @@ test("only stats the user named, with a number they typed, are taken from the mo
   const r = statedStats({ sho: 80, tac: 40, pas: 80, con: 90, spe: 71.5 }, "shooting is now 80, tackling 40 and pace 71.5", { con: 90 });
   assert.deepEqual(r.now, { sho: 80, tac: 40, con: 90, spe: 71.5 });
   assert.deepEqual(r.ignored, ["pas"]);
+});
+
+test("following the plan does not move its targets", () => {
+  const first = planUpgrade("LW", stats, goal({ role: "speedster" }));
+  const step = first.steps[0];
+  const next = planUpgrade("LW", stats, goal({ role: "speedster" }), { [step.stat]: step.to });
+  for (const k of upgradeableStats("LW")) assert.ok(Math.abs(next.build[k]! - first.build[k]!) <= 0.3, `${k} moved`);
+});
+
+test("a target overall is met as cheaply as possible and the rest is left over", () => {
+  const full = planUpgrade("CF", stats, goal());
+  const want = Math.floor(full.ovrBase + 3);
+  const p = planUpgrade("CF", stats, goal({ targetOvr: want }));
+  assert.ok(p.targetOvrReached && p.ovr < want + 0.3);
+  assert.ok(pointsSpent(p.base, p.build) < 60);
+  assert.ok(p.notes.some((n) => n.includes("left over")));
+});
+
+test("a single path does not spend points on stats the style has no use for", () => {
+  const p = planUpgrade("CF", stats, goal({ role: "poacher", path: "technical" }));
+  assert.equal(p.build.tac, p.base.tac);
+});
+
+test("a target the card already meets does not freeze the stat", () => {
+  const p = planUpgrade("LW", stats, goal({ role: "speedster", targets: { spe: 65 } }));
+  assert.ok(p.build.spe! > 70);
+});
+
+test("two stats in one sentence cannot swap numbers", () => {
+  assert.deepEqual(statedStats({ spe: 80, sho: 75 }, "speed is 75 and shooting is 80", null).now, {});
+  assert.deepEqual(statedStats({ spe: 75, sho: 80 }, "75 speed, 80 shooting", null).now, { spe: 75, sho: 80 });
+  assert.deepEqual(statedStats({ gkr: 92, sta: 80 }, "reflexes are 92 now, stam 80", null).now, { gkr: 92, sta: 80 });
+  assert.deepEqual(statedStats({ spe: 95 }, "I took speed from 90 to 95", null).now, { spe: 95 });
+});
+
+test("targets and a coach path the user never asked for are left out", () => {
+  const made = statedGoal({ path: "technical", targets: { spe: 90, sho: 95 }, targetOvr: 90 }, "get me the best poacher", null);
+  assert.deepEqual([made.path, made.targets, made.targetOvr], [undefined, {}, undefined]);
+  const asked = statedGoal({ path: "physical", targets: { spe: 90, sho: 100 } }, "physical coaches, speed up to 90 and max his shooting", null);
+  assert.deepEqual([asked.path, asked.targets], ["physical", { spe: 90, sho: 100 }]);
+});
+
+test("stats named without a number are raised, and unnamed ones are not", () => {
+  const made = statedGoal({ focus: ["tac", "spe", "str"] }, "I want his tackling and speed up", null);
+  assert.deepEqual(made.targets, { tac: 100, spe: 100 });
+});
+
+test("plain statements of current stats are read without the model", () => {
+  assert.deepEqual(heardStats("make him fast, dribbling is 90 now and speed now 95"), { con: 90, spe: 95 });
+  assert.deepEqual(heardStats("I want speed 90 and passing up to 85"), {});
 });

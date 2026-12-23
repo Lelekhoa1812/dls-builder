@@ -1,7 +1,7 @@
 import "server-only";
 import { tool } from "ai";
 import { z } from "zod";
-import { COACH_LABELS, cleanGoal, findRole, planUpgrade, statedStats, rolesFor, type Goal } from "@/lib/dls/coach";
+import { COACH_LABELS, cleanGoal, findRole, heardStats, planUpgrade, statedGoal, statedStats, rolesFor, type Goal } from "@/lib/dls/coach";
 import { STAT_LABELS, type StatKey } from "@/lib/dls/stats";
 import { canDevelop, type Build } from "@/lib/dls/upgrade";
 import { getPlayer, quickSearch } from "@/lib/server/players";
@@ -47,7 +47,8 @@ export function createCoachTools(state: CoachState, typed = "") {
         playerId: z.number().int().positive().optional(),
         role: z.string().max(24).optional().describe("A playing style id such as 'speedster', taken from the style list. Never a position."),
         path: z.enum(["auto", "physical", "technical"]).optional(),
-        targets: statMap.optional(),
+        targets: statMap.optional().describe("Numbers the user wants a stat to reach."),
+        focus: z.array(z.enum(["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"])).optional().describe("Stats the user asked to raise without giving a number, such as 'more tackling'."),
         clearTargets: z.boolean().optional(),
         targetOvr: z.number().min(40).max(100).optional(),
         now: statMap.optional().describe("ONLY stats whose current number the user told you. Never copy or guess the others."),
@@ -63,21 +64,26 @@ export function createCoachTools(state: CoachState, typed = "") {
         const same = id === state.playerId;
         const mine = same ? { goal: state.goal, now: state.now } : state.saved?.[String(id)];
         const before = (mine?.goal ?? null) as Goal | null;
-        const targets = input.clearTargets ? (input.targets ?? {}) : { ...before?.targets, ...input.targets };
+        const asked = statedGoal(input as Parameters<typeof statedGoal>[0], typed, before);
+        const targets = input.clearTargets ? asked.targets : { ...before?.targets, ...asked.targets };
         const goal = cleanGoal(p.pos, {
           role: input.role ?? before?.role,
-          path: input.path ?? before?.path,
+          path: asked.path ?? before?.path,
           targets: targets as Goal["targets"],
-          targetOvr: input.targetOvr ?? (input.clearTargets ? null : before?.targetOvr),
+          targetOvr: asked.targetOvr ?? (input.clearTargets ? null : before?.targetOvr),
         });
         const known = (mine?.now ?? null) as Build | null;
         const stated = statedStats((input.now ?? {}) as Build, typed, known);
         const now = { ...known, ...stated.now } as Build;
+        // Stats only rise in the game, so an older remark never undoes what the page has since recorded.
+        for (const [k, v] of Object.entries(heardStats(typed)) as [StatKey, number][]) now[k] = Math.max(v, now[k] ?? 0);
         const plan = planUpgrade(p.pos, p.stats, goal, now);
         // Later calls in this turn build on this plan.
         state.playerId = id;
         state.goal = goal;
         state.now = plan.now as Record<string, number>;
+        // The model often echoes the base card back; only a different number is worth mentioning.
+        const made = stated.ignored.filter((k) => plan.base[k] !== undefined && (input.now as Build)[k] !== plan.base[k] && plan.now[k] !== (input.now as Build)[k]);
         const name = (k: string) => STAT_LABELS[k as StatKey].long;
         return {
           playerId: id,
@@ -85,9 +91,10 @@ export function createCoachTools(state: CoachState, typed = "") {
           now: plan.now,
           card: { name: p.display_name, pos: p.pos, ovrAtBase: plan.ovrBase, ovrNow: plan.ovrNow },
           role: plan.role.label,
+          ...(plan.spent > 0 ? { statsNowUsed: Object.entries(plan.now).filter(([k, v]) => v !== plan.base[k as StatKey]).map(([k, v]) => `${name(k)} ${v}`) } : {}),
           otherRoles: rolesFor(p.pos).filter((r) => r.id !== plan.role.id).map((r) => ({ id: r.id, label: r.label })),
-          pointsUsed: plan.spent,
-          pointsLeft: plan.left,
+          pointsAlreadySpent: plan.spent,
+          pointsStillToSpend: plan.left,
           plannedOvr: plan.ovr,
           highestReachableOvr: plan.ovrMax,
           ...(plan.targetOvrReached === null ? {} : { targetOvrReached: plan.targetOvrReached }),
@@ -95,7 +102,8 @@ export function createCoachTools(state: CoachState, typed = "") {
           aimFor: plan.steps.map((s) => `${name(s.stat)} ${s.from} → ${s.to} (${COACH_LABELS[s.coach].inGame})`),
           ...(plan.unmet.length ? { doesNotFit: plan.unmet.map((u) => `${name(u.stat)} ${u.wanted}: reaches ${u.reached}. ${u.why}`) } : {}),
           ...(plan.notes.length ? { notes: plan.notes } : {}),
-          ...(stated.ignored.length ? { ignoredStats: `${stated.ignored.map(name).join(", ")}: the user did not give these numbers, so the card's own were kept.` } : {}),
+          ...(asked.ignored.length ? { notAskedFor: `Left out because the user did not ask for it: ${asked.ignored.join(", ")}.` } : {}),
+          ...(made.length ? { ignoredStats: `${made.map(name).join(", ")}: the user did not give these numbers, so the card's own were kept.` } : {}),
         };
       },
     }),
@@ -112,7 +120,7 @@ export async function pageContext(state: CoachState): Promise<string> {
   const plan = planUpgrade(card.pos, card.stats, goal, state.now as Build | null);
   const stats = (b: Build) => Object.entries(b).map(([k, v]) => `${STAT_LABELS[k as StatKey].long} ${v}`).join(", ");
   return [
-    `On the page now: ${card.display_name} (id ${card.id}, ${card.pos}).`,
+    `On the page now: ${card.display_name} (${card.pos}; card id ${card.id}, for tools only).`,
     `Base card stats: ${stats(plan.base)}.`,
     `Stats it has now: ${stats(plan.now)}. Points left: ${plan.left} of 100. Overall now ${plan.ovrNow}.`,
     `Plan shown: style "${plan.role.id}", coaches "${plan.path}", targets ${JSON.stringify(goal.targets)}; reaches ${plan.ovr} overall.`,
@@ -137,6 +145,14 @@ Rules:
 - If you do not know the card, call find_player. If several standard cards fit the name, ask which with ask_user.
 - If the wish is unclear (no role or goal to go on), ask at most three short questions with ask_user: position role, Physical or Technical preference, and whether the card is already part-upgraded. Skip what you already know. Never ask in plain text, and write no text alongside ask_user. Style options must be real styles from the list.
 - If the card is part-upgraded and you have not been told its current stats, ask the user to type them (only the ones that changed).
+- Never show a card id to the user.
+- When the user names stats to improve, pass them in focus. When they give current stats, pass them in now on the same call.
+- List only stats that appear in aimFor, each with its own from and to. A stat not in aimFor is not trained: say so.
+- Plan as soon as you have a card and a wish. Never suggest target numbers of your own, and set path, targets or targetOvr only when the user asked for them.
+- A target overall goes in targetOvr; the plan then stops there and says what is left over. Never work out the stats yourself.
+- If the user names a style the position does not have, say so and offer the real ones.
+- Keepers only train reactions and handling. If asked for another stat, say that in one sentence and plan the rest.
+- If a result lists ignoredStats, tell the user which numbers were not used and ask them to restate them as "speed 92".
 - Stay on Dream League Soccer player development. Decline other requests in one sentence, with no tool calls.
 - Australian English. Plain words, short replies, no headings.`;
 

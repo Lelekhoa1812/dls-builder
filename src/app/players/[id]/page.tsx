@@ -15,6 +15,7 @@ import { CardTypeBadge, Flag, PositionBadge } from "@/components/ui/badges";
 import { PlayerPhoto } from "@/components/ui/player-photo";
 import { PlayerCard } from "@/components/players/player-card";
 import { UpgradeLab } from "@/components/player/upgrade-lab";
+import { canDevelop } from "@/lib/dls/upgrade";
 import { StatRadar } from "@/components/player/stat-radar";
 import { Reviews } from "@/components/player/reviews";
 import { OvrHistory } from "@/components/player/ovr-history";
@@ -158,7 +159,7 @@ export default async function PlayerPage({ params }: PageProps<"/players/[id]">)
         </div>
       </Section>
 
-      <Section id="upgrade" title="Upgrade" aside={<Link href={`/upgrade?p=${p.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">Open full screen</Link>}>
+      <Section id="upgrade" title="Upgrade" aside={<Link href={`/upgrade?p=${p.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center text-sm text-ink-3 hover:text-ink">{canDevelop(p.card_type) ? "Get a coach plan" : "Open full screen"}</Link>}>
         <UpgradeLab key={p.id} pos={p.pos} stats={p.stats} cardType={p.card_type} fromUrl />
       </Section>
 
