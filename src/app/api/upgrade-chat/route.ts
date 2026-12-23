@@ -46,7 +46,8 @@ export const POST = route(async (req: Request) => {
   const tooLong = messages.some((m) => m.role === "user" && m.parts.reduce((n, p) => n + (p.type === "text" ? p.text.length : 0), 0) > MAX_TEXT);
   if (tooLong) return problem(413, `Messages are limited to ${MAX_TEXT} characters.`);
 
-  const page = await pageContext(state);
+  const latest = messages.findLast((m) => m.role === "user")?.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") ?? "";
+  const page = await pageContext(state, latest);
 
   const agent = new ToolLoopAgent({
     model: await getChatModel((id) => console.info("coach model", { served: id })),

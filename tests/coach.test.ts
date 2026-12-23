@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanGoal, coachFor, comparePaths, currentBuild, decodeTargets, encodeTargets, findRole, heardStats, planUpgrade, rolesFor, statedGoal, statedStats, type Goal } from "@/lib/dls/coach";
+import { cleanGoal, coachFor, adviceFor, comparePaths, mentionedStats, parseCardQuery, suggestRole, currentBuild, decodeTargets, encodeTargets, findRole, heardStats, planUpgrade, rolesFor, statedGoal, statedStats, type Goal } from "@/lib/dls/coach";
 import { DEV_POINTS_TOTAL, POSITIONS, upgradeableStats } from "@/lib/dls/stats";
 import { pointsSpent, toDisplay } from "@/lib/dls/upgrade";
 
@@ -155,4 +155,22 @@ test("Physical and Technical are compared, and the style's own coach is picked",
   assert.equal(comparePaths("CM", stats, goal({ role: "playmaker" }))!.pick, "technical");
   assert.equal(comparePaths("CF", stats, goal({ targets: { sho: 85 } }))!.pick, "technical");
   assert.equal(comparePaths("GK", stats, goal()), null);
+});
+
+test("a card name typed with extras is searched by name and narrowed by rating", () => {
+  assert.deepEqual(parseCardQuery("Messi 83 version"), { name: "Messi", ovr: 83 });
+  assert.deepEqual(parseCardQuery("the Rodri card"), { name: "Rodri", ovr: null });
+});
+
+test("stats talked about without a number are the ones to ask for", () => {
+  const said = "3 technical staffs: a third went to dribbling, a third to passing, the rest to tackling";
+  assert.deepEqual(mentionedStats("SS", said), ["con", "pas", "tac"]);
+  assert.deepEqual(mentionedStats("SS", "passing is now 80 and tackling went up"), ["tac"]);
+});
+
+test("the coach's read comes from the card's own figures", () => {
+  assert.equal(suggestRole("LW", { ...stats, spe: 950, acc: 940 }).id, "speedster");
+  const a = adviceFor("CF", stats, goal());
+  assert.equal(a.strengths[0], "Ball control 72");
+  assert.ok(a.gaps.length && a.targets.length && a.plannedOvr > a.ovrNow);
 });

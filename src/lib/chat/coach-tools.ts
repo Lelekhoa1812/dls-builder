@@ -1,7 +1,7 @@
 import "server-only";
 import { tool } from "ai";
 import { z } from "zod";
-import { COACH_LABELS, cleanGoal, comparePaths, findRole, heardStats, planUpgrade, statedGoal, statedStats, rolesFor, type Goal } from "@/lib/dls/coach";
+import { COACH_LABELS, adviceFor, mentionedStats, parseCardQuery, suggestRole, cleanGoal, comparePaths, findRole, heardStats, planUpgrade, statedGoal, statedStats, rolesFor, type Goal } from "@/lib/dls/coach";
 import { STAT_LABELS, type StatKey } from "@/lib/dls/stats";
 import { canDevelop, type Build } from "@/lib/dls/upgrade";
 import { getPlayer, quickSearch } from "@/lib/server/players";
@@ -32,20 +32,63 @@ function versusLine(pos: string, stats: Parameters<typeof comparePaths>[1], goal
   return `${v.pick ? `Recommended: ${COACH_LABELS[v.pick].name}. ` : ""}${v.why} ${sides}. Mixing both reaches ${v.mixOvr}.`;
 }
 
+/** What to ask next, ready to hand to ask_user. A small model interviews far better when it need not invent the questions. */
+function interview(name: string, pos: string, stats: Parameters<typeof suggestRole>[1], typed: string) {
+  const roles = rolesFor(pos);
+  const pick = suggestRole(pos, stats);
+  const styles = [pick, ...roles.filter((r) => r.id !== pick.id)].slice(0, 4);
+  const trouble =
+    pos === "GK" ? ["Lets in long shots", "Spills the ball"]
+    : ["CB", "LB", "RB", "LWB", "RWB", "DM"].includes(pos) ? ["Gets outrun", "Loses duels", "Misses tackles", "Poor passing out"]
+    : ["Too slow", "Loses the ball", "Misses chances", "Gets muscled off"];
+  // Never ask what the user has already said.
+  const chose = roles.slice(1).some((r) => typed.toLowerCase().includes(r.label.toLowerCase()));
+  const trained = /\b(trained|used|coach(es|ing)?|staffs?|sessions?|upgraded)\b/i.test(typed);
+  return [
+    { id: "style", header: "Style", question: `How should ${name} play for you?`, options: styles.map((r, i) => ({ label: i ? r.label : `${r.label} (Recommended)`, description: r.blurb })) },
+    { id: "trouble", header: "In matches", question: `What lets ${name} down most in your matches?`, options: trouble.map((label) => ({ label })), multiSelect: true },
+    { id: "trained", header: "Progress", question: "Have you trained this card yet?", options: [{ label: "Not yet" }, { label: "Yes, a few sessions", description: "I'll ask what moved" }] },
+  ].filter((q) => !(q.id === "style" && chose) && !(q.id === "trained" && trained));
+}
+
 export function createCoachTools(state: CoachState, typed = "") {
   return {
     find_player: tool({
-      description: "Find cards by player name (optionally one position). Only cards with cardType 'normal' can be developed.",
+      description: "Find cards by player name (optionally one position). Only cards with cardType 'normal' can be developed. When one card clearly matches, the result already studies it: stats, advice and questions to ask.",
       inputSchema: z.object({ query: z.string().min(2).max(60), pos: z.string().max(3).optional() }),
       execute: async ({ query, pos }) => {
-        const rows = await quickSearch(query, { pos, limit: 12 });
+        const wanted = parseCardQuery(query);
+        const rows = await quickSearch(wanted.name, { pos, limit: 24 });
         const cards = rows
           .map((p) => ({ id: p.id, name: p.display_name, pos: p.pos, ovr: p.final_ovr, team: p.team_name, year: p.year, cardType: p.card_type, developable: canDevelop(p.card_type) }))
-          .sort((a, b) => Number(b.developable) - Number(a.developable))
+          .sort((a, b) => Number(b.developable) - Number(a.developable) || Number(b.ovr === wanted.ovr) - Number(a.ovr === wanted.ovr))
           .slice(0, 6);
         if (!cards.length) return { cards, note: "No card matches. Try the surname only." };
         const styles = Object.fromEntries([...new Set(cards.filter((c) => c.developable).map((c) => c.pos))].map((pos) => [pos, rolesFor(pos).map((r) => ({ id: r.id, label: r.label, blurb: r.blurb }))]));
-        return { cards, styles };
+        const standard = cards.filter((c) => c.developable);
+        const rated = standard.filter((c) => c.ovr === wanted.ovr);
+        const clear = rated.length === 1 ? rated[0] : standard.length === 1 ? standard[0] : null;
+        const p = clear ? await getPlayer(clear.id) : null;
+        if (!p) return { cards, styles };
+        // One card fits: study it now, so the user is never asked for what the site already knows.
+        const mine = p.id === state.playerId ? { goal: state.goal, now: state.now } : state.saved?.[String(p.id)];
+        const goal = cleanGoal(p.pos, (mine?.goal as Goal | null) ?? { role: suggestRole(p.pos, p.stats).id });
+        const plan = planUpgrade(p.pos, p.stats, goal, mine?.now as Build | null);
+        state.playerId = p.id;
+        state.goal = goal;
+        state.now = plan.now as Record<string, number>;
+        return {
+          cards,
+          styles,
+          playerId: p.id,
+          goal,
+          now: plan.now,
+          card: { name: p.display_name, pos: p.pos, ovrNow: plan.ovrNow },
+          stats: Object.entries(plan.now).map(([k, v]) => `${STAT_LABELS[k as StatKey].long} ${v}`),
+          advice: adviceFor(p.pos, p.stats, goal, plan.now),
+          physicalVsTechnical: versusLine(p.pos, p.stats, goal, plan.now),
+          askNext: interview(p.display_name, p.pos, p.stats, typed),
+        };
       },
     }),
     plan_upgrade: tool({
@@ -98,6 +141,8 @@ export function createCoachTools(state: CoachState, typed = "") {
           goal,
           now: plan.now,
           card: { name: p.display_name, pos: p.pos, ovrAtBase: plan.ovrBase, ovrNow: plan.ovrNow },
+          advice: adviceFor(p.pos, p.stats, goal, plan.now),
+          askNext: interview(p.display_name, p.pos, p.stats, typed),
           role: plan.role.label,
           ...(plan.spent > 0 ? { statsNowUsed: Object.entries(plan.now).filter(([k, v]) => v !== plan.base[k as StatKey]).map(([k, v]) => `${name(k)} ${v}`) } : {}),
           otherRoles: rolesFor(p.pos).filter((r) => r.id !== plan.role.id).map((r) => ({ id: r.id, label: r.label })),
@@ -121,14 +166,18 @@ export function createCoachTools(state: CoachState, typed = "") {
 }
 
 /** The real numbers for the card on the page, so a reply that skips the tools still cannot make them up. */
-export async function pageContext(state: CoachState): Promise<string> {
+export async function pageContext(state: CoachState, latest = ""): Promise<string> {
   const card = state.playerId ? await getPlayer(state.playerId) : null;
   if (!card) return "On the page now: no card chosen.";
   if (!canDevelop(card.card_type)) return `On the page now: ${card.display_name} (id ${card.id}), a special card. It cannot be planned.`;
   const goal = cleanGoal(card.pos, state.goal as Goal | null);
   const plan = planUpgrade(card.pos, card.stats, goal, state.now as Build | null);
   const stats = (b: Build) => Object.entries(b).map(([k, v]) => `${STAT_LABELS[k as StatKey].long} ${v}`).join(", ");
+  const unnumbered = mentionedStats(card.pos, latest);
   return [
+    ...(unnumbered.length
+      ? [`The user's last message names ${unnumbered.map((k) => STAT_LABELS[k].long).join(", ")} without current numbers. Answer anyway from the plan below (next coach, targets), say the target stats and overall, then ask only for what those show now: no other stat has moved (card values: ${unnumbered.map((k) => `${STAT_LABELS[k].long} ${plan.now[k]}`).join(", ")}).`]
+      : []),
     `On the page now: ${card.display_name} (${card.pos}; card id ${card.id}, for tools only).`,
     `Base card stats: ${stats(plan.base)}.`,
     `Stats it has now: ${stats(plan.now)}. Points left: ${plan.left} of 100. Overall now ${plan.ovrNow}.`,
@@ -155,7 +204,11 @@ Rules:
 - Every number about a card or a plan comes from the page data below or a tool result, copied exactly. Never calculate, estimate or invent stats, costs or ratings.
 - "Physical or Technical?" is answered from the "Physical or Technical for style" line of the style the user means (the shown style if they named none): give its recommendation, its reason and both overalls. Never use another style's line or the shown plan's coach mix for it.
 - To plan, call plan_upgrade. It updates the page, so the user sees every stat there.
-- If you do not know the card, call find_player. If several standard cards fit the name, ask which with ask_user.
+- You do the homework. Whenever a player is named, call find_player: never ask the user for a card's stats, position or rating, which the site has. If several standard cards fit, ask which with ask_user.
+- A card's stats here are exactly: speed, acceleration, stamina, strength, ball control (dribbling), passing, shooting (finishing), tackling; keepers have reactions and handling. There are no others. Never ask for all of them: only for the numbers that changed through training, and only the stats the user says moved.
+- Always give your recommendation (next coach, what to aim for) from the data you have, even while you still want more detail. Do not answer a question with only a request for information.
+- Coach names such as "basic" or "staff" do not say which stat moved or by how much. Never guess the gain: ask what the moved stats show now.
+- The page shows the askNext questions to the user by itself after your reply: do not ask those yourself. When their answers arrive ("My answers: …"), plan again with what you learned, say what changed and why, then dig one step further with a short question of your own.
 - If the wish is unclear (no role or goal to go on), ask at most three short questions with ask_user: playing style, how they use the player or what frustrates them about him, and whether the card is already part-upgraded. The card's name, position and stats are on the page: never ask for them. Skip what you already know. Never ask in plain text when you need the answer before you can plan, and write no text alongside ask_user. Style options must be real styles from the list, labelled by name ("Speedster"), never by id.
 - If the card is part-upgraded and you have not been told its current stats, ask the user to type them (only the ones that changed).
 - Never show a card id to the user.
@@ -172,7 +225,7 @@ Rules:
 How you talk:
 - Like a friendly, sharp coach chatting on the training ground: first person, "you", the player's surname. No headings, no lists, no tables.
 - React to what they said in a few words, then give your call and the reason: two to four short sentences. Name at most the three stats that matter and the planned overall, plus anything that does not fit.
-- End with exactly one short question that moves things on, such as trying another style, Physical or Technical, how their sessions went, or a lower target overall. Never offer something this tool cannot do. The plan is already on the page and saved: never ask to confirm, apply or lock it in.
+- End with exactly one short question that moves things on, such as trying another style, Physical or Technical, how their sessions went, or a lower target overall. Never offer something this tool cannot do: a coach picks the stat at random, so never ask which stat to train first. The plan is already on the page and saved: never ask to confirm, apply or lock it in.
 - When they report sessions, ask for the new numbers if they gave none. When they give them, say what moved, what is left and what to train next.
 - Do not open with "Great question" or repeat their message back.`;
 

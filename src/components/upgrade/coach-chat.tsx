@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/squad/ai/message-view";
 import { QuestionDock, type AskQuestion } from "@/components/squad/ai/question-dock";
 import { hasStuckTool, sanitizeStored } from "@/lib/chat/history";
-import { heardStats, type Goal } from "@/lib/dls/coach";
+import { heardStats, mentionedStats, type Advice, type Goal } from "@/lib/dls/coach";
 import { STAT_LABELS, type StatKey } from "@/lib/dls/stats";
 import type { Build } from "@/lib/dls/upgrade";
 
@@ -43,7 +43,9 @@ function errorText(e: Error) {
   return e.message && e.message.length < 200 ? e.message : "Something went wrong. Please try again.";
 }
 
-type ToolOut = { error?: string; playerId?: number; role?: string; card?: { name: string; ovrNow?: number }; plannedOvr?: number; cards?: unknown[]; ignoredStats?: string; aimFor?: string[] };
+type ToolOut = { error?: string; playerId?: number; role?: string; card?: { name: string; ovrNow?: number }; plannedOvr?: number; cards?: unknown[]; ignoredStats?: string; aimFor?: string[]; advice?: Advice; askNext?: AskQuestion[] };
+/** Starts the message that carries the interview answers, and marks the interview as done. */
+const ANSWERS = "My answers:";
 /** A tappable thing to say next. `label` is what the button reads; `text` is what is sent, or with `fill`, what is started for the user to finish. */
 type Reply = { label: string; text: string; fill?: boolean };
 
@@ -52,7 +54,11 @@ const SESSION: Reply = { label: "I've done a session", text: "I've done some coa
 /** What the user would most likely say next, from the last plan in the conversation. Built here so it never costs a model call. */
 function followUps(messages: UIMessage[], playerId: number | null, styles: string[]): Reply[] {
   let plan: ToolOut | undefined;
-  for (const m of messages) for (const p of m.parts) if (isToolUIPart(p) && getToolName(p) === "plan_upgrade" && p.state === "output-available" && !(p.output as ToolOut).error) plan = p.output as ToolOut;
+  for (const m of messages) for (const p of m.parts) if (isToolUIPart(p) && p.state === "output-available" && (getToolName(p) === "plan_upgrade" || getToolName(p) === "find_player") && (p.output as ToolOut).advice) plan = p.output as ToolOut;
+  const latest = [...messages].reverse().find((m) => m.role === "user")?.parts.find((p) => p.type === "text");
+  // Stats mentioned without numbers ("a third went to passing"): start those sentences.
+  const owed = playerId && latest?.type === "text" ? mentionedStats("CM", latest.text).concat(mentionedStats("GK", latest.text)) : [];
+  if (owed.length) return owed.slice(0, 4).map((k) => ({ label: `${STAT_LABELS[k].long} is now…`, text: `${STAT_LABELS[k].long} is now `, fill: true }));
   if (!plan || (playerId && plan.playerId !== playerId)) {
     return [{ label: "Ask me some questions", text: "Ask me a few questions and recommend a plan." }, ...(playerId ? [SESSION] : [])];
   }
@@ -77,6 +83,30 @@ function followUps(messages: UIMessage[], playerId: number | null, styles: strin
     SESSION,
     ...(plan.card?.ovrNow && (plan.plannedOvr ?? 0) > nudge ? [{ label: `Just reach ${nudge}`, text: `I only want to reach ${nudge} overall.` }] : []),
   ].filter((r) => r.text === SESSION.text || !said.has(r.text));
+}
+
+/** The coach's read, drawn from the planner's figures rather than the model's words. */
+function AdviceCard({ name, a }: { name?: string; a: Advice }) {
+  const rows: [string, string][] = [
+    ["Strong", a.strengths.join(", ")],
+    ["Weak", a.gaps.join(", ")],
+    ["Build", `${a.style}, ${a.ovrNow.toFixed(1)} → ${a.plannedOvr.toFixed(1)} OVR`],
+    ["Next", a.nextCoach],
+    ["Aim for", a.targets.join(", ")],
+  ];
+  return (
+    <div className="mt-1.5 rounded-lg border border-line bg-raised p-2.5">
+      <p className="text-sm font-semibold">{name}: my read</p>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+        {rows.filter(([, v]) => v).map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-ink-3">{k}</dt>
+            <dd className="tabular text-ink">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
 }
 
 /** Picked options, shown as the user's side of the conversation. */
@@ -106,7 +136,7 @@ const transport = new DefaultChatTransport({
   },
 });
 
-export function CoachChat({ context, readSaved, playerName, styles, onPlan, onShowPlan }: { context: CoachContext; readSaved: () => Record<string, unknown>; playerName?: string; styles: string[]; onPlan: (p: CoachPlanOutput, askedFrom: number | null) => void; onShowPlan: () => void }) {
+export function CoachChat({ context, readSaved, playerName, styles, advice, onStyle, onPlan, onShowPlan }: { context: CoachContext; readSaved: () => Record<string, unknown>; playerName?: string; styles: string[]; advice: Advice | null; onStyle: (label: string) => void; onPlan: (p: CoachPlanOutput, askedFrom: number | null) => void; onShowPlan: () => void }) {
   useEffect(() => {
     bridge.context = context;
     bridge.saved = readSaved;
@@ -136,7 +166,7 @@ export function CoachChat({ context, readSaved, playerName, styles, onPlan, onSh
     if (!hydrated) return;
     for (const m of messages) {
       for (const p of m.parts) {
-        if (!isToolUIPart(p) || getToolName(p) !== "plan_upgrade" || p.state !== "output-available" || applied.current.has(p.toolCallId)) continue;
+        if (!isToolUIPart(p) || (getToolName(p) !== "plan_upgrade" && getToolName(p) !== "find_player") || p.state !== "output-available" || applied.current.has(p.toolCallId)) continue;
         applied.current.add(p.toolCallId);
         const out = p.output as Partial<CoachPlanOutput>;
         if (out.playerId && out.goal && out.now) onPlan(out as CoachPlanOutput, bridge.askedFrom);
@@ -165,6 +195,35 @@ export function CoachChat({ context, readSaved, playerName, styles, onPlan, onSh
     return null;
   })();
 
+  // The interview after a card is studied. The page asks it, because a small model cannot be relied on to.
+  const [skipped, setSkipped] = useState<string | null>(null);
+  const interview = (() => {
+    if (busy || pending || error || last?.role !== "assistant") return null;
+    if (messages.some((m) => m.parts.some((p) => (m.role === "user" && p.type === "text" && p.text.startsWith(ANSWERS)) || (isToolUIPart(p) && getToolName(p) === "ask_user")))) return null;
+    for (const p of [...last.parts].reverse()) {
+      if (!isToolUIPart(p) || p.state !== "output-available") continue;
+      const questions = (p.output as ToolOut).askNext;
+      if (questions?.length) return p.toolCallId === skipped ? null : { id: p.toolCallId, questions };
+    }
+    return null;
+  })();
+  const interviewDone = (answers: Record<string, string | string[]> | null) => {
+    if (!interview) return;
+    const said = interview.questions.flatMap((q) => {
+      const a = answers?.[q.id];
+      return a ? [`${q.header ?? q.question}: ${[a].flat().join(", ").replace(/ \(Recommended\)/g, "")}`] : [];
+    });
+    // The picked style goes onto the page at once, whatever the model does with the answer.
+    const style = [answers?.style ?? ""].flat().join("").replace(" (Recommended)", "");
+    if (style) onStyle(style);
+    if (said.length) send(`${ANSWERS} ${said.join("; ")}.`);
+    else setSkipped(interview.id);
+  };
+
+  // "What next, and what should we aim for?" is answered from the planner even when the model leaves figures out.
+  const asks = last?.role === "assistant" && !busy && !!advice && messages.findLast((m) => m.role === "user")?.parts.some((p) => p.type === "text" && !p.text.startsWith(ANSWERS) && /\b(which coach|what (coach|next)|next|target|aim|best)\b/i.test(p.text))
+    && !last.parts.some((p) => isToolUIPart(p) && p.state === "output-available" && !!(p.output as ToolOut).advice);
+
   const send = (text: string) => {
     const t = text.trim();
     if (!t || busy || pending) return;
@@ -173,6 +232,7 @@ export function CoachChat({ context, readSaved, playerName, styles, onPlan, onSh
     askedOn(context.playerId);
     void sendMessage({ text: t.slice(0, 1000) });
   };
+  const replies = !busy && !pending && !error && !interview && last?.role === "assistant" ? followUps(messages, context.playerId, styles) : [];
   const tap = (r: Reply) => {
     if (!r.fill) return send(r.text);
     // Several can be started in one go: "Speed is now 96, Acceleration is now 92".
@@ -204,7 +264,6 @@ export function CoachChat({ context, readSaved, playerName, styles, onPlan, onSh
         { label: "I'm part-way through", text: "I've got a half-upgraded player. What should I do next?" },
         { label: "Physical vs Technical?", text: "What's the difference between Physical and Technical coaches?" },
       ];
-  const replies = !busy && !pending && !error && last?.role === "assistant" ? followUps(messages, context.playerId, styles) : [];
 
   return (
     <section aria-label="Upgrade coach" className="flex h-[min(72dvh,640px)] min-h-96 flex-col rounded-xl border border-line bg-panel lg:h-[min(calc(100dvh-7rem),680px)]">
@@ -256,12 +315,15 @@ export function CoachChat({ context, readSaved, playerName, styles, onPlan, onSh
                   {/* On a phone the plan is behind the chat tab. */}
                   {name === "plan_upgrade" && !!out?.playerId && out.playerId === context.playerId && <button type="button" onClick={onShowPlan} className="ml-auto min-h-10 font-semibold text-accent underline lg:hidden">See plan</button>}
                 </p>
+                {/* Once per reply: a study followed by a re-plan shows the newer figures only. */}
+                {out?.advice && !m.parts.slice(i + 1).some((q) => isToolUIPart(q) && q.state === "output-available" && !!(q.output as ToolOut).advice) && <AdviceCard name={out.card?.name} a={out.advice} />}
                 {out?.ignoredStats && <p className="mt-0.5 text-xs text-fair">{out.ignoredStats}</p>}
                 </div>
               );
             })}
           </div>
         ))}
+        {asks && advice && <AdviceCard name={playerName} a={advice} />}
         {status === "submitted" && <p className="text-xs text-ink-3">Coach is thinking…</p>}
         {error && (
           <div role="alert" className="rounded-lg border border-low/40 bg-low/10 px-3 py-2 text-sm text-low">
@@ -278,6 +340,8 @@ export function CoachChat({ context, readSaved, playerName, styles, onPlan, onSh
           ))}
         </div>
       )}
+
+      {interview && <QuestionDock key={interview.id} questions={interview.questions} onDone={interviewDone} />}
 
       {pending && <QuestionDock key={pending.toolCallId} questions={pending.questions} onDone={answer} />}
 
@@ -298,7 +362,7 @@ export function CoachChat({ context, readSaved, playerName, styles, onPlan, onSh
             }}
             placeholder={pending ? "Answer above, or skip" : replies.length ? "Or type a reply…" : "e.g. more pace, keep passing"}
             aria-label="Message the upgrade coach"
-            className="field-sizing-content max-h-28 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-base placeholder:text-ink-3 disabled:opacity-60"
+            className="field-sizing-content max-h-28 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-base placeholder:text-ink-3 focus-visible:outline-none! disabled:opacity-60"
           />
           {busy ? (
             <button type="button" onClick={() => void stop()} aria-label="Stop" className="grid size-10 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>

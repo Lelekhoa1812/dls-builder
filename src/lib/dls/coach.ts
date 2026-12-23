@@ -335,6 +335,56 @@ export function comparePaths(pos: string, stats: Stats, goal: Goal, now?: Build 
   return verdict(null, `Both suit a ${role.label} about equally.`);
 }
 
+/** Stats the user talked about without saying what they show now: "a third went to passing". */
+export function mentionedStats(pos: string, text: string): StatKey[] {
+  const heard = heardStats(text);
+  return upgradeableStats(pos).filter((k) => heard[k] === undefined && new RegExp(`\\b(?:${SAID[k]})\\b`, "i").test(text));
+}
+
+/** The style that plays to what the card is already good at. */
+export function suggestRole(pos: string, stats: Stats): Role {
+  const base = toDisplay(stats, upgradeableStats(pos));
+  const score = (r: Role) => {
+    const entries = Object.entries(r.weights) as [StatKey, number][];
+    return entries.reduce((n, [k, w]) => n + (base[k] ?? 0) * w, 0) / entries.reduce((n, [, w]) => n + w, 0);
+  };
+  const [allRounder, ...named] = rolesFor(pos);
+  return named.length ? named.reduce((best, r) => (score(r) > score(best) ? r : best)) : allRounder;
+}
+
+/** The coach's read of a card and what to do with it, in figures, so none of it depends on the model. */
+export type Advice = { strengths: string[]; gaps: string[]; style: string; nextCoach: string; why: string; targets: string[]; ovrNow: number; plannedOvr: number };
+
+export function adviceFor(pos: string, stats: Stats, goal: Goal, now?: Build | null): Advice {
+  const plan = planUpgrade(pos, stats, goal, now);
+  const versus = comparePaths(pos, stats, goal, now);
+  const entries = Object.entries(plan.now) as [StatKey, number][];
+  const line = ([k, v]: [StatKey, number]) => `${STAT_LABELS[k].long} ${v}`;
+  const best = [...entries].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const weak = entries
+    .filter(([k]) => (plan.role.weights[k] ?? 0) > 0 && !best.some(([b]) => b === k))
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 2);
+  const coach = versus?.pick ?? plan.coaches[0]?.coach;
+  return {
+    strengths: best.map(line),
+    gaps: weak.map(line),
+    style: plan.role.label,
+    nextCoach: coach ? COACH_LABELS[coach].inGame : "none needed",
+    why: versus?.why ?? "Keepers only train with Goalkeeping coaches.",
+    targets: plan.steps.slice(0, 3).map((s) => `${STAT_LABELS[s.stat].long} ${s.from} → ${s.to}`),
+    ovrNow: plan.ovrNow,
+    plannedOvr: plan.ovr,
+  };
+}
+
+/** Card names are typed with extras ("Messi 83 version"): the rating narrows the cards, the rest is noise. */
+export function parseCardQuery(query: string) {
+  const ovr = Number(query.match(/\b([4-9]\d|100)\b/)?.[1]) || null;
+  const name = query.replace(/\b\d+\b|\b(version|card|ovr|overall|rated|rating|the|base|standard|normal)\b/gi, " ").replace(/\s+/g, " ").trim();
+  return { name: name.length >= 2 ? name : query, ovr };
+}
+
 /** A goal from untrusted input (a link, saved state or the model): unknown names are dropped, numbers are clamped. */
 export function cleanGoal(pos: string, raw: Partial<Goal> | null | undefined): Goal {
   const keys = upgradeableStats(pos);
