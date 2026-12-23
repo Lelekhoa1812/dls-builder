@@ -3,7 +3,7 @@ import { Undo2 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { UpgradeLab } from "@/components/player/upgrade-lab";
-import { cleanGoal, decodeTargets, encodeTargets, planUpgrade, type Goal } from "@/lib/dls/coach";
+import { cleanGoal, comparePaths, decodeTargets, encodeTargets, planUpgrade, type Goal } from "@/lib/dls/coach";
 import { upgradeableStats, type Stats } from "@/lib/dls/stats";
 import { canDevelop, encodeBuild, toDisplay, type Build } from "@/lib/dls/upgrade";
 import { cn } from "@/lib/utils";
@@ -96,6 +96,8 @@ export function UpgradeWorkspace({ player, header }: { player: LabPlayer | null;
 
   const current = state && state.id === id ? state : null;
   const plan = useMemo(() => (player && developable && current ? planUpgrade(player.pos, player.stats, current.goal, current.now) : null), [player, developable, current]);
+
+  const versus = useMemo(() => (player && plan && current ? comparePaths(player.pos, player.stats, current.goal, current.now) : null), [player, plan, current]);
 
   const update = useCallback((next: Partial<Saved>) => {
     setSliderBuild(null);
@@ -218,6 +220,7 @@ export function UpgradeWorkspace({ player, header }: { player: LabPlayer | null;
               keys={keys}
               goal={current.goal}
               plan={plan}
+              versus={versus}
               pinned={pinned?.id === player.id ? pinned : null}
               onGoal={(goal) => update({ goal })}
               onNow={(now) => update({ now })}

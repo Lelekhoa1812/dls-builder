@@ -150,7 +150,7 @@ function spread(build: Build, keys: StatKey[], weights: Role["weights"], budget:
     }
   }
   // Rounding leaves a few tenths of a point: give them to the most wanted stat that can still move.
-  for (const k of [...keys].sort((a, b) => (weights[b] ?? 0) - (weights[a] ?? 0))) {
+  for (const k of keys.filter((k) => (weights[k] ?? 0) > 0).sort((a, b) => weights[b]! - weights[a]!)) {
     const add = down1(Math.min(left / DEV_COEFFICIENTS[k], STAT_CAP - (build[k] ?? 0)));
     if (add <= 0) continue;
     build[k] = r1((build[k] ?? 0) + add);
@@ -275,6 +275,64 @@ export function planUpgrade(pos: string, stats: Stats, goal: Goal, now?: Build |
     targetOvrReached: goal.targetOvr ? ovr >= goal.targetOvr : null,
     notes,
   };
+}
+
+export type PathSide = {
+  path: Exclude<Path, "auto">;
+  plan: Plan;
+  /** How many of this coach's four stats the style uses, and the share of the style's weight they carry. */
+  useful: number;
+  fit: number;
+  /** Points the style leaves unused on this path, and the overall if they go on its other stats anyway. */
+  spare: number;
+  full: number;
+};
+export type PathVerdict = { sides: PathSide[]; pick: Exclude<Path, "auto"> | null; why: string; mixOvr: number };
+
+/**
+ * The same goal planned with only Fitness coaches and with only Technical coaches. A coach picks which of its four stats
+ * moves, so how many of the four the style uses matters as much as the planned overall. Null for keepers.
+ */
+export function comparePaths(pos: string, stats: Stats, goal: Goal, now?: Build | null): PathVerdict | null {
+  if (pos === "GK") return null;
+  const role = roleFor(pos, goal.role);
+  const total = Object.values(role.weights).reduce((n, w) => n + w, 0);
+  const sides = (["physical", "technical"] as const).map((path): PathSide => {
+    const used = COACH_STATS[path].filter((k) => (role.weights[k] ?? 0) > 0);
+    const plan = planUpgrade(pos, stats, { ...goal, path }, now);
+    const spare = Math.max(0, plan.left - plan.steps.reduce((n, s) => n + s.cost, 0));
+    const all: Build = { ...plan.build };
+    spread(all, [...COACH_STATS[path]], Object.fromEntries(COACH_STATS[path].map((k) => [k, 1])), spare);
+    const full = Math.max(plan.ovr, cutOvr(exactOvr(pos, toRaw(stats, all))));
+    return { path, plan, useful: used.length, fit: used.reduce((n, k) => n + role.weights[k]!, 0) / total, spare, full };
+  });
+  const [a, b] = sides;
+  const mixOvr = planUpgrade(pos, stats, { ...goal, path: "auto" }, now).ovr;
+  const verdict = (win: PathSide | null, why: string) => ({ sides, pick: win?.path ?? null, why, mixOvr });
+  const name = (s: PathSide) => COACH_LABELS[s.path].name;
+  if (a.plan.left < 1) return verdict(null, "This card has used all its development points.");
+  if (a.plan.unmet.length !== b.plan.unmet.length) {
+    const win = a.plan.unmet.length < b.plan.unmet.length ? a : b;
+    return verdict(win, `${name(win)} meets more of your targets.`);
+  }
+  const reaches = (s: PathSide) => s.plan.targetOvrReached === true;
+  if (reaches(a) !== reaches(b)) {
+    const win = reaches(a) ? a : b;
+    return verdict(win, `Only ${name(win)} reaches ${goal.targetOvr} overall.`);
+  }
+  const gap = Math.abs(a.fit - b.fit);
+  const byFit = () => {
+    const win = a.fit > b.fit ? a : b;
+    return verdict(win, `${win.useful} of its 4 stats suit a ${role.label}, so a random roll is more likely to help.`);
+  };
+  // A lopsided style outranks a little extra overall: a speedster wants pace even if the other coach adds more.
+  if (gap >= 0.3) return byFit();
+  if (!goal.targetOvr && Math.abs(a.plan.ovr - b.plan.ovr) >= 0.5) {
+    const win = a.plan.ovr > b.plan.ovr ? a : b;
+    return verdict(win, `${name(win)} has more room to grow for this style: ${win.plan.ovr.toFixed(1)} overall.`);
+  }
+  if (gap >= 0.15) return byFit();
+  return verdict(null, `Both suit a ${role.label} about equally.`);
 }
 
 /** A goal from untrusted input (a link, saved state or the model): unknown names are dropped, numbers are clamped. */

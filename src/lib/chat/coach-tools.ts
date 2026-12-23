@@ -1,7 +1,7 @@
 import "server-only";
 import { tool } from "ai";
 import { z } from "zod";
-import { COACH_LABELS, cleanGoal, findRole, heardStats, planUpgrade, statedGoal, statedStats, rolesFor, type Goal } from "@/lib/dls/coach";
+import { COACH_LABELS, cleanGoal, comparePaths, findRole, heardStats, planUpgrade, statedGoal, statedStats, rolesFor, type Goal } from "@/lib/dls/coach";
 import { STAT_LABELS, type StatKey } from "@/lib/dls/stats";
 import { canDevelop, type Build } from "@/lib/dls/upgrade";
 import { getPlayer, quickSearch } from "@/lib/server/players";
@@ -24,6 +24,14 @@ const stat = z.number().min(0).max(100).optional();
 const statMap = z.object({ spe: stat, acc: stat, sta: stat, str: stat, con: stat, pas: stat, sho: stat, tac: stat, gkr: stat, gkh: stat });
 
 /** `typed` is everything the user wrote or picked in this conversation. */
+/** The single-coach routes in words, for "Physical or Technical?". Empty for keepers. */
+function versusLine(pos: string, stats: Parameters<typeof comparePaths>[1], goal: Goal, now: Build | null): string {
+  const v = comparePaths(pos, stats, goal, now);
+  if (!v) return "";
+  const sides = v.sides.map((s) => `${COACH_LABELS[s.path].name} only reaches ${s.plan.ovr} (${s.useful} of its 4 stats suit the style${s.spare > 1 ? `; ${s.spare.toFixed(0)} points spare, ${s.full} if spent on its other stats` : ""})`).join("; ");
+  return `${v.pick ? `Recommended: ${COACH_LABELS[v.pick].name}. ` : ""}${v.why} ${sides}. Mixing both reaches ${v.mixOvr}.`;
+}
+
 export function createCoachTools(state: CoachState, typed = "") {
   return {
     find_player: tool({
@@ -99,6 +107,7 @@ export function createCoachTools(state: CoachState, typed = "") {
           highestReachableOvr: plan.ovrMax,
           ...(plan.targetOvrReached === null ? {} : { targetOvrReached: plan.targetOvrReached }),
           coachMix: plan.coaches.map((c) => `${Math.round(c.share * 100)}% ${COACH_LABELS[c.coach].inGame}`),
+          ...(p.pos === "GK" ? {} : { physicalVsTechnical: versusLine(p.pos, p.stats, goal, now) }),
           aimFor: plan.steps.map((s) => `${name(s.stat)} ${s.from} → ${s.to} (${COACH_LABELS[s.coach].inGame})`),
           ...(plan.unmet.length ? { doesNotFit: plan.unmet.map((u) => `${name(u.stat)} ${u.wanted}: reaches ${u.reached}. ${u.why}`) } : {}),
           ...(plan.notes.length ? { notes: plan.notes } : {}),
@@ -126,6 +135,7 @@ export async function pageContext(state: CoachState): Promise<string> {
     `Plan shown: style "${plan.role.id}", coaches "${plan.path}", targets ${JSON.stringify(goal.targets)}; reaches ${plan.ovr} overall.`,
     `Plan steps: ${plan.steps.map((s) => `${STAT_LABELS[s.stat].long} ${s.from} to ${s.to} (${COACH_LABELS[s.coach].inGame})`).join("; ") || "none"}.`,
     `Coach mix: ${plan.coaches.map((c) => `${COACH_LABELS[c.coach].inGame} ${Math.round(c.share * 100)}%`).join(", ")}.`,
+    `Physical or Technical: ${versusLine(card.pos, card.stats, goal, state.now as Build | null) || "keepers use only Goalkeeping coaches."}`,
     `Styles for this position: ${rolesFor(card.pos).map((r) => `${r.id} (${r.label}: ${r.blurb})`).join("; ")}.`,
   ].join("\n");
 }
@@ -140,7 +150,7 @@ How development works here:
 
 Rules:
 - Every number about a card or a plan comes from the page data below or a tool result, copied exactly. Never calculate, estimate or invent stats, costs or ratings.
-- "Physical or Technical?" is answered by the coach mix of the plan for the style the user wants. If they have not said a style, answer for the plan shown and name it.
+- "Physical or Technical?" is answered by the "Physical or Technical" line or physicalVsTechnical: give its recommendation and reason for the style the user wants. If they have not said a style, answer for the plan shown and name it.
 - To plan, call plan_upgrade. It updates the page, so the user sees the plan: reply with the gist (coach type, the two or three stats that matter, planned overall, anything that does not fit), not the whole table.
 - If you do not know the card, call find_player. If several standard cards fit the name, ask which with ask_user.
 - If the wish is unclear (no role or goal to go on), ask at most three short questions with ask_user: position role, Physical or Technical preference, and whether the card is already part-upgraded. Skip what you already know. Never ask in plain text, and write no text alongside ask_user. Style options must be real styles from the list.

@@ -1,7 +1,7 @@
 "use client";
 import { Check, ChevronDown, Link2, Pin, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
-import { COACH_LABELS, COACH_STATS, rolesFor, type Coach, type Goal, type Path, type Plan } from "@/lib/dls/coach";
+import { COACH_LABELS, COACH_STATS, rolesFor, type Coach, type Goal, type Path, type PathVerdict, type Plan } from "@/lib/dls/coach";
 import { STAT_LABELS, ratingBand, type StatKey } from "@/lib/dls/stats";
 import type { Build } from "@/lib/dls/upgrade";
 import { cn } from "@/lib/utils";
@@ -45,11 +45,52 @@ function StatField({ value, onCommit, label, placeholder }: { value: number | un
   );
 }
 
+/** Both single-coach routes for the same style, so the choice is made on what each would really do. */
+function Versus({ verdict, path, onPick }: { verdict: PathVerdict; path: Path; onPick: (p: Path) => void }) {
+  return (
+    <section aria-labelledby="vs-h" className="rounded-xl border border-line bg-panel p-4">
+      <h2 id="vs-h" className="font-display text-lg font-bold uppercase tracking-wide">Physical or Technical?</h2>
+      <p className="mt-1 text-sm text-ink-2">
+        {verdict.pick && <strong className="font-semibold text-ink">Go {COACH_LABELS[verdict.pick].name}. </strong>}
+        {verdict.why}
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        {verdict.sides.map(({ path: p, plan, useful, spare, full }) => (
+          <div key={p} className={cn("flex min-w-0 flex-col rounded-lg border p-3", verdict.pick === p ? "border-accent bg-accent-soft" : "border-line")}>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+              <span aria-hidden className={cn("size-2 shrink-0 rounded-full", COACH_DOT[p])} />
+              {COACH_LABELS[p].name}
+            </h3>
+            <p className={cn("mt-1 font-display text-3xl font-bold tabular", `band-${ratingBand(Math.floor(plan.ovr))}`)}>{plan.ovr.toFixed(1)}</p>
+            <p className="text-xs text-ink-3">{useful} of 4 stats suit this style</p>
+            <ul className="mt-2 space-y-0.5 text-xs tabular">
+              {plan.steps.slice(0, 4).map((s) => (
+                <li key={s.stat} className="flex justify-between gap-2">
+                  <span className="truncate text-ink-2">{STAT_LABELS[s.stat].long}</span>
+                  <span className="font-semibold text-great">+{s.gain.toFixed(1)}</span>
+                </li>
+              ))}
+            </ul>
+            {spare > 1 && <p className="mt-1 text-xs text-fair">{spare.toFixed(0)} points spare. {full.toFixed(1)} if spent on its other stats.</p>}
+            <div className="mt-auto pt-2">
+              <button type="button" aria-pressed={path === p} aria-label={`Use ${COACH_LABELS[p].name} coaches`} onClick={() => onPick(p)} className={cn(chip(path === p), "w-full")}>
+                {path === p ? "In your plan" : "Use this"}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-ink-3">Mixing both coaches reaches {verdict.mixOvr.toFixed(1)}.</p>
+    </section>
+  );
+}
+
 export function CoachPlanner({
   pos,
   keys,
   goal,
   plan,
+  versus,
   pinned,
   onGoal,
   onNow,
@@ -63,6 +104,7 @@ export function CoachPlanner({
   keys: StatKey[];
   goal: Goal;
   plan: Plan;
+  versus: PathVerdict | null;
   pinned: Pinned | null;
   onGoal: (g: Goal) => void;
   onNow: (now: Build) => void;
@@ -134,6 +176,8 @@ export function CoachPlanner({
           </div>
         )}
       </section>
+
+      {versus && <Versus verdict={versus} path={plan.path} onPick={(path) => onGoal({ ...goal, path })} />}
 
       <section aria-labelledby="plan-h" className="rounded-xl border border-line bg-panel">
         <div className="border-b border-line p-4">

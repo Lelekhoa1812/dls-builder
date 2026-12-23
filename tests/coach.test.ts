@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanGoal, coachFor, currentBuild, decodeTargets, encodeTargets, findRole, heardStats, planUpgrade, rolesFor, statedGoal, statedStats, type Goal } from "@/lib/dls/coach";
+import { cleanGoal, coachFor, comparePaths, currentBuild, decodeTargets, encodeTargets, findRole, heardStats, planUpgrade, rolesFor, statedGoal, statedStats, type Goal } from "@/lib/dls/coach";
 import { DEV_POINTS_TOTAL, POSITIONS, upgradeableStats } from "@/lib/dls/stats";
 import { pointsSpent, toDisplay } from "@/lib/dls/upgrade";
 
@@ -21,10 +21,12 @@ test("every role of every position plans within the budget and never lowers a st
   }
 });
 
-test("the plan spends the budget, and a single path only touches that coach's stats", () => {
+test("a single path fills what the style wants and only touches that coach's stats", () => {
   const p = planUpgrade("CF", stats, goal({ role: "pace", path: "physical" }));
   assert.ok(p.steps.length && p.steps.every((s) => s.coach === "physical"));
-  assert.ok(pointsSpent(p.base, p.build) > DEV_POINTS_TOTAL - 1);
+  // Speed and acceleration are all this style wants from Fitness coaches: both fill, and the rest is called out.
+  assert.deepEqual([p.build.spe, p.build.acc], [100, 100]);
+  assert.ok(p.notes.some((n) => n.includes("spare")));
   assert.equal(p.coaches[0].coach, "physical");
   assert.equal(p.coaches[0].share, 1);
 });
@@ -137,4 +139,20 @@ test("stats named without a number are raised, and unnamed ones are not", () => 
 test("plain statements of current stats are read without the model", () => {
   assert.deepEqual(heardStats("make him fast, dribbling is 90 now and speed now 95"), { con: 90, spe: 95 });
   assert.deepEqual(heardStats("I want speed 90 and passing up to 85"), {});
+});
+
+test("a single path leaves points unspent rather than use stats the style has no weight for", () => {
+  const p = planUpgrade("LW", stats, goal({ role: "speedster", path: "technical" }));
+  for (const k of ["pas", "sho", "tac"] as const) assert.equal(p.build[k], p.base[k]);
+});
+
+test("Physical and Technical are compared, and the style's own coach is picked", () => {
+  const v = comparePaths("LW", stats, goal({ role: "speedster" }))!;
+  assert.deepEqual(v.sides.map((s) => [s.path, s.useful]), [["physical", 3], ["technical", 1]]);
+  assert.equal(v.pick, "physical");
+  assert.ok(v.sides[1].spare > 40 && v.sides[1].full > v.sides[1].plan.ovr);
+  assert.ok(v.sides.every((s) => s.plan.ovr <= v.mixOvr + 0.05));
+  assert.equal(comparePaths("CM", stats, goal({ role: "playmaker" }))!.pick, "technical");
+  assert.equal(comparePaths("CF", stats, goal({ targets: { sho: 85 } }))!.pick, "technical");
+  assert.equal(comparePaths("GK", stats, goal()), null);
 });
