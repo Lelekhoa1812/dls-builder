@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/squad/ai/message-view";
 import { QuestionDock, type AskQuestion } from "@/components/squad/ai/question-dock";
 import { hasStuckTool, sanitizeStored } from "@/lib/chat/history";
-import type { Goal } from "@/lib/dls/coach";
+import { heardStats, type Goal } from "@/lib/dls/coach";
+import { STAT_LABELS, type StatKey } from "@/lib/dls/stats";
 import type { Build } from "@/lib/dls/upgrade";
 
 const KEY = "dls:coach-chat:v1";
@@ -42,6 +43,50 @@ function errorText(e: Error) {
   return e.message && e.message.length < 200 ? e.message : "Something went wrong. Please try again.";
 }
 
+type ToolOut = { error?: string; playerId?: number; role?: string; card?: { name: string; ovrNow?: number }; plannedOvr?: number; cards?: unknown[]; ignoredStats?: string; aimFor?: string[] };
+/** A tappable thing to say next. `label` is what the button reads; `text` is what is sent, or with `fill`, what is started for the user to finish. */
+type Reply = { label: string; text: string; fill?: boolean };
+
+const SESSION: Reply = { label: "I've done a session", text: "I've done some coaching sessions on this card." };
+
+/** What the user would most likely say next, from the last plan in the conversation. Built here so it never costs a model call. */
+function followUps(messages: UIMessage[], playerId: number | null, styles: string[]): Reply[] {
+  let plan: ToolOut | undefined;
+  for (const m of messages) for (const p of m.parts) if (isToolUIPart(p) && getToolName(p) === "plan_upgrade" && p.state === "output-available" && !(p.output as ToolOut).error) plan = p.output as ToolOut;
+  if (!plan || (playerId && plan.playerId !== playerId)) {
+    return [{ label: "Ask me some questions", text: "Ask me a few questions and recommend a plan." }, ...(playerId ? [SESSION] : [])];
+  }
+  const said = new Set(messages.filter((m) => m.role === "user").flatMap((m) => m.parts.map((p) => (p.type === "text" ? p.text : ""))));
+  // While sessions are being reported, start the sentence for the stats not yet given.
+  const lastSaid = [...messages].reverse().find((m) => m.role === "user")?.parts.find((p) => p.type === "text");
+  const reported = lastSaid?.type === "text" ? heardStats(lastSaid.text) : {};
+  if (lastSaid?.type === "text" && (lastSaid.text === SESSION.text || Object.keys(reported).length)) {
+    const given = heardStats([...said].join(". "));
+    const fills: Reply[] = (plan.aimFor ?? [])
+      .map((line) => line.split(/\s+\d/)[0])
+      .filter((stat) => !Object.keys(given).some((k) => STAT_LABELS[k as StatKey].long === stat))
+      .slice(0, 3)
+      .map((stat) => ({ label: `${stat} is now…`, text: `${stat} is now `, fill: true }));
+    return lastSaid.text === SESSION.text ? fills : [{ label: "That's all, what next?", text: "That's all of them. What should I train next?" }, ...fills];
+  }
+  const other = styles.find((s) => s !== plan.role);
+  const nudge = Math.floor(plan.card?.ovrNow ?? 0) + 3;
+  return [
+    { label: "Why that coach?", text: "Physical or Technical for this style, and why?" },
+    ...(other ? [{ label: `Try ${other}`, text: `What if I make them a ${other} instead?` }] : []),
+    SESSION,
+    ...(plan.card?.ovrNow && (plan.plannedOvr ?? 0) > nudge ? [{ label: `Just reach ${nudge}`, text: `I only want to reach ${nudge} overall.` }] : []),
+  ].filter((r) => r.text === SESSION.text || !said.has(r.text));
+}
+
+/** Picked options, shown as the user's side of the conversation. */
+function answered(output: unknown) {
+  const a = (output as { answers?: Record<string, string | string[]> } | undefined)?.answers;
+  return a ? Object.values(a).flat().filter(Boolean).join(" · ") : "Skipped, you choose.";
+}
+
+const chipButton = "min-h-10 shrink-0 rounded-full border border-line bg-raised px-3.5 text-sm font-semibold text-ink-2 hover:border-accent hover:text-ink";
+
 const toolCalls = (messages: UIMessage[]) => {
   const from = messages.map((m) => m.role).lastIndexOf("user");
   return messages.slice(from + 1).reduce((n, m) => n + m.parts.filter(isToolUIPart).length, 0);
@@ -61,7 +106,7 @@ const transport = new DefaultChatTransport({
   },
 });
 
-export function CoachChat({ context, readSaved, playerName, onPlan }: { context: CoachContext; readSaved: () => Record<string, unknown>; playerName?: string; onPlan: (p: CoachPlanOutput, askedFrom: number | null) => void }) {
+export function CoachChat({ context, readSaved, playerName, styles, onPlan, onShowPlan }: { context: CoachContext; readSaved: () => Record<string, unknown>; playerName?: string; styles: string[]; onPlan: (p: CoachPlanOutput, askedFrom: number | null) => void; onShowPlan: () => void }) {
   useEffect(() => {
     bridge.context = context;
     bridge.saved = readSaved;
@@ -77,6 +122,7 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
   // Plans already on the page. Ones from a restored chat are never replayed over what the user has now.
   const applied = useRef(new Set<string>());
   const scroller = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     const stored = sanitizeStored(load(), true);
@@ -127,6 +173,12 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
     askedOn(context.playerId);
     void sendMessage({ text: t.slice(0, 1000) });
   };
+  const tap = (r: Reply) => {
+    if (!r.fill) return send(r.text);
+    // Several can be started in one go: "Speed is now 96, Acceleration is now 92".
+    setInput((v) => (v.trim() ? `${v.trim().replace(/[,.]$/, "")}, ${r.text}` : r.text));
+    box.current?.focus();
+  };
   const answer = (answers: Record<string, string | string[]> | null) => {
     if (!pending) return;
     const output = answers ? { answers } : { skipped: true, note: "The user skipped. Do not ask again: choose sensibly and say what you assumed." };
@@ -141,9 +193,18 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
     applied.current.clear();
   };
 
-  const suggestions = playerName
-    ? [`Make ${playerName} as fast as possible`, "Ask me questions and recommend a plan", "I've already upgraded this card. What next?", "Physical or Technical for this card?"]
-    : ["Help me choose how to upgrade a player", "I've got a half-upgraded striker. What next?", "What's the difference between Physical and Technical?"];
+  const openers: Reply[] = playerName
+    ? [
+        ...styles.map((s) => ({ label: s, text: `Make ${playerName} a ${s}.` })),
+        { label: "Not sure, ask me", text: "I'm not sure how to build them. Ask me about playing style and how I use them, then recommend a plan." },
+        SESSION,
+      ]
+    : [
+        { label: "Help me choose", text: "Help me choose how to upgrade a player." },
+        { label: "I'm part-way through", text: "I've got a half-upgraded player. What should I do next?" },
+        { label: "Physical vs Technical?", text: "What's the difference between Physical and Technical coaches?" },
+      ];
+  const replies = !busy && !pending && !error && last?.role === "assistant" ? followUps(messages, context.playerId, styles) : [];
 
   return (
     <section aria-label="Upgrade coach" className="flex h-[min(72dvh,640px)] min-h-96 flex-col rounded-xl border border-line bg-panel lg:h-[min(calc(100dvh-7rem),680px)]">
@@ -160,14 +221,14 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
       <div ref={scroller} aria-live="polite" aria-busy={busy} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">
         {messages.length === 0 && (
           <div>
-            <p className="text-sm text-ink-2">Say what you want this card to become, or tell me how far you have already upgraded it.</p>
-            <ul className="mt-3 space-y-1.5">
-              {suggestions.map((s) => (
-                <li key={s}>
-                  <button type="button" onClick={() => send(s)} className="min-h-11 w-full rounded-lg border border-line bg-raised px-3 py-2 text-left text-sm text-ink-2 hover:border-line-strong hover:text-ink">{s}</button>
-                </li>
+            <p className="w-fit max-w-[90%] rounded-xl rounded-tl-sm bg-raised px-3 py-2 text-sm text-ink">
+              {playerName ? `G'day! What kind of player do you want ${playerName} to be?` : "G'day! Who are we training? Search a player above, or tell me who and what you want from them."}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {openers.map((r) => (
+                <button key={r.label} type="button" onClick={() => send(r.text)} className={chipButton}>{r.label}</button>
               ))}
-            </ul>
+            </div>
           </div>
         )}
         {messages.map((m) => (
@@ -182,8 +243,8 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
               }
               if (!isToolUIPart(p)) return null;
               const name = getToolName(p);
-              const out = (p.state === "output-available" ? p.output : null) as { error?: string; playerId?: number; card?: { name: string }; plannedOvr?: number; cards?: unknown[]; ignoredStats?: string } | null;
-              if (name === "ask_user") return out ? <p key={i} className="text-xs text-ink-3">Thanks, noted your answers.</p> : null;
+              const out = (p.state === "output-available" ? p.output : null) as ToolOut | null;
+              if (name === "ask_user") return out ? <div key={i} className="flex justify-end"><p className="max-w-[85%] rounded-xl bg-accent-soft px-3 py-2 text-sm text-ink">{answered(out)}</p></div> : null;
               return (
                 <div key={i}>
                 <p className="flex items-center gap-1.5 text-xs text-ink-3">
@@ -192,6 +253,8 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
                     ? out ? `Found ${out.cards?.length ?? 0} cards` : "Searching cards"
                     : out ? (out.error ?? `Plan saved: ${out.card?.name}, ${out.plannedOvr?.toFixed(1)} OVR`) : "Working out the plan"}
                   {name === "plan_upgrade" && out?.playerId && out.playerId !== context.playerId && <Link href={`/upgrade?p=${out.playerId}`} className="ml-auto min-h-8 font-semibold text-accent underline">Open</Link>}
+                  {/* On a phone the plan is behind the chat tab. */}
+                  {name === "plan_upgrade" && !!out?.playerId && out.playerId === context.playerId && <button type="button" onClick={onShowPlan} className="ml-auto min-h-10 font-semibold text-accent underline lg:hidden">See plan</button>}
                 </p>
                 {out?.ignoredStats && <p className="mt-0.5 text-xs text-fair">{out.ignoredStats}</p>}
                 </div>
@@ -199,7 +262,7 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
             })}
           </div>
         ))}
-        {status === "submitted" && <p className="text-xs text-ink-3">Thinking…</p>}
+        {status === "submitted" && <p className="text-xs text-ink-3">Coach is thinking…</p>}
         {error && (
           <div role="alert" className="rounded-lg border border-low/40 bg-low/10 px-3 py-2 text-sm text-low">
             <p>{errorText(error)}</p>
@@ -208,11 +271,20 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
         )}
       </div>
 
+      {replies.length > 0 && (
+        <div role="group" aria-label="Suggested replies" className="flex gap-2 overflow-x-auto border-t border-line px-2.5 pt-2.5">
+          {replies.map((r) => (
+            <button key={r.label} type="button" onClick={() => tap(r)} className={chipButton}>{r.label}</button>
+          ))}
+        </div>
+      )}
+
       {pending && <QuestionDock key={pending.toolCallId} questions={pending.questions} onDone={answer} />}
 
-      <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="border-t border-line p-2.5">
+      <form onSubmit={(e) => { e.preventDefault(); send(input); }} className={replies.length ? "p-2.5" : "border-t border-line p-2.5"}>
         <div className="flex items-end gap-2 rounded-xl border border-line bg-sunk py-1 pl-2.5 pr-1 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25">
           <textarea
+            ref={box}
             value={input}
             rows={1}
             maxLength={1000}
@@ -224,7 +296,7 @@ export function CoachChat({ context, readSaved, playerName, onPlan }: { context:
                 send(input);
               }
             }}
-            placeholder={pending ? "Answer above, or skip" : "e.g. more pace, keep passing"}
+            placeholder={pending ? "Answer above, or skip" : replies.length ? "Or type a reply…" : "e.g. more pace, keep passing"}
             aria-label="Message the upgrade coach"
             className="field-sizing-content max-h-28 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-base placeholder:text-ink-3 disabled:opacity-60"
           />

@@ -3,7 +3,7 @@ import { Undo2 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { UpgradeLab } from "@/components/player/upgrade-lab";
-import { cleanGoal, comparePaths, decodeTargets, encodeTargets, planUpgrade, type Goal } from "@/lib/dls/coach";
+import { cleanGoal, comparePaths, decodeTargets, encodeTargets, planUpgrade, rolesFor, type Goal } from "@/lib/dls/coach";
 import { upgradeableStats, type Stats } from "@/lib/dls/stats";
 import { canDevelop, encodeBuild, toDisplay, type Build } from "@/lib/dls/upgrade";
 import { cn } from "@/lib/utils";
@@ -239,7 +239,7 @@ export function UpgradeWorkspace({ player, header }: { player: LabPlayer | null;
       </div>
 
       <aside className={cn("min-w-0 lg:sticky lg:top-20 lg:block", developable && tab !== "coach" && "hidden")}>
-        <CoachChat context={{ playerId: id, goal: current?.goal ?? null, now: plan?.now ?? null }} readSaved={allSaved} playerName={developable ? player?.name : undefined} onPlan={onCoachPlan} />
+        <CoachChat context={{ playerId: id, goal: current?.goal ?? null, now: plan?.now ?? null }} readSaved={allSaved} playerName={developable ? player?.name : undefined} styles={developable && player ? rolesFor(player.pos).map((r) => r.label) : []} onPlan={onCoachPlan} onShowPlan={() => setTab("plan")} />
       </aside>
     </div>
   );
