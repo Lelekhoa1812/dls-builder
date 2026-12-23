@@ -142,6 +142,7 @@ async function main() {
     sql.query("truncate player_versions, player_version_changes, player_version_new, seasons, events, drafts, classic_tours, teams"),
     sql.query("delete from game_versions where key not in (select key from sync_stage.game_versions)"),
     ...loads.filter((l) => cols.get(l.table)!.length).map((l) => sql.query(promote(l, cols.get(l.table)!))),
+    sql.query("select dls_fill_base_club()"),
     sql.query("insert into sync_runs (finished_at, counts, source) values (now(), $1, $2)", [JSON.stringify(manifest.counts), manifest.source]),
   ]);
   await flushCache();

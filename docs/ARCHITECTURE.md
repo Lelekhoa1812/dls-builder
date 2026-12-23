@@ -90,6 +90,16 @@ Stat changes are calculated from the stored snapshots (`player_versions`), not f
 
 `src/lib/dls/rewards.ts` decodes the game's own reward data for passes, events and drafts. Three-slot arrays are counts of common, rare and legendary items; this was checked against the source's readable labels for every event that has them. Medal rewards are stored bronze first. Events need a final, points, a streak or wins depending on their type, but every draft counts wins, cups included. Unknown entry rules show as "Another rule shown in the game" rather than being dropped.
 
+## Upgrade coach
+
+`src/lib/dls/coach.ts` is the planner: targets first, then the rest of the budget in proportion to the chosen style's weights. The page and the chat both call it. `/api/upgrade-chat` runs a `ToolLoopAgent` (at most 8 steps) with `find_player`, `plan_upgrade` and `ask_user`; the browser applies each returned plan to the page, with Undo. The card's real stats and current plan are put in the instructions on every request, and `statedStats` drops any "current stat" the user did not name and type, because a small model was seen inventing both.
+
+Coach groups and the random stat pick come from community guides, not from the publisher.
+
+## Club shown on special cards
+
+The source gives some special cards no club. `players.base_club` holds the club of the same person's standard card (same name, nation and birth date). It changes what is shown, not the club filters, so a squad is never filled with two cards of one player.
+
 ## Security
 
 - Every write endpoint validates input with zod and is rate limited per IP with Upstash.

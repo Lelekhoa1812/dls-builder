@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { CommandSearch } from "./command-search";
 import { ThemeToggle } from "./theme-toggle";
@@ -20,6 +21,13 @@ const NAV = [
 
 export function SiteHeader() {
   const path = usePathname();
+  const strip = useRef<HTMLElement>(null);
+  // On a phone the menu scrolls sideways: keep the current page's link in view.
+  useEffect(() => {
+    const nav = strip.current;
+    const on = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && on) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+  }, [path]);
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-2 px-4 sm:gap-4 lg:px-6">
@@ -64,19 +72,21 @@ export function SiteHeader() {
           <ThemeToggle />
         </div>
       </div>
-      <nav className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1.5 [scrollbar-width:none] xl:hidden" aria-label="Main">
+      <nav ref={strip} className="relative flex gap-1 overflow-x-auto border-t border-line px-3 py-1.5 [mask-image:linear-gradient(90deg,#000_calc(100%-28px),transparent)] [scrollbar-width:none] xl:hidden" aria-label="Main">
         {NAV.map((n) => {
           const on = path === n.href || path.startsWith(`${n.href}/`);
           return (
             <Link
               key={n.href}
               href={n.href}
+              aria-current={on ? "page" : undefined}
               className={cn("flex h-11 shrink-0 items-center rounded-md px-3 text-sm font-medium", on ? "bg-accent-soft text-accent" : "text-ink-2")}
             >
               {n.label}
             </Link>
           );
         })}
+        <span aria-hidden className="w-6 shrink-0" />
       </nav>
     </header>
   );

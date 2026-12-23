@@ -232,3 +232,17 @@ create index if not exists sessions_expires_idx on sessions (expires_at);
 -- Reviews keep the author's name as text. Older ones by people whose username is an email would show it, so use the public name.
 update player_reviews r set author = coalesce(u.display_name, 'Player ' || u.id)
 from users u where u.id = r.user_id and r.author like '%@%';
+
+-- Special cards arrive from the source without a club. Show the club of the same person's standard card.
+-- Display only: filters and club pages keep using team_name, so a squad is never filled with two cards of one player.
+alter table players add column if not exists base_club text;
+create or replace function dls_fill_base_club() returns void language sql as $$
+  update players s set base_club = (
+    select n.team_name from players n
+    where n.card_type = 'normal' and n.team_name <> 'Free Agent' and not n.hidden
+      and lower(n.display_name) = lower(s.display_name) and n.country is not distinct from s.country
+      and n.birth_year = s.birth_year and n.birth_month is not distinct from s.birth_month and n.birth_day is not distinct from s.birth_day
+    order by n.retired, n.id limit 1
+  ) where s.card_type <> 'normal' and s.team_name = 'Free Agent' and s.birth_year is not null
+$$;
+select dls_fill_base_club();

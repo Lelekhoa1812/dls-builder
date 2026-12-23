@@ -39,3 +39,13 @@ export async function tooManyReads(req: Request, bucket: string, perMinute = 240
   return limitLocal(bucket, ip, perMinute).success ? null : problem(429, "Too many requests. Try again in a minute.", {}, { "Retry-After": "60" });
 }
 export const readJson = (req: Request): Promise<unknown> => req.json().catch(() => null);
+/** readJson for bodies that have a sensible largest size. Too large reads as no body, which callers refuse. */
+export async function readJsonUpTo(req: Request, maxChars: number): Promise<unknown> {
+  const raw = await req.text().catch(() => "");
+  if (raw.length > maxChars) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}

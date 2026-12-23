@@ -10,7 +10,7 @@ import type { PlayerDetail, PlayerRow, Review, Team, VersionSnapshot } from "@/l
 
 /** The decimal overall is capped just under the next whole number, so a stored 77.000 on a 76 card still reads as 76.9. */
 export const LIST_COLUMNS = `id::int as id, display_name, name, fname, lname, pos, sec_pos, year, final_ovr, least(ovr_exact, final_ovr + 0.999) as ovr_exact, card_type,
-  team_name, team_id, country, flag_code, height, weight, birth_year, birth_month, birth_day, foot, stats, total_stat, on_market,
+  case when team_name = 'Free Agent' then coalesce(base_club, team_name) else team_name end as team_name, team_id, country, flag_code, height, weight, birth_year, birth_month, birth_day, foot, stats, total_stat, on_market,
   dynamic_level, has_photo, retired`;
 
 /**
@@ -72,7 +72,11 @@ function buildWhere(f: PlayerFilters) {
   if (f.country.length) where.push(`country = any(${p(f.country)})`);
   // Exclusions. A card with no club or country is not "in" an excluded one, so nulls are kept.
   if (f.notCard?.length) where.push(`card_type <> all(${p(f.notCard)})`);
-  if (f.notTeam?.length) where.push(`not coalesce(${inTeams(p(f.notTeam))}, false)`);
+  // A card shown with a borrowed club (see base_club) is excluded with that club, though it is not listed under it.
+  if (f.notTeam?.length) {
+    const n = p(f.notTeam);
+    where.push(`not coalesce(${inTeams(n)}, false) and not coalesce(base_club = any(${n}::text[]) and team_name = 'Free Agent', false)`);
+  }
   if (f.notCountry?.length) where.push(`coalesce(country, '') <> all(${p(f.notCountry)})`);
   if (f.foot) where.push(`foot = ${p(f.foot)}`);
   if (f.ovrMin != null) where.push(`final_ovr >= ${p(f.ovrMin)}`);
@@ -172,7 +176,7 @@ export async function getPlayer(id: number): Promise<PlayerDetail | null> {
   return cached(`player:${id}`, 3600, async () => {
     const rows = await query<PlayerDetail>(
       `select ${LIST_COLUMNS}, jersey_number, boot, game_version, synced_at,
-              (select json_build_object('id', t.id, 'slug', t.slug) from teams t where t.name = players.team_name limit 1) as club,
+              (select json_build_object('id', t.id, 'slug', t.slug) from teams t where t.name = case when players.team_name = 'Free Agent' then coalesce(players.base_club, players.team_name) else players.team_name end limit 1) as club,
               exists (select 1 from players q where q.country = players.country and not q.hidden and not q.retired) as has_nation_page
        from players where id = $1`,
       [id],
