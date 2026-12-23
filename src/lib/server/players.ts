@@ -293,6 +293,16 @@ export async function getTeamBySlug(slug: string): Promise<Team | null> {
   return cached(`team:${slug}`, 6 * 3600, async () => (await query<Team>(`select * from teams where slug = $1`, [slug]))[0] ?? null);
 }
 
+/** Cards store short club names ("A Madrid"), users type full ones ("Atlético Madrid"). The stored name, or the text as typed. */
+export async function clubName(text: string): Promise<string> {
+  const fold = (s: string) => asciiFold(s).replace(/[^a-z0-9]+/g, " ").trim();
+  const want = fold(text);
+  const teams = await getTeams();
+  const hit =
+    teams.find((t) => [t.name, t.full_name, t.slug].some((n) => fold(n) === want)) ?? teams.find((t) => want.length > 3 && fold(t.full_name).startsWith(want));
+  return hit?.name ?? text;
+}
+
 const GROUP_POS: Record<string, string[]> = {
   Goalkeepers: ["GK"],
   Defenders: ["CB", "LB", "RB", "LWB", "RWB"],

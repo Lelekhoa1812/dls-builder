@@ -129,3 +129,12 @@ Browser (useChat) ──POST /api/chat──▶ ToolLoopAgent (AI SDK 7) ──�
 - **Bounds**: 2,000 characters per message, 24 requests per minute per IP (Upstash), 55 s total per request, 1,800 output tokens per step.
 - **Name matching**: clubs are stored abbreviated, so team, country and card names are fuzzily resolved (`src/lib/chat/match.ts`) and every search reports how each parameter was applied and resolved, plus which filter to drop when nothing matches.
 - **Tests**: `pnpm test` runs unit tests and live-database tool tests (needs `DATABASE_URL`). Set `CHAT_MOCK=1` (never honoured in production) to drive the UI with a scripted stand-in model.
+
+## Page agents
+
+Scout (players, clubs, nations), Compare analyst, Update analyst (versions) and Rewards guide (seasons) share one route, `/api/agents/[agent]`, and one panel, `src/components/agents/agent-dock.tsx`. Each agent is a file in `src/lib/agents/` with instructions, tools and a page context; `meta.ts` says which paths it serves.
+
+- Tools return an `AgentView` (players, figures, link, suggested replies) built from the database. The panel draws it, so names and numbers never depend on the model.
+- The free model is weak at arithmetic and at tool input, so tools hand it finished figures and tolerate mangled arguments.
+- To add an agent: add its entry to `meta.ts`, its file to `src/lib/agents/`, and register it in `registry.ts`.
+- Limits: 30 messages a minute and 300 a day per IP, six steps and three tool calls per reply.
