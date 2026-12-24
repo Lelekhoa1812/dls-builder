@@ -131,6 +131,37 @@ async function resolveStored(input: { team?: string[]; country?: string[]; card?
 
 const withoutPlayer = (s: SquadState, id: number): SquadState => ({ ...s, slots: s.slots.map((x) => (x?.id === id ? null : x)), bench: s.bench.filter((x) => x.id !== id) });
 
+type Apply = { formation?: string; slots?: { slot: number | string; playerId: number | string }[]; bench?: (number | string)[] };
+type Part = { type: string; state?: string; output?: unknown };
+
+/**
+ * The model applies a solved lineup by retyping up to 19 card ids, and a weak model gets some wrong: a random card then
+ * takes the slot. When what it sent is recognisably a plan the optimiser or planner returned this turn, apply that plan
+ * itself. A lineup that differs in more than a few places is the model's own choice and is left alone.
+ */
+export function exactApply(input: unknown, messages: { role: string; parts: Part[] }[]): unknown {
+  const asked = input as Apply | null;
+  if (!asked?.slots?.length) return input;
+  const since = messages.slice(messages.map((m) => m.role).lastIndexOf("user") + 1);
+  const plans = since
+    .flatMap((m) => m.parts)
+    .filter((p) => /^tool-(optimize_xi|what_if|plan_lineup)$/.test(p.type))
+    .flatMap((p) => {
+      const o = p.output as { apply?: Apply; options?: { apply?: Apply }[] } | undefined;
+      return [o?.apply, ...(o?.options ?? []).map((x) => x.apply)];
+    })
+    .filter((a): a is Apply => !!a?.slots?.length);
+  const sent = new Set(asked.slots.map((x) => `${Number(x.slot)}:${Number(x.playerId)}`));
+  const scored = plans
+    .filter((a) => !asked.formation || a.formation === asked.formation)
+    .map((a) => ({ a, same: a.slots!.filter((x) => sent.has(`${Number(x.slot)}:${Number(x.playerId)}`)).length }))
+    // The newest plan wins a tie.
+    .reverse()
+    .sort((x, y) => y.same - x.same);
+  const best = scored[0];
+  return best && best.same >= Math.max(1, Math.ceil(best.a.slots!.length * 0.6)) ? { ...best.a, ...(asked as { name?: string }).name ? { name: (asked as { name?: string }).name } : {} } : input;
+}
+
 /** Executes one builder tool in the browser. Returns the model-facing result; throws on failure. */
 /** Runs a builder tool and, when it changed the squad, adds the before/after overall so the model reports the real delta. */
 export async function runClientTool(name: ClientToolName, rawInput: unknown, c: BuilderController): Promise<unknown> {

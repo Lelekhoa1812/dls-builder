@@ -3,7 +3,7 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, isToolUIPart, getToolName, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
 import { ArrowDown, ArrowUp, SquarePen, Sparkles, Square, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addPlayerToSquad, isClientTool, mirrorSearchToPicker, runClientTool, serialQueue, snapshotSquad, summarise, type BuilderController, type PickerFilters, type PickerState } from "@/lib/chat/client-tools";
+import { addPlayerToSquad, exactApply, isClientTool, mirrorSearchToPicker, runClientTool, serialQueue, snapshotSquad, summarise, type BuilderController, type PickerFilters, type PickerState } from "@/lib/chat/client-tools";
 import { CONTINUE_TEXT, RETRY_MARK, SEND_LIMIT, STATE_MARK, SUMMARY_MARK, STEER_READONLY_TEXT, hiddenUserText, isReadonlySteer, leakedToolCall, loadSquadSnapshots, safeToSteer, saveSquadSnapshots, trimSnapshots, truncateBefore, unfinishedTurn, boundHistory, modelHistory, hasStuckTool, isAsking, lastTypedIndex, loadChat, resumePoint, sanitizeStored, saveChat, slimMessages, toolCallsThisTurn } from "@/lib/chat/history";
 import type { SquadState } from "@/lib/dls/squad";
 
@@ -111,6 +111,8 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
   const [away, setAway] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  // The tool handler runs outside render, so it reads the newest messages from here.
+  const latest = useRef<Parameters<typeof exactApply>[1]>([]);
   const { messages, setMessages, sendMessage, addToolOutput, status, error, stop, regenerate, clearError } = useChat({
     id: "dls-squad-assistant",
     transport,
@@ -132,7 +134,8 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
         let result: object;
         try {
           const c: BuilderController = { ...ctl.current, getSquad: () => ctl.current.getSquad(), setSquad: (s, l) => live().setSquad(s, l), undo: () => live().undo(), showInPicker: (o) => live().showInPicker(o) };
-          result = { output: await runClientTool(name, toolCall.input, c) };
+          const args = name === "apply_lineup" ? exactApply(toolCall.input, latest.current) : toolCall.input;
+          result = { output: await runClientTool(name, args, c) };
         } catch (e) {
           result = { state: "output-error", errorText: e instanceof Error ? e.message.slice(0, 300) : "Failed" };
         }
@@ -144,6 +147,9 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
       });
     },
   });
+  useEffect(() => {
+    latest.current = messages as never;
+  }, [messages]);
 
   // Restore the conversation and the mission once, after mount.
   useEffect(() => {

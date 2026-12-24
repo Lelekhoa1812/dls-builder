@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { exactApply } from "../src/lib/chat/client-tools";
 import { assessFormation, keepEveryone } from "../src/lib/chat/formation-info";
 import { RATING_FIRST, aboutOwnPlayers, solveFormation, wantsMaxRating } from "../src/lib/chat/optimize";
 import { serverToolInputs } from "../src/lib/chat/schemas";
@@ -59,4 +60,15 @@ test("everyday phrasings reach the user's own players, and other squads do not",
 test("odd values from the model still parse", () => {
   const out = serverToolInputs.optimizeXi.parse({ fromSquad: "yes", priority: "Max", speedWeight: null, formations: "4-3-3" });
   assert.deepEqual([out.fromSquad, out.priority, out.speedWeight, out.formations], [true, "rating", undefined, ["4-3-3"]]);
+});
+
+test("exactApply replaces a mistyped copy of the optimiser's lineup and leaves a different lineup alone", () => {
+  const plan = { formation: "3-5-2", slots: Array.from({ length: 11 }, (_, i) => ({ slot: i, playerId: 100 + i })), bench: [200], replace: true };
+  const messages = [{ role: "user", parts: [{ type: "text" }] }, { role: "assistant", parts: [{ type: "tool-optimize_xi", output: { apply: plan } }] }];
+  const typo = { formation: "3-5-2", replace: true, slots: plan.slots.map((s) => (s.slot === 6 ? { slot: 6, playerId: 9999 } : s)) };
+  assert.deepEqual(exactApply(typo, messages), plan);
+  const own = { formation: "3-5-2", slots: [{ slot: 6, playerId: 9999 }] };
+  assert.equal(exactApply(own, messages), own);
+  const earlier = [...messages, { role: "user", parts: [{ type: "text" }] }];
+  assert.equal(exactApply(typo, earlier), typo);
 });
