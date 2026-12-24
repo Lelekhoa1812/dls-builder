@@ -1,5 +1,6 @@
-import { FORMATIONS, FORMATION_TABS, positionGroup, slotFit, type Fit } from "@/lib/dls/formations";
+import { FORMATIONS, FORMATION_TABS, positionGroup, type Fit } from "@/lib/dls/formations";
 import type { PlayerRow } from "@/lib/dls/types";
+import { RATING_FIRST, solveFormation } from "./optimize";
 
 const FAMILY_NOTES: Record<string, { style: string; strengths: string; weaknesses: string; wants: string }> = {
   "4": {
@@ -78,35 +79,40 @@ export function describeFormation(name: string) {
 export function listFormationsCompact() {
   return FORMATION_TABS.map((t) => ({
     tab: t.key,
-    formations: t.names.map((n) => ({ name: n, shape: SHAPE_NOTES[n] ?? "" })),
+    formations: t.names.map((n) => ({ name: n, roles: FORMATIONS[n].map((s) => s.role).join(" "), shape: SHAPE_NOTES[n] ?? "" })),
   }));
 }
 
-const FIT_RANK: Record<Fit, number> = { natural: 0, secondary: 1, adapted: 2, out: 3 };
-
 /**
- * Best-effort assignment of a set of players to a formation's slots, preferring natural fits. Greedy over
- * (player, slot) pairs by fit quality then OVR, which matches how people fill the pitch by hand.
+ * The best a set of players can do in one formation: an exact assignment (not one slot at a time), so nobody is left out
+ * because an earlier pick took the only position someone else could play. Highest OVR starts; fit breaks ties.
  */
 export function assessFormation(formation: string, players: PlayerRow[]) {
-  const slots = FORMATIONS[formation];
-  const pairs: { pi: number; si: number; fit: Fit }[] = [];
-  players.forEach((p, pi) => slots.forEach((s, si) => pairs.push({ pi, si, fit: slotFit(s.role, p.pos, p.sec_pos) })));
-  pairs.sort((a, b) => FIT_RANK[a.fit] - FIT_RANK[b.fit] || Number(players[b.pi].ovr_exact ?? players[b.pi].final_ovr) - Number(players[a.pi].ovr_exact ?? players[a.pi].final_ovr));
-  const usedP = new Set<number>();
-  const usedS = new Set<number>();
+  const solved = solveFormation(formation, players, 0, "adapted", 0, { penalty: RATING_FIRST });
   const counts: Record<Fit, number> = { natural: 0, secondary: 0, adapted: 0, out: 0 };
   const placed: { slot: number; role: string; playerId: number; fit: Fit }[] = [];
-  for (const { pi, si, fit } of pairs) {
-    if (usedP.has(pi) || usedS.has(si)) continue;
-    if (fit === "out") continue;
-    usedP.add(pi);
-    usedS.add(si);
-    counts[fit]++;
-    placed.push({ slot: si, role: slots[si].role, playerId: players[pi].id, fit });
+  for (const s of solved.slots) {
+    if (!s.player || !s.fit) continue;
+    counts[s.fit]++;
+    placed.push({ slot: s.slot, role: s.role, playerId: s.player.id, fit: s.fit });
   }
-  const unplaced = players.filter((_, i) => !usedP.has(i)).map((p) => p.id);
-  const emptyRoles = slots.map((s, i) => ({ i, role: s.role })).filter((s) => !usedS.has(s.i)).map((s) => s.role);
-  const score = counts.natural * 3 + counts.secondary * 2.5 + counts.adapted * 1.5 - unplaced.length * 0.5;
-  return { formation, counts, placed, unplaced, emptyRoles, score };
+  const seated = new Set(placed.map((x) => x.playerId));
+  const unplaced = players.filter((p) => !seated.has(p.id)).map((p) => p.id);
+  const emptyRoles = solved.slots.filter((s) => !s.player).map((s) => s.role);
+  return { formation, counts, placed, unplaced, emptyRoles, avgOvr: solved.avgOvr, score: solved.score };
+}
+
+/**
+ * Players who fit neither the XI nor the bench go into empty slots, out of position: showing them there beats losing them.
+ * Mutates and returns `slots`; `bench` is what is left, at most `benchSize`.
+ */
+export function keepEveryone<T>(slots: (T | null)[], spare: T[], benchSize: number) {
+  let extra = spare.length - benchSize;
+  const bench = [...spare];
+  for (let i = slots.length - 1; i >= 0 && extra > 0; i--) {
+    if (slots[i]) continue;
+    slots[i] = bench.pop()!;
+    extra--;
+  }
+  return { slots, bench: bench.slice(0, benchSize) };
 }

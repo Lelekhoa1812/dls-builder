@@ -146,7 +146,7 @@ const slotRule = z.object({
 const emphasisStat = z.enum(["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh", "height"]);
 const optimizeFields = {
   ...Object.fromEntries(Object.entries(filterFields).filter(([k]) => k !== "pos")),
-  speedWeight: num(0, 1).optional().describe("How much speed counts against OVR. 1 = fastest, 0 = highest OVR, 0.5 = balanced. If the request names speed AND OVR (fastest and max OVR, quick but strong), use 0.5. Use 1 only when OVR is not mentioned; use 0 only when speed is not mentioned."),
+  speedWeight: z.preprocess((v) => (v === null || v === "" ? undefined : v), num(0, 1).optional()).optional().describe("How much speed counts against OVR. 1 = fastest, 0 = highest OVR, 0.5 = balanced. If the request names speed AND OVR (fastest and max OVR, quick but strong), use 0.5. Use 1 only when OVR is not mentioned; use 0 only when speed is not mentioned."),
   emphasis: z
     .array(
       z.object({
@@ -158,8 +158,11 @@ const optimizeFields = {
     .max(4)
     .optional()
     .describe("Other goals beyond speed: strong defence (str, DEF), tall XI (height), creative midfield (pas+con, MID), clinical attack (sho, ATT). Combine freely."),
+  fromSquad: z.preprocess((v) => (v == null || v === "" ? undefined : /^(true|yes|1)$/i.test(String(v)) ? true : /^(false|no|0)$/i.test(String(v)) ? false : v), z.boolean().optional()).optional().describe("true = use ONLY the players already in the user's squad (XI and bench): which formation and arrangement gets the most from them. false = search the whole database."),
+  onlyPlayers: names.optional().describe("Use ONLY these named players (a list the user typed) and arrange them in the best formation."),
+  priority: z.preprocess((v) => (v == null || v === "" ? undefined : /rat|max|ovr|high/i.test(String(v)) ? "rating" : String(v).toLowerCase()), z.enum(["rating", "balanced"]).optional()).optional().describe("rating = highest squad OVR wins and position fit only breaks ties (use for 'maximise the rating'). balanced (default) = prefer natural positions, giving up a little OVR for them."),
   maxFit: z.enum(["natural", "secondary", "adapted"]).optional().describe("Default adapted (natural, second and close-neighbour positions). natural = only listed positions, secondary = also a listed second position."),
-  formations: z.array(formationName).optional().describe("Formations to try. Default: every formation in the game."),
+  formations: z.preprocess((v) => (typeof v === "string" ? v.replace(/[\[\]"']/g, "").split(/\s*,\s*/).filter(Boolean) : (v ?? undefined)), z.array(formationName).optional()).optional().describe("Formations to try. Default: every formation in the game."),
   benchSize: num(0, 8).optional(),
   maxPerTeam: z.coerce.number().int().min(1).max(11).optional().describe("At most this many players from one club (1 = every player from a different club). Cards with no club do not count as one club."),
   maxPerCountry: z.coerce.number().int().min(1).max(11).optional().describe("At most this many players of one nationality (1 = a different country for every player)."),

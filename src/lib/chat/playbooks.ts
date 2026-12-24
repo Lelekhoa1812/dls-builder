@@ -20,6 +20,11 @@ const PLAYBOOKS: Playbook[] = [
     hint: "NOT IN THE DATABASE: cards hold no appearance, family, honours, real transfers or biography. Do NOT filter by guesswork. Plan: web_search once or twice (it returns playersInDatabase, names already linked to cards), web_read one good page with focus words if the excerpts are thin, then verify the shortlist with find_players or get_players and answer with only players the sources actually support. Say plainly which part is web-sourced and cite URLs. Search the real world, not the game ('famous bald footballers list', not 'bald DLS players'): DLS cards are real players. Stop after at most 3 web calls; if the sources do not settle it, say so.",
   },
   {
+    id: "own-players",
+    test: /\b(my|these|current|listed|existing)\s+(\w+\s+)?(players|squad|team|xi|line-?up)\b[^]*\b(formations?|ratt?ing|ovr|arrange|optimi[sz]e)\b|\b(formations?|max(imi[sz]e)?)\b[^]*\b(my|these|current|listed|existing)\s+(\w+\s+)?(players|squad|team|xi)\b/i,
+    hint: "OWN PLAYERS: unless they ask for new signings, call optimize_xi ONCE with fromSquad:true (priority 'rating' for a rating goal) and every formation, then apply_lineup. It overrides any hint to search the database.",
+  },
+  {
     id: "best-xi",
     test: /\b(xi|team|squad|line-?up|eleven)\b(?=[^]*\b(best|strong(est)?|highest|top|max(imum|imi[sz]e)?|optimal|optimi[sz]e[ds]?|dream|ultimate|perfect|fastest|quickest|tallest|as (good|strong|fast) as possible|clinical|tall|fast)\b)|\b(best|strongest|highest|max|optimal|dream|ultimate|perfect)\b[^.?!]{0,50}\b(xi|team|squad|line-?up|eleven)\b|\b(any|every|all|which|best) formations?\b/i,
     hint: "WHOLE XI: call optimize_xi ONCE with every formation (omit formations unless they named some), then apply_lineup with its apply object. Express their limits as parameters: country/team/age/market filters, maxFit (natural/secondary/adapted), maxPerTeam or maxPerCountry for 'one per club/country', mustInclude / exclude for named players, emphasis for 'tall defenders', 'strong attack', 'creative midfield', speedWeight for pace. Per-position needs go in slotRules (e.g. CBs over 188 cm, one pinned star, a looser fit for one role); to change only some slots use onlySlots. Report avgOvr, the formation ranking (allFormations), fit mix and what any rule cost.",

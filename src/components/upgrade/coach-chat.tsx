@@ -362,7 +362,7 @@ export function CoachChat({ context, readSaved, playerName, styles, advice, onSt
             }}
             placeholder={pending ? "Answer above, or skip" : replies.length ? "Or type a reply…" : "e.g. more pace, keep passing"}
             aria-label="Message the upgrade coach"
-            className="field-sizing-content max-h-28 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-base placeholder:text-ink-3 focus-visible:outline-none! disabled:opacity-60"
+            className="field-sizing-content max-h-28 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-base placeholder:text-ink-3 disabled:opacity-60"
           />
           {busy ? (
             <button type="button" onClick={() => void stop()} aria-label="Stop" className="grid size-10 shrink-0 place-items-center rounded-lg bg-raised text-ink hover:bg-hover"><Square className="size-3.5 fill-current" /></button>

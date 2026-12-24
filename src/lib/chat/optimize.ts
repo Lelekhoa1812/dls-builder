@@ -36,9 +36,14 @@ export type Constraints = {
   pins?: Map<number, number>;
   /** A different objective for some slots (a rule's own speed or stat emphasis). Return undefined to use the XI-wide one. */
   slotObjective?: (slot: number, role: string) => Objective | undefined;
+  /** Points taken off for each kind of fit. Default favours natural positions; RATING_FIRST only uses fit to break ties. */
+  penalty?: Penalty;
 };
 
-const PENALTY: Record<Exclude<Fit, "out">, number> = { natural: 0, secondary: 2, adapted: 5 };
+type Penalty = Record<Exclude<Fit, "out">, number>;
+const PENALTY: Penalty = { natural: 0, secondary: 2, adapted: 5 };
+/** The builder's squad overall is a plain mean of OVR, so "maximise the rating" must not trade OVR away for a tidier fit. */
+export const RATING_FIRST: Penalty = { natural: 0, secondary: 0.001, adapted: 0.002 };
 const ALLOWED: Record<MaxFit, Fit[]> = { natural: ["natural"], secondary: ["natural", "secondary"], adapted: ["natural", "secondary", "adapted"] };
 /** Cost of a pairing that is not allowed. Large enough that the solver never picks it while a legal pairing exists. */
 const FORBID = 1e6;
@@ -185,6 +190,8 @@ export function solveFormation(formation: string, pool: PlayerRow[], objective: 
   const players = dedupeByPerson(pool, obj, lock).filter((p) => !cons.exclude?.has(p.id) || pinIds.has(p.id));
   const allowed = new Set(ALLOWED[maxFit]);
   const pins = cons.pins ?? new Map<number, number>();
+  const penalty = cons.penalty ?? PENALTY;
+  const worth = (p: PlayerRow, fit: Fit, so: Objective, role: string) => baseValue(p, so, groupOfRole(role)) - (fit === "out" ? OUT_PENALTY : penalty[fit]);
   const pinnedIds = new Set(pins.values());
   const cost: number[][] = roles.map((r, i) =>
     Array.from({ length: Math.max(players.length, roles.length) }, (_, j) => {
@@ -194,12 +201,12 @@ export function solveFormation(formation: string, pool: PlayerRow[], objective: 
       const pin = pins.get(i);
       const so = cons.slotObjective?.(i, r.role) ?? obj;
       // A pinned slot takes its card at any fit and nobody else; a pinned card sits nowhere else.
-      if (pin != null) return p.id === pin ? -(baseValue(p, so, groupOfRole(r.role)) - (fit === "out" ? OUT_PENALTY : PENALTY[fit]) + PIN_BONUS) : FORBID;
+      if (pin != null) return p.id === pin ? -(worth(p, fit, so, r.role) + PIN_BONUS) : FORBID;
       if (pinnedIds.has(p.id)) return FORBID;
       // A card the user asked for may be seated by any legal fit, even when the rest of the XI must be natural.
       if (fit === "out" || (!allowed.has(fit) && !lock.has(p.id))) return FORBID;
       if (cons.eligible && !cons.eligible(i, r.role, p)) return FORBID;
-      return -(valueOf(p, fit, so, groupOfRole(r.role)) + (lock.has(p.id) ? LOCK_BONUS : 0));
+      return -(worth(p, fit, so, r.role) + (lock.has(p.id) ? LOCK_BONUS : 0));
     }),
   );
   const cols = cost[0].length;
@@ -249,7 +256,7 @@ export function solveFormation(formation: string, pool: PlayerRow[], objective: 
     }
     const fit = slotFit(r.role, p.pos, p.sec_pos);
     const so = cons.slotObjective?.(i, r.role) ?? obj;
-    const value = fit === "out" ? baseValue(p, so, groupOfRole(r.role)) - OUT_PENALTY : valueOf(p, fit, so, groupOfRole(r.role));
+    const value = worth(p, fit, so, r.role);
     used.add(p.id);
     score += value;
     return { slot: i, role: r.role, player: p, fit, value };
@@ -298,4 +305,22 @@ export function namesSpeedAndOvr(text: string): boolean {
   const speed = /\b(fast|fastest|faster|speed|speedy|quick|quickest|quicker|pace|pacey)\b/i.test(text);
   const ovr = /\b(ovr|overall|rating|ratings)\b|\bmax(?:imi[sz]e)?\s+(?:out\s+)?(?:the\s+)?ovr/i.test(text);
   return speed && ovr;
+}
+
+const SPEED_WORDS = /\b(fast|fastest|faster|speed|speedy|quick|quickest|quicker|pace|pacey)\b/i;
+
+/** The user wants the highest squad rating: fit should only break ties. Speed alongside rating stays a balanced request. */
+export function wantsMaxRating(text: string): boolean {
+  if (SPEED_WORDS.test(text) || /\b(don'?t|do not|not)\s+(care|want|need)\b[^.?!]{0,30}\b(ratings?|ovr|overall|max)/i.test(text)) return false;
+  return /\b(maxx?\w{0,5}|mazimi[sz]e|highest|top|best|strongest|boost|raise|increase)\b[^.?!]{0,40}\b(ratt?(ings?|ed)|ovr|overall)\b|\b(ratt?ing|ovr|overall)\b[^.?!]{0,20}\b(max|highest|as high)|\b(as high|highest)[^.?!]{0,20}\b(rating|ovr)|\bstrongest (possible )?(xi|team|squad|line-?up|eleven)\b/i.test(text);
+}
+
+/** The request is about players the user already has, not a search for new ones. */
+export function aboutOwnPlayers(text: string): boolean {
+  if (/\b(sign|buy|add|new players?|better players?|database|any player|replace|transfer|market|build|dream|from scratch|in the game|in the world|all( the)? players|players from|league)\b/i.test(text)) return false;
+  const noun = "(players|squad|team|xi|line-?up|eleven|lads|boys|guys|fellas|side|11)";
+  // "the Spain squad" is someone else's, so after "the" the noun must follow directly.
+  const mine = new RegExp(`\\b(my|these|current|listed|existing|this)\\s+((best|whole|current|own)\\s+)?${noun}\\b|\\bthe\\s+(current\\s+|listed\\s+)?(players|squad)\\b(?!\\s+(from|of))|\\bwhat i'?(ve)? (got|have)\\b|\\bplayers? (i (have|own|listed|picked)|already)\\b|\\b(listed|current) players\\b`, "i").test(text);
+  const formation = /\b(formations?|shape)\b|\b\d-\d(-\d){1,3}\b|\b[345][1-5]{2,3}\b/i.test(text);
+  return (mine && (formation || wantsMaxRating(text) || /\b(arrange|rearrange|optimi[sz]e|best (xi|11|eleven|team)|faster|fastest|speed)\b/i.test(text))) || (formation && wantsMaxRating(text));
 }

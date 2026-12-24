@@ -9,7 +9,7 @@ import { squadSnapshotSchema } from "@/lib/chat/schemas";
 import { clientToolDefs, createServerTools, hydrateSquad, newToolContext, type ToolContext } from "@/lib/chat/server-tools";
 import { isChurning, planProgress, playbookHint, withHint } from "@/lib/chat/playbooks";
 import { EDIT_TOOLS, MAX_SOLVES, MAX_WEB_PER_REQUEST, SOLVE_TOOLS, STALL_STOP_AT, isReadOnlyAsk, searchStall, stallHint, webCallsThisTurn, xiPhase } from "@/lib/chat/gates";
-import { namesSpeedAndOvr } from "@/lib/chat/optimize";
+import { aboutOwnPlayers, namesSpeedAndOvr, wantsMaxRating } from "@/lib/chat/optimize";
 import { clientFingerprint, limit } from "@/lib/server/ratelimit";
 
 export const maxDuration = 300;
@@ -88,6 +88,9 @@ export async function POST(req: Request) {
   if (users.some((m) => typedText(m).length > MAX_TEXT)) return json(`Messages are limited to ${MAX_TEXT} characters.`, 413, "too_long");
   const toolPartsThisTurn = messages.slice((typedIdx >= 0 ? typedIdx : lastUserIdx) + 1).reduce((n, m) => n + m.parts.filter((p) => p.type.startsWith("tool-")).length, 0);
   toolCtx.xiBalanced = namesSpeedAndOvr(typed);
+  toolCtx.maxRating = wantsMaxRating(typed);
+  // Only with a full team on the pitch: with fewer, "maximise my squad" means fill it from the database.
+  toolCtx.ownPlayers = !!squadState && squadState.slots.filter(Boolean).length + squadState.bench.length >= 11 && aboutOwnPlayers(typed);
   toolCtx.namedFormations = FORMATION_NAMES.filter((n) => new RegExp(`(^|[^\\d-])${n.replace(/-/g, "[-\\s]?")}($|[^\\d-])`).test(typed));
   if (toolPartsThisTurn > MAX_TOOL_PARTS_PER_TURN) return json("That took more steps than I allow for one request. Try a narrower ask.", 422, "step_limit");
 
@@ -119,6 +122,8 @@ export async function POST(req: Request) {
       if (stepNumber === 0 && !nudged && lastIsUser(messages) && isSatisfiedMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
       // "Remember ..." must be saved before the model can claim it was: force that single call first.
       if (stepNumber === 0 && !nudged && lastIsUser(messages) && isRememberMessage(typed)) return { ...(trimmed ? { messages: trimmed } : {}), toolChoice: { type: "tool" as const, toolName: "update_mission" }, activeTools: ["update_mission"] as never };
+      // Arranging the user's own players needs only the optimiser: a far smaller prompt, and no drifting into searches.
+      if (stepNumber === 0 && !nudged && lastIsUser(messages) && toolCtx.ownPlayers && !readOnly) return { ...(trimmed ? { messages: trimmed } : {}), activeTools: ["optimize_xi", "what_if", "ask_user"] as never };
       // A whole-XI plan from optimize_xi is final: apply it once, then only report. No second search or build for the same XI.
       const xi = xiPhase(messages);
       // Tools withheld for the whole request: edits on a pure lookup, and the web once its budget is spent.

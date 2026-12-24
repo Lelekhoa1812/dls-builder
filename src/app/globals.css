@@ -131,6 +131,13 @@ html { scroll-padding-top: 124px; scroll-padding-bottom: 96px; }
   outline-offset: 2px;
   border-radius: 6px;
 }
+/*
+ * Text fields draw their own focus: a coloured border, or a ring on the box around them. The outline on top of that reads
+ * as a second box. Transparent rather than removed, so forced-colours mode still shows it.
+ */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea):focus-visible {
+  outline-color: transparent;
+}
 input,
 textarea,
 select {

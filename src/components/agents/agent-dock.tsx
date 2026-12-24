@@ -228,7 +228,7 @@ function Chat({ meta, open, onClose }: { meta: AgentMeta; open: boolean; onClose
             }}
             placeholder="Ask anything about this page"
             aria-label={`Message the ${meta.title}`}
-            className="field-sizing-content max-h-28 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-base placeholder:text-ink-3 focus-visible:outline-none!" // ui-lint: ignore focus-removed
+            className="field-sizing-content max-h-28 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2 text-base placeholder:text-ink-3"
           />
           {busy ? (
             <button type="button" onClick={() => void stop()} aria-label="Stop" className="grid size-10 shrink-0 place-items-center rounded-lg bg-raised hover:bg-hover"><Square className="size-3.5 fill-current" /></button>

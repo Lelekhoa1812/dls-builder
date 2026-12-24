@@ -130,6 +130,10 @@ Browser (useChat) ──POST /api/chat──▶ ToolLoopAgent (AI SDK 7) ──�
 - **Name matching**: clubs are stored abbreviated, so team, country and card names are fuzzily resolved (`src/lib/chat/match.ts`) and every search reports how each parameter was applied and resolved, plus which filter to drop when nothing matches.
 - **Tests**: `pnpm test` runs unit tests and live-database tool tests (needs `DATABASE_URL`). Set `CHAT_MOCK=1` (never honoured in production) to drive the UI with a scripted stand-in model.
 
+## Squad assistant: the user's own players
+
+`optimize_xi` has three player pools: the whole database, `fromSquad` (only the XI and bench on the pitch) and `onlyPlayers` (names the user typed). The own-player pools solve all formations exactly and keep every player who does not start on the bench. `priority: "rating"` reduces the position-fit penalty to a tie-break, because the builder's squad overall is a plain mean of OVR. The route turns both on from the typed text (`aboutOwnPlayers`, `wantsMaxRating`) when at least 11 cards are on the pitch and no database filter is given. `rank_formations` and `set_formation auto` use the same exact assignment.
+
 ## Page agents
 
 Scout (players, clubs, nations), Compare analyst, Update analyst (versions) and Rewards guide (seasons) share one route, `/api/agents/[agent]`, and one panel, `src/components/agents/agent-dock.tsx`. Each agent is a file in `src/lib/agents/` with instructions, tools and a page context; `meta.ts` says which paths it serves.

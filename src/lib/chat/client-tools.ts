@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { FORMATIONS, FORMATION_NAMES, slotFit, isFormation } from "@/lib/dls/formations";
-import { assessFormation } from "./formation-info";
+import { assessFormation, keepEveryone } from "./formation-info";
 import { BENCH_SIZE, emptySquad, squadRatings, type SquadState } from "@/lib/dls/squad";
 import type { PlayerRow } from "@/lib/dls/types";
 import { age } from "@/lib/utils";
@@ -207,8 +207,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
         const slots: (PlayerRow | null)[] = Array(11).fill(null);
         for (const x of a.placed) slots[x.slot] = byId.get(x.playerId) ?? null;
         const placedIds = new Set(a.placed.map((x) => x.playerId));
-        const bench = have.filter((p) => !placedIds.has(p.id)).slice(0, BENCH_SIZE);
-        s = { ...cur, formation, slots, bench };
+        s = { ...cur, formation, ...keepEveryone(slots, have.filter((p) => !placedIds.has(p.id)), BENCH_SIZE) };
       }
       c.setSquad(s, `Formation ${formation}`);
       return { ok: true, formation, ...(auto ? { pickedAutomatically: true, topCandidates: auto } : {}), squad: summarise(s) };
