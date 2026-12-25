@@ -50,7 +50,7 @@ export async function pickerParams(input: PickerFilters): Promise<{ fp: Record<s
 }
 
 /** Filters the assistant can search by that the picker has no control for. Mirroring such a search would show a list that does not match. */
-const PICKER_CANNOT_SHOW = ["nameStarts", "nameEnds", "firstStarts", "lastStarts", "nameNot", "nameLenMin", "nameLenMax", "weightMin", "weightMax", "jersey", "birthMonth", "hasSecPos", "maxStats", "mix", "retiredOnly", "notTeam", "notCountry", "notCard", "onePerPlayer", "emphasis", "maxPerTeam", "maxPerCountry", "mustInclude", "exclude", "keepCurrent", "slotRules", "keepSlots", "onlySlots", "countOnly", "facet"] as const;
+const PICKER_CANNOT_SHOW = ["nameStarts", "nameEnds", "firstStarts", "lastStarts", "nameNot", "nameLenMin", "nameLenMax", "weightMin", "weightMax", "jersey", "birthMonth", "hasSecPos", "maxStats", "mix", "retiredOnly", "notTeam", "notCountry", "notCard", "onePerPlayer", "emphasis", "maxPerTeam", "maxPerCountry", "mustInclude", "exclude", "keepCurrent", "slotRules", "keepSlots", "onlySlots", "countOnly", "facet", "allOf", "anyOf", "noneOf"] as const;
 export const pickerCannotShow = (input: object) => PICKER_CANNOT_SHOW.some((k) => (input as Record<string, unknown>)[k] !== undefined);
 
 /** Keeps the picker in step with a search the assistant ran on the server, so the UI shows the same filters. */
@@ -326,6 +326,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
     }
     case "show_in_picker": {
       const input = clientToolInputs.showInPicker.parse(rawInput);
+      if (input.anyOf || input.allOf || input.noneOf) return { ok: false, error: "The picker cannot show OR or NOT rules. Use search_players to list these players." };
       const p = await pickerParams(input);
       c.showInPicker({ fp: p.fp, q: input.q, pos: input.slot === undefined ? p.pos : undefined, slot: input.slot });
       return {

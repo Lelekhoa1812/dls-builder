@@ -19,6 +19,8 @@ export type Helpers = {
   describeApplied: (...a: never[]) => string[];
   toFilters: (...a: never[]) => unknown;
   resolveNames: (f: FilterInput) => Promise<{ team: NameRes[]; country: NameRes[]; card: NameRes[]; notTeam: NameRes[]; notCountry: NameRes[]; notCard: NameRes[] }>;
+  /** Every name matched or missed, the OR / NOT groups' included. */
+  allNames: (r: never) => { input: string; value: string | null; alternatives: string[] }[];
   optimizeXiPlan: (input: z.infer<typeof serverToolInputs.optimizeXi>, ctx: { squad: SquadState | null; xiBalanced?: boolean }) => Promise<Record<string, unknown>>;
   describeSquad: (s: SquadState) => unknown;
   hydrate: unknown;
@@ -62,7 +64,7 @@ export function createExtraTools(ctx: Ctx, h: Helpers) {
         const { groupBy, stat, orderBy, dir, minCount, limit, ...rest } = input;
         const f = { ...(rest as FilterInput), dir: undefined };
         const resolved = await h.resolveNames(f);
-        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value);
+        const unresolved = h.allNames(resolved as never).filter((r) => !r.value);
         if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}.`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
         const filters = toFilters(f, resolved, { limit: 1 });
         const res = await aggregatePlayers(filters, groupBy, { stat, order: orderBy, dir, minCount, limit });
@@ -131,7 +133,7 @@ export function createExtraTools(ctx: Ctx, h: Helpers) {
         const { formation, perPosition, ...rest } = input;
         const f = rest as FilterInput;
         const resolved = await h.resolveNames(f);
-        const bad = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value);
+        const bad = h.allNames(resolved as never).filter((r) => !r.value);
         if (bad.length) return { problem: `Could not match: ${bad.map((u) => `"${u.input}"`).join(", ")}.`, didYouMean: bad.map((u) => ({ input: u.input, options: u.alternatives })) };
         const filters = toFilters({ ...f, pos: undefined }, resolved, { limit: 1 });
         const per = perPosition ?? 2;

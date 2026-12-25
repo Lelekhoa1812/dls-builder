@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RULE_KEYS } from "@/lib/dls/filters";
 import { FORMATION_NAMES } from "@/lib/dls/formations";
 import { POSITIONS } from "@/lib/dls/stats";
 import { SORTS } from "@/lib/dls/filters";
@@ -49,7 +50,7 @@ const names = z.preprocess((v) => {
 }, z.array(z.string()));
 export const STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
 
-export const filterFields = {
+const baseFilterFields = {
   q: z.string().max(80).optional().describe("Name search. Accent-insensitive; every word must appear somewhere in the player's name (AND). 'kvara' finds Kvaratskhelia."),
   pos: z.preprocess(expandGroups, list(position)).optional().describe("Primary position(s). OR within the list. Secondary positions are NOT searched. For a group pass ALL its positions: midfielders = [DM,CM,AM,LM,RM], defenders = [CB,LB,RB,LWB,RWB], forwards = [LW,RW,CF,SS], wingers = [LW,RW]. Group words MID, DEF, FWD, ATT are also accepted."),
   secPos: z.preprocess(expandGroups, list(position)).optional().describe("SECONDARY position is one of these (the second position printed on the card). Use for 'players whose second position is RB'."),
@@ -100,6 +101,56 @@ export const filterFields = {
     .describe("Minimum value per stat on the in-game 0-100 scale, e.g. { spe: 85, sho: 80 }. Goalkeepers use gkr/gkh."),
   sort: z.enum(SORTS).optional().describe("Sort key. Default ovr. Stat keys sort by that stat; 'potential' is the overall when fully developed; 'newest' sorts by id."),
   dir: z.enum(["asc", "desc"]).optional().describe("Default desc (asc for name and age: youngest first)."),
+};
+
+// ---- OR, NOT and nested rules -----------------------------------------------------------------------------------
+
+const NOT_IN_GROUP = new Set(["sort", "dir", "mix", "onePerPlayer", "retired", "retiredOnly"]);
+export type FilterGroup = FilterFields & { [K in (typeof RULE_KEYS)[number]]?: FilterGroup[] };
+type FilterFields = z.infer<z.ZodObject<typeof baseFilterFields>>;
+const groupFields = Object.fromEntries(Object.entries(baseFilterFields).filter(([k]) => !NOT_IN_GROUP.has(k)));
+const saysSomething = (v: unknown): boolean => (Array.isArray(v) ? v.length > 0 : v && typeof v === "object" ? Object.values(v).some(saysSomething) : v !== undefined && v !== "");
+/** Strict, and never empty: a mistyped or missing filter in an OR branch would silently match every card. */
+const groupSchema = (depth: number): z.ZodType<FilterGroup> =>
+  z
+    .strictObject({ ...groupFields, ...(depth > 0 ? Object.fromEntries(RULE_KEYS.map((k) => [k, groupList(depth - 1).optional()])) : {}) })
+    .refine((g) => Object.values(g).some(saysSomething), "An empty rule would match every card.") as unknown as z.ZodType<FilterGroup>;
+function groupList(depth: number) {
+  return z.preprocess((v) => {
+    const x = typeof v === "string" ? safeJson(v) : v;
+    // One group sent on its own, without the list around it.
+    return x && typeof x === "object" && !Array.isArray(x) ? [x] : (x ?? undefined);
+  }, z.array(z.lazy(() => groupSchema(depth))).max(8));
+}
+function safeJson(v: string): unknown {
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+}
+/**
+ * The model is shown a plain list of objects: spelling every filter out again at each level would swamp the prompt. The
+ * contents are checked here, so a wrong field name comes back as an error it can correct.
+ */
+const rules = (describe: string) =>
+  z
+    .preprocess((v) => (v == null || v === "" ? undefined : v), z.array(z.record(z.string(), z.unknown())).or(z.record(z.string(), z.unknown())).or(z.string()).optional())
+    .transform((v, ctx): FilterGroup[] | undefined => {
+      if (v === undefined) return undefined;
+      const parsed = groupList(1).safeParse(v);
+      if (parsed.success) return parsed.data as FilterGroup[];
+      for (const i of parsed.error.issues.slice(0, 4)) ctx.addIssue({ code: "custom", message: `rule ${i.path.join(".")}: ${i.message}` });
+      return z.NEVER;
+    })
+    .optional()
+    .describe(describe);
+
+export const filterFields = {
+  ...baseFilterFields,
+  anyOf: rules("OR. A card must match AT LEAST ONE of these groups. Each group is an object of these same filters, all of which it must meet, e.g. [{country:['Brazil']},{team:['Arsenal']}] = Brazilian OR at Arsenal; [{pos:['CB'],heightMin:188},{minStats:{str:85}}]."),
+  allOf: rules("AND of several rules, for (A or B) AND (C or D): [{anyOf:[A,B]},{anyOf:[C,D]}]."),
+  noneOf: rules("NOT. Cards matching any of these groups are removed, e.g. [{team:['Real Madrid'],ovrMin:88}] = not (at Real Madrid AND 88+). A limit on only SOME players goes here, not in a top-level filter: 'no goalkeepers over 30' = [{pos:['GK'],ageMin:31}]."),
 };
 
 const FACETS = ["pos", "secPos", "team", "country", "card", "foot", "birthYear", "ovr"] as const;

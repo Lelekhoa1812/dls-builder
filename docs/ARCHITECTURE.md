@@ -134,6 +134,14 @@ Browser (useChat) ──POST /api/chat──▶ ToolLoopAgent (AI SDK 7) ──�
 
 `optimize_xi` has three player pools: the whole database, `fromSquad` (only the XI and bench on the pitch) and `onlyPlayers` (names the user typed). The own-player pools solve all formations exactly and keep every player who does not start on the bench. `priority: "rating"` reduces the position-fit penalty to a tie-break, because the builder's squad overall is a plain mean of OVR. The route turns both on from the typed text (`aboutOwnPlayers`, `wantsMaxRating`) when at least 11 cards are on the pitch and no database filter is given. `rank_formations` and `set_formation auto` use the same exact assignment.
 
+## Replies that outlive the page
+
+All three chats keep working when their panel closes, the user moves page, or a phone suspends the browser. The chat routes record each reply's events in a Redis list (`src/lib/server/runs.ts`, kept 30 minutes) and no longer abort when the client disconnects; `GET /api/runs/{id}?from=N` replays and follows a reply, and `DELETE` stops it. The browser stores the run id before sending (`src/lib/chat/resumable.ts`) and picks the reply up on reload, on return to the page or when the network is back. Only Stop, New chat, Rewind and a newer message end a run early. Steps that run in the browser (changing the squad) wait until the page is running again, and are remembered so a replay does not repeat them. Without Redis, a disconnect ends the reply as before.
+
+## OR and NOT in the assistant's searches
+
+Plain filters are ANDed. `allOf`, `anyOf` and `noneOf` add groups of the same filters, one level of nesting deep, built into parameterised SQL by `buildWhere`. Groups are strict: an unknown field or an empty group is an error, because it would silently match every card. Page URLs cannot set them.
+
 ## Page agents
 
 Scout (players, clubs, nations), Compare analyst, Update analyst (versions) and Rewards guide (seasons) share one route, `/api/agents/[agent]`, and one panel, `src/components/agents/agent-dock.tsx`. Each agent is a file in `src/lib/agents/` with instructions, tools and a page context; `meta.ts` says which paths it serves.

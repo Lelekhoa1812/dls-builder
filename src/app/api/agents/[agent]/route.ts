@@ -1,3 +1,4 @@
+import { recordRun } from "@/lib/server/runs";
 import { ToolLoopAgent, createAgentUIStreamResponse, isStepCount, validateUIMessages, type UIMessage } from "ai";
 import { z } from "zod";
 import { AGENT_DEFS } from "@/lib/agents/registry";
@@ -73,10 +74,12 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ a
     maxOutputTokens: 1200,
   });
 
+  const run = recordRun(req);
   return createAgentUIStreamResponse({
     agent,
     uiMessages: messages,
-    abortSignal: req.signal,
+    abortSignal: run.signal,
+    consumeSseStream: run.consumeSseStream,
     timeout: { totalMs: 110_000 },
     onError: (e) => {
       console.error("agent error", { agent: name, message: e instanceof Error ? e.message : String(e) });

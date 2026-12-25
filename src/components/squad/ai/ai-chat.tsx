@@ -11,6 +11,9 @@ import type { SquadState } from "@/lib/dls/squad";
 import { loadMission, missionLine, saveMission, type Mission } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { lockBodyScroll } from "@/lib/body-scroll-lock";
+import { cancelRun, pendingRun, resumable, settleRun } from "@/lib/chat/resumable";
+import { useResume } from "@/lib/chat/use-resume";
+import { assistant } from "./assistant-store";
 import { MessageView } from "./message-view";
 import { QuestionDock, type AskQuestion } from "./question-dock";
 /** Searches whose filters the picker shows: every server tool that searches with the assistant's filters. */
@@ -25,6 +28,19 @@ const SUGGESTIONS = [
   "Which formation suits my current squad best?",
 ];
 const MAX_AUTO_TOOL_CALLS = 200;
+const RAN_KEY = "dls:ai-chat-ran:v1";
+const ranTools = (): Record<string, unknown> => {
+  try {
+    return JSON.parse(localStorage.getItem(RAN_KEY) ?? "{}") as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+};
+const rememberTool = (id: string, output: unknown) => {
+  try {
+    localStorage.setItem(RAN_KEY, JSON.stringify(Object.fromEntries([...Object.entries(ranTools()), [id, output]].slice(-12))));
+  } catch {}
+};
 /** One stretch of assistant work. Stop and New chat cancel it, so a builder edit still loading is dropped. */
 type Run = { cancelled: boolean; running: number };
 const newRun = (): Run => ({ cancelled: false, running: 0 });
@@ -34,6 +50,7 @@ const STOPPED = "Stopped by the user before it was applied.";
 const bridge: { controller: BuilderController | null } = { controller: null };
 const transport = new DefaultChatTransport({
   api: "/api/chat",
+  ...resumable("squad"),
   prepareSendMessagesRequest: ({ messages }) => ({
     body: { messages: boundHistory(slimMessages(modelHistory(messages)), SEND_LIMIT), squad: bridge.controller ? snapshotSquad(bridge.controller.getSquad()) : undefined },
   }),
@@ -113,9 +130,13 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
 
   // The tool handler runs outside render, so it reads the newest messages from here.
   const latest = useRef<Parameters<typeof exactApply>[1]>([]);
-  const { messages, setMessages, sendMessage, addToolOutput, status, error, stop, regenerate, clearError } = useChat({
+  const { messages, setMessages, sendMessage, addToolOutput, status, error, stop, regenerate, resumeStream, clearError } = useChat({
     id: "dls-squad-assistant",
     transport,
+    // A finished reply needs no picking up later.
+    onFinish: ({ isDisconnect }) => {
+      if (!isDisconnect) settleRun("squad");
+    },
     sendAutomaticallyWhen: (o) => !run.current.cancelled && lastAssistantMessageIsCompleteWithToolCalls(o) && toolCallsThisTurn(o.messages) < MAX_AUTO_TOOL_CALLS,
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
@@ -135,7 +156,10 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
         try {
           const c: BuilderController = { ...ctl.current, getSquad: () => ctl.current.getSquad(), setSquad: (s, l) => live().setSquad(s, l), undo: () => live().undo(), showInPicker: (o) => live().showInPicker(o) };
           const args = name === "apply_lineup" ? exactApply(toolCall.input, latest.current) : toolCall.input;
-          result = { output: await runClientTool(name, args, c) };
+          // A reply replayed after a reload asks for steps already done: hand back what they returned instead of repeating them.
+          const done = ranTools();
+          result = { output: done[toolCall.toolCallId] ?? (await runClientTool(name, args, c)) };
+          rememberTool(toolCall.toolCallId, (result as { output: unknown }).output);
         } catch (e) {
           result = { state: "output-error", errorText: e instanceof Error ? e.message.slice(0, 300) : "Failed" };
         }
@@ -180,7 +204,12 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
 
   // Persist after each completed response.
   useEffect(() => {
-    if (!hydrated || (status !== "ready" && status !== "error")) return;
+    if (!hydrated) return;
+    // Saved as soon as it is sent, so a reload mid-reply still has the question to attach the answer to.
+    if (status === "submitted") return saveChat(messages);
+    if (status !== "ready" && status !== "error") return;
+    // A broken reply that can still be picked up is left as it is.
+    if (status === "error" && pendingRun("squad")) return;
     const idle = run.current.cancelled || run.current.running === 0;
     if (idle && hasStuckTool(messages)) {
       setMessages(sanitizeStored(messages, true));
@@ -282,14 +311,10 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
     }
     void stop();
   };
-  // Leaving the page ends the work: nothing may keep running without the panel.
   useEffect(() => {
-    const current = run;
-    return () => {
-      current.current.cancelled = true;
-      void stop();
-    };
-  }, [stop]);
+    assistant.setBusy(status === "submitted" || status === "streaming" || working);
+  }, [status, working]);
+  useResume("squad", { ready: hydrated, status, clearError, resumeStream });
 
   // Every message the user sends keeps the squad as it was just before it, so Rewind and Edit can restore the builder.
   const sendUser = useCallback(
@@ -348,6 +373,7 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
     if (!before) return false;
     const summary = messages[before.length].parts.find((p) => p.type === "text" && p.text.startsWith(SUMMARY_MARK));
     if (summary?.type === "text") carried.current = { type: "text", text: summary.text };
+    cancelRun("squad");
     const snap = squads.current[id];
     if (snap?.picker) ctl.current.setPicker?.(snap.picker);
     if (snap && JSON.stringify(snapshotSquad(snap.squad)) !== JSON.stringify(snapshotSquad(ctl.current.getSquad()))) {
@@ -406,6 +432,7 @@ export function AiChatPanel({ controller, isOpen, onClose }: { controller: Build
 
   const newChat = () => {
     stopRun();
+    cancelRun("squad");
     setStopped(false);
     steerRef.current = null;
     setSteer(null);

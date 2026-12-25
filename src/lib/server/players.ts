@@ -48,9 +48,14 @@ const ALL_STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "
 /** Cards belonging to a team: their club, or a national or all-star squad they are picked for. `$n` is a text[]. */
 export const inTeams = (n: string) => `(team_name = any(${n}::text[]) or coalesce(squads, '{}') && ${n}::text[])`;
 
-function buildWhere(f: PlayerFilters) {
-  const where: string[] = ["not hidden"];
+export function buildWhere(f: PlayerFilters) {
   const params: unknown[] = [];
+  return { where: ["not hidden", ...conditions(f, params, false)].join(" and "), params };
+}
+
+/** The SQL conditions for one set of filters and its rules. `grouped` leaves out what only applies to the whole search. */
+function conditions(f: PlayerFilters, params: unknown[], grouped: boolean): string[] {
+  const where: string[] = [];
   const p = (v: unknown) => {
     params.push(v);
     return `$${params.length}`;
@@ -93,7 +98,7 @@ function buildWhere(f: PlayerFilters) {
   if (f.birthYearMax != null) where.push(`birth_year <= ${p(f.birthYearMax)}`);
   if (f.market !== undefined) where.push(`coalesce(on_market, false) = ${p(f.market)}`);
   if (f.retiredOnly) where.push("retired");
-  else if (f.retired === false || f.retired === undefined) where.push("not retired");
+  else if (!grouped && (f.retired === false || f.retired === undefined)) where.push("not retired");
   if (f.special === true) where.push("card_type <> 'normal'");
   if (f.special === false) where.push("card_type = 'normal'");
   for (const s of ALL_STAT_KEYS) {
@@ -122,7 +127,18 @@ function buildWhere(f: PlayerFilters) {
   }
   if (f.nameLenMin != null) where.push(`char_length(display_name) >= ${p(f.nameLenMin)}`);
   if (f.nameLenMax != null) where.push(`char_length(display_name) <= ${p(f.nameLenMax)}`);
-  return { where: where.join(" and "), params };
+  // A group that filters nothing is left out: as "true" it would exclude every card in noneOf and match every card in anyOf.
+  const groups = (list: PlayerFilters[] = []) =>
+    list.flatMap((g) => {
+      const c = conditions(g, params, true);
+      return c.length ? [`(${c.join(" and ")})`] : [];
+    });
+  where.push(...groups(f.allOf));
+  const any = groups(f.anyOf);
+  if (any.length) where.push(`(${any.join(" or ")})`);
+  // A card with a missing value (no club, no second position) does not match the group, so it is kept.
+  for (const g of groups(f.noneOf)) where.push(`not coalesce(${g}, false)`);
+  return where;
 }
 
 /** Keeps one card per real person: the one that ranks first under `orderSql`. The inner query reuses the same parameters. */

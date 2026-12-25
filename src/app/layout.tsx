@@ -6,6 +6,7 @@ import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Suspense } from "react";
 import { AgentDock } from "@/components/agents/agent-dock";
+import { AssistantHost } from "@/components/squad/ai/assistant-host";
 import { SiteHeader } from "@/components/shell/site-header";
 import { FavouritesNotice } from "@/components/favourites/favourites-notice";
 import { themeScript } from "@/components/shell/theme-toggle";
@@ -47,6 +48,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <FavouritesNotice />
           <Suspense>
             <AgentDock />
+            <AssistantHost />
           </Suspense>
           <footer className="border-t border-line pb-16">
             <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-6 text-sm text-ink-3 lg:px-6">

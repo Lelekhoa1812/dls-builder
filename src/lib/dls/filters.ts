@@ -89,7 +89,13 @@ export const playerFilterSchema = z.object({
   page: z.coerce.number().int().min(1).max(2000).optional().catch(undefined),
   limit: z.coerce.number().int().min(1).max(100).optional().catch(undefined),
 });
-export type PlayerFilters = z.infer<typeof playerFilterSchema>;
+/**
+ * Rules on top of the plain filters (which must all match): every `allOf` group, at least one `anyOf` group, and no
+ * `noneOf` group. A group is filters that must all match, and may hold rules of its own. Only server code sets these:
+ * the URL parser drops unknown keys.
+ */
+export const RULE_KEYS = ["allOf", "anyOf", "noneOf"] as const;
+export type PlayerFilters = z.infer<typeof playerFilterSchema> & { [K in (typeof RULE_KEYS)[number]]?: PlayerFilters[] };
 
 export function parseFilters(input: Record<string, string | string[] | undefined> | URLSearchParams): PlayerFilters {
   const obj: Record<string, string | string[]> = {};
@@ -110,6 +116,6 @@ export function filtersKey(f: PlayerFilters): string {
   return Object.entries(f)
     .filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0))
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}=${Array.isArray(v) ? [...v].sort().join(",") : v}`)
+    .map(([k, v]) => `${k}=${(RULE_KEYS as readonly string[]).includes(k) ? JSON.stringify((v as PlayerFilters[]).map(filtersKey)) : Array.isArray(v) ? [...v].sort().join(",") : v}`)
     .join("&");
 }

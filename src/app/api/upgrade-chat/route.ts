@@ -1,3 +1,4 @@
+import { recordRun } from "@/lib/server/runs";
 import { ToolLoopAgent, createAgentUIStreamResponse, isStepCount, validateUIMessages, type UIMessage } from "ai";
 import { z } from "zod";
 import { COACH_INSTRUCTIONS, coachLimits, coachStateSchema, createCoachTools, pageContext } from "@/lib/chat/coach-tools";
@@ -63,10 +64,12 @@ export const POST = route(async (req: Request) => {
     maxOutputTokens: 1500,
   });
 
+  const run = recordRun(req);
   return createAgentUIStreamResponse({
     agent,
     uiMessages: messages,
-    abortSignal: req.signal,
+    abortSignal: run.signal,
+    consumeSseStream: run.consumeSseStream,
     timeout: { totalMs: 110_000 },
     onError: (e) => {
       console.error("coach error", { message: e instanceof Error ? e.message : String(e) });

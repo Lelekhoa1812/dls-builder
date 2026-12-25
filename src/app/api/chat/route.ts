@@ -1,3 +1,4 @@
+import { recordRun } from "@/lib/server/runs";
 import { ToolLoopAgent, type ModelMessage, createAgentUIStreamResponse, isStepCount, validateUIMessages, type UIMessage } from "ai";
 import { z } from "zod";
 import { FORMATION_NAMES } from "@/lib/dls/formations";
@@ -153,10 +154,12 @@ export async function POST(req: Request) {
     maxOutputTokens: 4000,
   });
 
+  const run = recordRun(req);
   return createAgentUIStreamResponse({
     agent,
     uiMessages: messages,
-    abortSignal: req.signal,
+    abortSignal: run.signal,
+    consumeSseStream: run.consumeSseStream,
     timeout: { totalMs: 290_000 },
     // Kept on the message, so the chat can say a reply hit the length limit, even after a reload. Always set on finish:
     // one reply can span several requests, and the last one decides.

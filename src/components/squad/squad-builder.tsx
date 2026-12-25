@@ -16,7 +16,7 @@ import type { Facets } from "@/lib/server/players";
 import { FilterChips, FilterDialog, activeChips, type FilterParams } from "./picker-filters";
 import { PitchMarkings, pitchSurface } from "./pitch";
 import { FormationPicker } from "./formation-picker";
-import { AiChatLauncher } from "./ai/ai-launcher";
+import { assistant } from "./ai/assistant-store";
 import type { BuilderController, PickerState } from "@/lib/chat/client-tools";
 import { useMe } from "@/components/account/use-me";
 import { errorText, fetchJson, sendJson } from "@/lib/fetch-json";
@@ -308,6 +308,8 @@ export function SquadBuilder({ initial, savedId, intent }: { initial?: SquadStat
       getSquad: actions.get,
       setSquad: (next, label) => {
         actions.change(next, label);
+        // The assistant may still be working after this page is left: save at once, not on the next render.
+        writeDraft(draftKey, next);
         setTarget(null);
       },
       showInPicker: ({ fp: nextFp, q: nextQ, pos, slot, keepTarget }) => {
@@ -326,7 +328,10 @@ export function SquadBuilder({ initial, savedId, intent }: { initial?: SquadStat
       },
       undo: () => {
         const label = actions.undo();
-        if (label) setTarget(null);
+        if (label) {
+          writeDraft(draftKey, actions.get());
+          setTarget(null);
+        }
         return label;
       },
       undoLabel: actions.undoLabel,
@@ -343,6 +348,10 @@ export function SquadBuilder({ initial, savedId, intent }: { initial?: SquadStat
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions only touch refs, so the first set stays valid
     [],
   );
+  // Only once the draft is back, so the assistant never reads the empty first render.
+  useEffect(() => {
+    if (draftReady) assistant.register(controller);
+  }, [controller, draftReady]);
 
   const fupdate = useCallback((patch: Record<string, string | string[] | number | null | undefined>) => {
     setFp((cur) => {
@@ -860,7 +869,6 @@ export function SquadBuilder({ initial, savedId, intent }: { initial?: SquadStat
           {busy === "save" ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save
         </button>
       </div>
-      <AiChatLauncher controller={controller} />
       <dialog ref={clearRef} aria-labelledby="clear-title" className="m-auto w-[min(420px,calc(100vw-32px))] rounded-2xl border border-line-strong bg-panel p-5 text-ink shadow-card backdrop:bg-black/65">
         <h2 id="clear-title" className="font-display text-2xl font-bold uppercase">Clear this squad?</h2>
         <p className="mt-2 text-sm text-ink-2">This removes all starters and substitutes from your draft. Saved squad links will still work.</p>

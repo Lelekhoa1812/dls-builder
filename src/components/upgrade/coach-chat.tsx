@@ -1,5 +1,5 @@
 "use client";
-import { useChat } from "@ai-sdk/react";
+import { Chat, useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
 import { ArrowUp, Check, Sparkles, Square, SquarePen } from "lucide-react";
 import Link from "next/link";
@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/squad/ai/message-view";
 import { QuestionDock, type AskQuestion } from "@/components/squad/ai/question-dock";
 import { hasStuckTool, sanitizeStored } from "@/lib/chat/history";
+import { cancelRun, pendingRun, resumable, settleRun } from "@/lib/chat/resumable";
+import { useResume } from "@/lib/chat/use-resume";
 import { heardStats, mentionedStats, type Advice, type Goal } from "@/lib/dls/coach";
 import { STAT_LABELS, type StatKey } from "@/lib/dls/stats";
 import type { Build } from "@/lib/dls/upgrade";
@@ -130,34 +132,46 @@ const askedOn = (id: number | null) => {
 };
 const transport = new DefaultChatTransport({
   api: "/api/upgrade-chat",
+  ...resumable("coach"),
   prepareSendMessagesRequest: ({ messages }) => {
     const recent = messages.slice(-SEND);
     return { body: { messages: recent.slice(Math.max(0, recent.findIndex((m) => m.role === "user"))), state: { ...bridge.context, saved: bridge.saved() } } };
   },
 });
 
+// Held outside the component, so leaving the Upgrade page does not cut off a reply or the steps that follow it.
+const chat = new Chat({
+  transport,
+  sendAutomaticallyWhen: (o) => lastAssistantMessageIsCompleteWithToolCalls(o) && toolCalls(o.messages) < MAX_AUTO,
+  onFinish: ({ messages, isDisconnect }) => {
+    if (isDisconnect) return;
+    settleRun("coach");
+    save(messages);
+  },
+});
+/** Plans already put on the page. Ones from a restored chat are never replayed over what the user has now. */
+const applied = new Set<string>();
+let restored = false;
+
 export function CoachChat({ context, readSaved, playerName, styles, advice, onStyle, onPlan, onShowPlan }: { context: CoachContext; readSaved: () => Record<string, unknown>; playerName?: string; styles: string[]; advice: Advice | null; onStyle: (label: string) => void; onPlan: (p: CoachPlanOutput, askedFrom: number | null) => void; onShowPlan: () => void }) {
   useEffect(() => {
     bridge.context = context;
     bridge.saved = readSaved;
   });
-  const { messages, setMessages, sendMessage, addToolOutput, status, error, stop, regenerate, clearError } = useChat({
-    id: "dls-upgrade-coach",
-    transport,
-    sendAutomaticallyWhen: (o) => lastAssistantMessageIsCompleteWithToolCalls(o) && toolCalls(o.messages) < MAX_AUTO,
-  });
+  const { messages, setMessages, sendMessage, addToolOutput, status, error, stop, regenerate, resumeStream, clearError } = useChat({ chat });
 
   const [input, setInput] = useState("");
   const [hydrated, setHydrated] = useState(false);
-  // Plans already on the page. Ones from a restored chat are never replayed over what the user has now.
-  const applied = useRef(new Set<string>());
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    const stored = sanitizeStored(load(), true);
-    for (const m of stored) for (const p of m.parts) if (isToolUIPart(p)) applied.current.add(p.toolCallId);
-    if (stored.length) setMessages(stored);
+    if (!restored) {
+      restored = true;
+      const stored = sanitizeStored(load(), true);
+      for (const m of stored) for (const p of m.parts) if (isToolUIPart(p)) applied.add(p.toolCallId);
+      if (stored.length) setMessages(stored);
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage only exists after mount
     setHydrated(true);
   }, [setMessages]);
@@ -166,13 +180,14 @@ export function CoachChat({ context, readSaved, playerName, styles, advice, onSt
     if (!hydrated) return;
     for (const m of messages) {
       for (const p of m.parts) {
-        if (!isToolUIPart(p) || (getToolName(p) !== "plan_upgrade" && getToolName(p) !== "find_player") || p.state !== "output-available" || applied.current.has(p.toolCallId)) continue;
-        applied.current.add(p.toolCallId);
+        if (!isToolUIPart(p) || (getToolName(p) !== "plan_upgrade" && getToolName(p) !== "find_player") || p.state !== "output-available" || applied.has(p.toolCallId)) continue;
+        applied.add(p.toolCallId);
         const out = p.output as Partial<CoachPlanOutput>;
         if (out.playerId && out.goal && out.now) onPlan(out as CoachPlanOutput, bridge.askedFrom);
       }
     }
-    if (status === "ready" || status === "error") {
+    if (status === "submitted") save(messages);
+    if (status === "ready" || (status === "error" && !pendingRun("coach"))) {
       if (hasStuckTool(messages)) setMessages(sanitizeStored(messages, true));
       else save(messages);
     }
@@ -183,6 +198,7 @@ export function CoachChat({ context, readSaved, playerName, styles, advice, onSt
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, status, error]);
 
+  useResume("coach", { ready: hydrated, status, clearError, resumeStream });
   const busy = status === "submitted" || status === "streaming";
   const last = messages[messages.length - 1];
   const pending = (() => {
@@ -247,10 +263,11 @@ export function CoachChat({ context, readSaved, playerName, styles, advice, onSt
   };
   const reset = () => {
     void stop();
+    cancelRun("coach");
     clearError();
     setMessages([]);
     save([]);
-    applied.current.clear();
+    applied.clear();
   };
 
   const openers: Reply[] = playerName

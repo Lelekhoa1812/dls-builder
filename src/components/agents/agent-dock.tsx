@@ -4,11 +4,13 @@ import { DefaultChatTransport, isToolUIPart, type UIMessage } from "ai";
 import { ArrowUp, Sparkles, Square, SquarePen, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "@/components/squad/ai/message-view";
 import { agentFor, type AgentMeta } from "@/lib/agents/meta";
 import type { AgentView } from "@/lib/agents/types";
 import { hasStuckTool, sanitizeStored } from "@/lib/chat/history";
+import { cancelRun, pendingRun, resumable, settleRun } from "@/lib/chat/resumable";
+import { useResume } from "@/lib/chat/use-resume";
 import { cn } from "@/lib/utils";
 
 const chip = "min-h-10 rounded-full border border-line bg-raised px-3.5 text-left text-sm font-semibold text-ink-2 hover:border-accent hover:text-ink";
@@ -25,6 +27,7 @@ const transportFor = (id: string) => {
   if (!t) {
     t = new DefaultChatTransport({
       api: `/api/agents/${id}`,
+      ...resumable(`agent-${id}`),
       prepareSendMessagesRequest: ({ messages }) => {
         const recent = messages.slice(-16);
         return { body: { messages: recent.slice(Math.max(0, recent.findIndex((m) => m.role === "user"))), page: { ...bridge } } };
@@ -80,18 +83,25 @@ function View({ v, onFollow }: { v: AgentView; onFollow: () => void }) {
   );
 }
 
-function Chat({ meta, open, onClose }: { meta: AgentMeta; open: boolean; onClose: () => void }) {
+function Chat({ meta, active, open, onClose, onBusy }: { meta: AgentMeta; active: boolean; open: boolean; onClose: () => void; onBusy: (id: string, busy: boolean) => void }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const router = useRouter();
   const search = params.toString();
   useEffect(() => {
+    if (!active) return;
     bridge.path = pathname;
     bridge.search = search;
   });
   const transport = useMemo(() => transportFor(meta.id), [meta.id]);
   const key = `dls:agent:${meta.id}:v1`;
-  const { messages, setMessages, sendMessage, status, error, stop, regenerate, clearError } = useChat({ id: `dls-agent-${meta.id}`, transport });
+  const { messages, setMessages, sendMessage, status, error, stop, regenerate, resumeStream, clearError } = useChat({
+    id: `dls-agent-${meta.id}`,
+    transport,
+    onFinish: ({ isDisconnect }) => {
+      if (!isDisconnect) settleRun(`agent-${meta.id}`);
+    },
+  });
   const [input, setInput] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const followed = useRef(new Set<string>());
@@ -109,6 +119,8 @@ function Chat({ meta, open, onClose }: { meta: AgentMeta; open: boolean; onClose
     setHydrated(true);
   }, [key, setMessages]);
 
+  useResume(`agent-${meta.id}`, { ready: hydrated, status, clearError, resumeStream });
+  useEffect(() => onBusy(meta.id, busy), [meta.id, busy, onBusy]);
   useEffect(() => {
     if (!hydrated) return;
     for (const m of messages) {
@@ -117,17 +129,23 @@ function Chat({ meta, open, onClose }: { meta: AgentMeta; open: boolean; onClose
         followed.current.add(p.toolCallId);
         const v = p.output as AgentView;
         const href = v.navigate ? internal(v.href) : null;
-        if (href) router.push(href, { scroll: false });
+        // A reply finishing after the user has moved on must not drag them back.
+        if (href && active) router.push(href, { scroll: false });
       }
     }
-    if (status === "ready" || status === "error") {
+    if (status === "submitted") {
+      try {
+        sessionStorage.setItem(key, JSON.stringify(messages.slice(-20)));
+      } catch {}
+    }
+    if (status === "ready" || (status === "error" && !pendingRun(`agent-${meta.id}`))) {
       if (hasStuckTool(messages)) setMessages(sanitizeStored(messages, true));
       else
         try {
           sessionStorage.setItem(key, JSON.stringify(messages.slice(-20)));
         } catch {}
     }
-  }, [messages, status, hydrated, key, router, setMessages]);
+  }, [messages, status, hydrated, key, router, setMessages, active, meta.id]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -171,7 +189,7 @@ function Chat({ meta, open, onClose }: { meta: AgentMeta; open: boolean; onClose
         <Sparkles className="size-4 text-accent" />
         <h2 className="flex-1 py-2 font-display text-lg font-bold uppercase tracking-wide">{meta.title}</h2>
         {messages.length > 0 && (
-          <button type="button" onClick={() => { void stop(); clearError(); setMessages([]); followed.current.clear(); try { sessionStorage.removeItem(key); } catch {} }} aria-label="New chat" title="New chat" className="grid size-11 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink">
+          <button type="button" onClick={() => { void stop(); cancelRun(`agent-${meta.id}`); clearError(); setMessages([]); followed.current.clear(); try { sessionStorage.removeItem(key); } catch {} }} aria-label="New chat" title="New chat" className="grid size-11 place-items-center rounded-md text-ink-2 hover:bg-hover hover:text-ink">
             <SquarePen className="size-4" />
           </button>
         )}
@@ -246,23 +264,30 @@ function Chat({ meta, open, onClose }: { meta: AgentMeta; open: boolean; onClose
 export function AgentDock() {
   const meta = agentFor(usePathname());
   const [openFor, setOpenFor] = useState<string | null>(null);
+  // Every agent used on this visit stays mounted, so moving to another page does not cut off its reply.
+  const [used, setUsed] = useState<AgentMeta[]>([]);
+  if (meta && !used.some((m) => m.id === meta.id)) setUsed([...used, meta]);
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const onBusy = useCallback((id: string, on: boolean) => setBusy((b) => (!!b[id] === on ? b : { ...b, [id]: on })), []);
   const launcher = useRef<HTMLButtonElement>(null);
   const closed = useRef(false);
   useEffect(() => {
     if (closed.current && !openFor) launcher.current?.focus();
     closed.current = !!openFor;
   }, [openFor]);
-  if (!meta) return null;
-  const open = openFor === meta.id;
+  const open = !!meta && openFor === meta.id;
   return (
     <>
-      {!open && (
+      {meta && !open && (
         <button ref={launcher} type="button" onClick={() => setOpenFor(meta.id)} className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-40 flex min-h-12 items-center gap-2 rounded-full bg-accent px-4 font-semibold text-accent-ink shadow-[0_8px_30px_rgba(0,0,0,0.35)]">
-          <Sparkles className="size-4" /> {meta.title}
+          <Sparkles className={cn("size-4", busy[meta.id] && "animate-pulse")} /> {meta.title}
+          {busy[meta.id] && <span className="text-xs font-normal">working…</span>}
         </button>
       )}
-      {/* Keyed by agent, so each has its own conversation. */}
-      <Chat key={meta.id} meta={meta} open={open} onClose={() => setOpenFor(null)} />
+      {/* One per agent, so each has its own conversation. */}
+      {used.map((m) => (
+        <Chat key={m.id} meta={m} active={m.id === meta?.id} open={open && m.id === meta?.id} onClose={() => setOpenFor(null)} onBusy={onBusy} />
+      ))}
     </>
   );
 }

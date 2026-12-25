@@ -1,4 +1,5 @@
 import "server-only";
+import { RULE_KEYS } from "@/lib/dls/filters";
 import { tool } from "ai";
 import type { z } from "zod";
 import { FORMATIONS, FORMATION_NAMES, slotFit, type Fit, isFormation } from "@/lib/dls/formations";
@@ -63,9 +64,20 @@ const COUNTRY_ALT: Record<string, string[]> = {
   "South Korea": ["korea"], England: ["uk"], "Republic of Ireland": ["ireland", "eire"],
 };
 
-type Resolved = { team: Resolution[]; country: Resolution[]; card: Resolution[]; notTeam: Resolution[]; notCountry: Resolution[]; notCard: Resolution[] };
+type Flat = { team: Resolution[]; country: Resolution[]; card: Resolution[]; notTeam: Resolution[]; notCountry: Resolution[]; notCard: Resolution[] };
+/** Names matched for a filter set and, under `rules`, for each of its OR / AND / NOT groups. */
+type Resolved = Flat & { rules?: { [K in (typeof RULE_KEYS)[number]]?: Resolved[] } };
+
+/** Every match, the groups' included: one unmatched name anywhere would change what the whole rule means. */
+export const allNames = (r: Resolved): Resolution[] => [...r.team, ...r.country, ...r.card, ...r.notTeam, ...r.notCountry, ...r.notCard, ...RULE_KEYS.flatMap((k) => r.rules?.[k]?.flatMap(allNames) ?? [])];
 
 export async function resolveNames(f: FilterInput): Promise<Resolved> {
+  const rules: NonNullable<Resolved["rules"]> = {};
+  for (const k of RULE_KEYS) if (f[k]?.length) rules[k] = await Promise.all(f[k]!.map((g) => resolveNames(g as FilterInput)));
+  return { ...(await resolveFlat(f)), rules };
+}
+
+async function resolveFlat(f: FilterInput): Promise<Flat> {
   const need = (f.team?.length ?? 0) + (f.country?.length ?? 0) + (f.card?.length ?? 0) + (f.notTeam?.length ?? 0) + (f.notCountry?.length ?? 0) + (f.notCard?.length ?? 0) > 0;
   if (!need) return { team: [], country: [], card: [], notTeam: [], notCountry: [], notCard: [] };
   const c = await candidateLists();
@@ -109,10 +121,12 @@ function toFilters(f: FilterInput, resolved: Resolved, extra: { limit?: number; 
   for (const [s, v] of Object.entries(f.maxStats ?? {})) if (typeof v === "number" && v >= 0) set(`max_${s}`, v);
   set("limit", extra.limit ?? 10);
   set("page", extra.page ?? 1);
-  return parseFilters(raw);
+  const parsed: PlayerFilters = parseFilters(raw);
+  for (const k of RULE_KEYS) if (f[k]?.length) parsed[k] = f[k]!.map((g, i) => toFilters(g as FilterInput, resolved.rules?.[k]?.[i] ?? { team: [], country: [], card: [], notTeam: [], notCountry: [], notCard: [] }));
+  return parsed;
 }
 
-function describeApplied(f: PlayerFilters): string[] {
+function describeApplied(f: PlayerFilters, grouped = false): string[] {
   const out: string[] = [];
   if (f.q) out.push(`name contains every word of "${f.q}"`);
   if (f.pos.length) out.push(`primary position is ${f.pos.join(" or ")}`);
@@ -145,13 +159,18 @@ function describeApplied(f: PlayerFilters): string[] {
   if (f.special !== undefined) out.push(f.special ? "special cards only" : "standard cards only");
   if (f.retiredOnly) out.push("only retired/removed cards");
   else if (f.retired) out.push("including retired/removed cards");
-  else out.push("excluding retired/removed cards");
+  else if (!grouped) out.push("excluding retired/removed cards");
   for (const s of STAT_KEYS) {
     const v = f[`min_${s}` as keyof PlayerFilters] as number | undefined;
     if (v != null) out.push(`${s.toUpperCase()} at least ${v}`);
     const hi = f[`max_${s}` as keyof PlayerFilters] as number | undefined;
     if (hi != null) out.push(`${s.toUpperCase()} at most ${hi}`);
   }
+  const group = (g: PlayerFilters) => `(${describeApplied(g, true).join(" and ")})`;
+  if (f.allOf?.length) out.push(f.allOf.map(group).join(" and "));
+  if (f.anyOf?.length) out.push(`at least one of: ${f.anyOf.map(group).join(" OR ")}`);
+  if (f.noneOf?.length) out.push(`NOT ${f.noneOf.map(group).join(" and NOT ")}`);
+  if (grouped) return out;
   if (f.mix) out.push(`sorted by weighted stat mix ${f.mix.replace(/:/g, "x").replace(/,/g, " + ")} (desc)`);
   else out.push(`sorted by ${f.sort ?? "ovr"} ${f.dir ?? (f.sort === "name" || f.sort === "age" ? "asc" : "desc")}`);
   return out;
@@ -161,6 +180,7 @@ function describeApplied(f: PlayerFilters): string[] {
 async function relaxations(f: FilterInput, resolved: Resolved): Promise<{ drop: string; total: number }[]> {
   const drops: { name: string; patch: Partial<FilterInput> }[] = [];
   const add = (name: string, patch: Partial<FilterInput>) => drops.push({ name, patch });
+  for (const k of RULE_KEYS) if (f[k]?.length) add(k, { [k]: undefined });
   if (f.q) add("q", { q: undefined });
   if (f.pos?.length) add("pos", { pos: undefined });
   if (f.secPos?.length) add("secPos", { secPos: undefined });
@@ -252,7 +272,7 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     void _f;
     const f = rest as FilterInput;
     const resolved = await resolveNames(f);
-    const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value || r.confidence === "ambiguous");
+    const unresolved = allNames(resolved).filter((r) => !r.value || r.confidence === "ambiguous");
     if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"${u.value ? " (ambiguous, could be " + [u.value, ...u.alternatives].slice(0, 3).join(" / ") + ")" : ""}`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
     const groups = [["GK"], ["CB", "LB", "RB", "LWB", "RWB"], ["DM", "CM", "AM", "LM", "RM"], ["LW", "RW", "SS", "CF"]];
     const { roleFilters, ...base } = f as FilterInput & { roleFilters?: { pos: string[] }[] };
@@ -320,7 +340,7 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     const relaxed: { slot: number; role: string; dropped: string }[] = [];
     for (const [i, r] of roles.entries()) {
       if (chosen[i]) continue;
-      const res = await searchPlayers(toFilters({ q: baseF.q, team: baseF.team, country: baseF.country, card: baseF.card, pos: [r.role] as FilterInput["pos"] }, resolved, { limit: 20 }));
+      const res = await searchPlayers(toFilters({ q: baseF.q, team: baseF.team, country: baseF.country, card: baseF.card, anyOf: baseF.anyOf, allOf: baseF.allOf, noneOf: baseF.noneOf, pos: [r.role] as FilterInput["pos"] }, resolved, { limit: 20 }));
       const pick = res.items.find((p) => free(p) && (passes as readonly string[]).includes(slotFit(r.role, p.pos, p.sec_pos)));
       if (pick) {
         chosen[i] = pick;
@@ -351,7 +371,7 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
       formation,
       poolSize: pool.length,
       applied: describeApplied(toFilters(f, resolved, { limit: 1 })),
-      resolved: [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => r.value && r.input !== r.value).map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence })),
+      resolved: allNames(resolved).filter((r) => r.value && r.input !== r.value).map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence })),
       proposal: roles.map((r, i) => (chosen[i] ? { slot: i, role: r.role, ...compactPlayer(chosen[i]!), fit: slotFit(r.role, chosen[i]!.pos, chosen[i]!.sec_pos) } : { slot: i, role: r.role, player: null })),
       bench: bench.map((p) => compactPlayer(p)),
       clubs: [...new Set([...chosen, ...bench].filter(Boolean).map((p) => p!.team_name))],
@@ -391,7 +411,7 @@ export async function optimizeXiPlan(input: OptimizeInput, ctx: ToolContext = { 
   const { objective, speedWeight, weightNote } = objectiveFrom(rating ? { ...input, speedWeight: 0 } : input, ctx.xiBalanced);
   const f = rest as FilterInput;
   const resolved = await resolveNames(f);
-  const bad = (r: Resolved) => [...r.team, ...r.country, ...r.card, ...r.notTeam, ...r.notCountry, ...r.notCard].filter((x) => !x.value || x.confidence === "ambiguous");
+  const bad = (r: Resolved) => allNames(r).filter((x) => !x.value || x.confidence === "ambiguous");
   const unresolved = bad(resolved);
   if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
 
@@ -441,6 +461,11 @@ export async function optimizeXiPlan(input: OptimizeInput, ctx: ToolContext = { 
     const rule: Rule = { ...r, lim: (r.maxFit ?? maxFit) as MaxFit, ...(r.speedWeight != null || r.emphasis?.length ? { obj: objectiveFrom({ speedWeight: r.speedWeight, emphasis: r.emphasis }).objective } : {}) };
     if (Object.keys(only).length) {
       const merged = { ...f, ...only } as FilterInput;
+      // A rule's own AND / NOT rules add to the top-level ones: replacing them would let excluded players back in.
+      for (const k of ["allOf", "noneOf"] as const) {
+        const extra = (only as Partial<FilterInput>)[k];
+        if (f[k]?.length && extra?.length) merged[k] = [...f[k]!, ...extra];
+      }
       const rr = await resolveNames(merged);
       const badR = bad(rr);
       if (badR.length) return { problem: `A slot rule could not match: ${badR.map((u) => `"${u.input}"`).join(", ")}.`, didYouMean: badR.map((u) => ({ input: u.input, options: u.alternatives })) };
@@ -642,14 +667,14 @@ export const newToolContext = (squad: SquadState | null): ToolContext => ({ squa
 
 export function createServerTools(ctx: ToolContext) {
   return {
-    ...createExtraTools(ctx, { compactPlayer, describeApplied, toFilters, resolveNames, optimizeXiPlan, describeSquad, hydrate: hydrateSquad }),
+    ...createExtraTools(ctx, { compactPlayer, describeApplied, toFilters, resolveNames, allNames: allNames as never, optimizeXiPlan, describeSquad, hydrate: hydrateSquad }),
     search_players: tool({
       description:
         "Search the full DLS player database with any combination of filters. Returns rows plus `applied` (how every parameter was interpreted), `resolved` (how team/country/card text was matched to stored names) and, when nothing matches, `relax` (which single filter to drop to get results). Use it to find or compare individual players. To fill a whole lineup do NOT search position by position: call build_squad once. Call it as many times as needed, refining filters between calls.",
       inputSchema: searchPlayersInput,
       execute: async (input) => {
         const resolved = await resolveNames(input);
-        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value);
+        const unresolved = allNames(resolved).filter((r) => !r.value);
         if (unresolved.length) {
           return {
             total: 0,
@@ -673,7 +698,7 @@ export function createServerTools(ctx: ToolContext) {
           players: input.countOnly ? [] : res.items.map((p) => compactPlayer(p, { stats: input.withStats, extra: input.withStats ? [] : [...new Set([...statSort, ...statMins])], potential: filters.sort === "potential" })),
           ...(facet ? { facet: { by: input.facet, groups: facet.groups, counts: facet.rows.map((r) => ({ [String(input.facet)]: r.key ?? "none", n: r.n, best: r.bestName })) } } : {}),
           applied: describeApplied(filters),
-          resolved: [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard]
+          resolved: allNames(resolved)
             .filter((r) => r.value && r.input !== r.value)
             .map((r) => ({ you_said: r.input, matched: r.value, confidence: r.confidence, ...(r.alternatives.length ? { alternatives: r.alternatives } : {}) })),
           ...(res.total === 0 ? await relaxHints(input, resolved) : {}),
@@ -832,7 +857,7 @@ export function createServerTools(ctx: ToolContext) {
         void _s; void _a;
         const f = rest as FilterInput;
         const resolved = await resolveNames(f);
-        const unresolved = [...resolved.team, ...resolved.country, ...resolved.card, ...resolved.notTeam, ...resolved.notCountry, ...resolved.notCard].filter((r) => !r.value);
+        const unresolved = allNames(resolved).filter((r) => !r.value);
         if (unresolved.length) return { problem: `Could not match: ${unresolved.map((u) => `"${u.input}"`).join(", ")}. Team takes club names and country takes nations; leagues (La Liga, Premier League...) are not a filter, so name the clubs yourself (list_teams helps).`, didYouMean: unresolved.map((u) => ({ input: u.input, options: u.alternatives })) };
         const filters = toFilters({ ...f, pos: positions as FilterInput["pos"] }, resolved, { limit: 60 });
         const res = await searchPlayers(filters);

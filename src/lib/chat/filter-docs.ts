@@ -24,7 +24,7 @@ const CORE_DOCS: Record<string, string> = {
   minStats: "Per-stat minimum on the in-game 0-100 scale (internally stored x10). A player must meet EVERY minimum listed (AND). Stats: spe speed, acc acceleration, sta stamina, str strength, con ball control, pas passing, sho shooting, tac tackling, gkr GK reactions, gkh GK handling. A value of 85 matches 85.0 and above.",
   sort: "Sort key: ovr (exact decimal OVR, default), total (sum of stats), name, age, height, newest, or any stat key. Ties break on OVR, then total stats. Rows with no value for the sort key go last.",
   dir: "desc by default; asc by default for name and age (youngest first).",
-  combining: "Different filters combine with AND. Values inside one list filter (pos, secPos, canPlay, adaptable, card, team, country) combine with OR. Name search words combine with AND.",
+  combining: "Plain filters combine with AND, and values inside one list filter (pos, team, country, card...) with OR. For OR across DIFFERENT filters use anyOf: [{...},{...}] (at least one group matches); for NOT use noneOf; for (A or B) AND (C or D) use allOf: [{anyOf:[A,B]},{anyOf:[C,D]}]. So AND, OR and NOT can all be combined: never tell the user a combination is impossible. Example, 'Brazilians or anyone at Arsenal, but no goalkeepers over 33': anyOf:[{country:['Brazil']},{team:['Arsenal']}], noneOf:[{pos:['GK'],ageMin:34}].",
 };
 
 /** Newer filters: documented by explain_filters and in each tool's schema, kept out of the always-on prompt. */
