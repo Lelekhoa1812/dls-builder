@@ -9,6 +9,16 @@ const url = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is not set");
 const sql = neon(url, { fullResults: false });
 
+/**
+ * Cards the source shows but this site does not. Matched on id and name, so a reused id never hides someone else.
+ * "Dream FC" is the game's own starter team: those six have placeholder birth dates (1 January 1900).
+ * The other four are spare copies of a player who already has a main card.
+ */
+const HIDDEN_CARDS: Record<number, string> = {
+  3486: "Jason Fielder", 3490: "Jonathan Dickison", 3493: "Desi Gayle", 3499: "Tauf Putra", 3504: "Tom McKibbin", 3507: "Ross Williams",
+  25840: "David de Gea", 25850: "Cristiano Ronaldo", 25851: "Cristiano Ronaldo", 28872: "Devid Eugene Bouah",
+};
+
 const load = <T = Record<string, unknown>,>(name: string): T[] => JSON.parse(gunzipSync(readFileSync(`data/source/${name}.json.gz`)).toString());
 const loadJson = <T,>(name: string): T => JSON.parse(readFileSync(`data/source/${name}.json`, "utf8"));
 
@@ -109,7 +119,7 @@ async function main() {
       foot: p.foot, spe: s.spe, acc: s.acc, sta: s.sta, str: s.str, con: s.con, pas: s.pas, sho: s.sho, tac: s.tac,
       gkr: s.gkr, gkh: s.gkh, gkp: s.gkp, total_stat: p.total_stat, stats: s, on_market: p.on_market,
       jersey_number: p.jersey_number, boot: p.boot, dynamic_level: p.dynamic_level, has_photo: !!p.has_photo,
-      retired: !!p.retired, hidden: !!p.hidden, game_version: p.game_version, squads: p.squads,
+      retired: !!p.retired, hidden: !!p.hidden || HIDDEN_CARDS[p.id] === display, game_version: p.game_version, squads: p.squads,
       search_text: ascii([display, base, p.name, p.team_name, p.country].filter(Boolean).join(" ")),
       synced_at: p.synced_at,
     };
