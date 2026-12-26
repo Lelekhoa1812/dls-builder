@@ -53,8 +53,8 @@ export function upgradeableStats(pos: string): StatKey[] {
   return pos === "GK" ? ["gkr", "gkh"] : [...OUTFIELD_STATS];
 }
 
-/** Displayed 0–100 value (1dp). */
-export const statValue = (raw: number | null | undefined) => Math.round(raw ?? 0) / 10;
+/** Coerce a raw stat to a number; null/undefined become 0, numeric values pass through. */
+export const statValue = (raw: number | null | undefined): number => raw == null ? 0 : raw;
 
 /** Rating colour bands used by the game itself. */
 export function ratingBand(v: number): "elite" | "great" | "good" | "fair" | "low" {
@@ -69,6 +69,7 @@ export const POSITIONS = ["GK", "CB", "LB", "RB", "LWB", "RWB", "DM", "CM", "AM"
 export const POSITION_GROUPS: Record<string, readonly string[]> = {
   Goalkeepers: ["GK"],
   Defenders: ["CB", "LB", "RB", "LWB", "RWB"],
+  defense: ["CB", "LB", "RB", "LWB", "RWB"],
   Midfielders: ["DM", "CM", "AM", "LM", "RM"],
   Attackers: ["LW", "RW", "SS", "CF"],
 };
