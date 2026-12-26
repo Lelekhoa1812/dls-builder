@@ -12,11 +12,12 @@ const sql = neon(url, { fullResults: false });
 /**
  * Cards the source shows but this site does not. Matched on id and name, so a reused id never hides someone else.
  * "Dream FC" is the game's own starter team: those six have placeholder birth dates (1 January 1900).
- * The other four are spare copies of a player who already has a main card.
+ * Bouah is a spare copy: same year and rating as the main card, which has the photo and the club.
+ * Cards of the same player from another year are editions of their own and stay visible.
  */
 const HIDDEN_CARDS: Record<number, string> = {
   3486: "Jason Fielder", 3490: "Jonathan Dickison", 3493: "Desi Gayle", 3499: "Tauf Putra", 3504: "Tom McKibbin", 3507: "Ross Williams",
-  25840: "David de Gea", 25850: "Cristiano Ronaldo", 25851: "Cristiano Ronaldo", 28872: "Devid Eugene Bouah",
+  28872: "Devid Eugene Bouah",
 };
 
 const load = <T = Record<string, unknown>,>(name: string): T[] => JSON.parse(gunzipSync(readFileSync(`data/source/${name}.json.gz`)).toString());
