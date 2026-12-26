@@ -143,9 +143,6 @@ async function main() {
     sql.query("delete from game_versions where key not in (select key from sync_stage.game_versions)"),
     ...loads.filter((l) => cols.get(l.table)!.length).map((l) => sql.query(promote(l, cols.get(l.table)!))),
     sql.query("select dls_fill_base_club()"),
-    // Hide cards that are clearly noise/placeholder entries: a card where the first and last
-    // name are identical was never a real person, it was added as a fake player from another site.
-    sql.query("update players set hidden = true where fname is not null and lname is not null and fname = lname"),
     sql.query("insert into sync_runs (finished_at, counts, source) values (now(), $1, $2)", [JSON.stringify(manifest.counts), manifest.source]),
   ]);
   await flushCache();
