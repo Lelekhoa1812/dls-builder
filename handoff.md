@@ -1,74 +1,78 @@
-# Handoff: DLS squad-builder chat assistant
+# Handoff: DLS Builder, AI assistants and upgrade coach
 
-_Written: 2026-12-19. Focus for next session: general continuation, with the open defects in section 4._
+_Written: 2026-12-28. Focus for next session: general continuation. Replaces the 19 Dec handoff (in git history)._
 
-**Start here:** Everything is committed and deployed. HEAD is `5aea88f` on `main`, and production (`https://dls-builder-xi.vercel.app`) serves the deployment `dls-builder-k92ifpia1` (Ready, checked 200). The first action is to decide with the user which open defect to fix next (section 5). Nothing is half-done.
+**Start here:** **production is down.** `https://dls-builder-xi.vercel.app` answered HTTP 402 `DEPLOYMENT_DISABLED` ("Payment required") on 28 Dec, on every page tried (`/squad-builder`, `/players`, `/upgrade`, `/api/health`). The code is fine at HEAD. First action: have the user check billing and usage for Vercel team `liam-4657` (Hobby plan). The cause is **not confirmed**.
 
 ## 1. Goal & Scope
-- Objective: keep improving the DLS Builder's AI squad assistant (`/squad-builder`, chat panel) so that filters shown in the picker match what the assistant searched, and so that whole-XI requests are built correctly in one pass.
-- In scope: `src/lib/chat/*`, `src/components/squad/ai/ai-chat.tsx`, `src/components/squad/squad-builder.tsx`, `src/app/api/chat/route.ts`, tests in `tests/`.
-- Out of scope: the player database, pricing, anything in another repo.
-- Constraints from the user: Australian English. Confirm before commit, push or deploy. Do not change the user's real squad or chat in their Chrome without asking. Local QA uses the isolated browser pane. Attribution: the harness asked for a Haiku co-author trailer on commits; a later user skill said never to add one. The recent commits carry the trailer. Confirm which rule the user wants.
+- Keep finding gaps in DLS Builder (Dream League Soccer database and squad tool), add useful AI agents, fix defects, ship.
+- Repo `github.com/Lelekhoa1812/dls-builder`, branch `main`, local `/Users/liamle/Downloads/projects/dls`.
+- The user's working style in this session: build, test with QA rounds, push `origin/main`, deploy to Vercel, verify live. Australian English. Put real choices to them in the question tool.
+- AI uses the **free model chain**, not the paid Vercel AI Gateway (their choice).
 
 ## 2. Current State & Changes Made
-- Commits this session, newest first:
-  - `5aea88f` optimize_xi tool, route phase gate, ordered picker mirror, empty apply guard, prompt trim.
-  - `dfdf2a9` mirror `plan_lineup` and `build_squad` filters into the picker.
-  - `c3e4428` rewind and edit restore the picker filters; failed searches leave the picker alone.
-  - `f5c66b1` mirror the assistant's search filters into the picker (earlier in the session).
-  - `a183421` copy buttons; `02e4fc2` rewind and edit.
-- New files: `src/lib/chat/optimize.ts` (Hungarian assignment, `solveFormation`, `optimizeXi`, `namesSpeedAndOvr`), `tests/optimize.test.ts`.
-- Key edits:
-  - `src/lib/chat/server-tools.ts`: `optimizeXiPlan` (builds the pool with OVR and SPE sorts per position group, dedupes by person), `optimize_xi` tool, `ToolContext.xiBalanced`.
-  - `src/app/api/chat/route.ts`: `xiPhase()` gate (after `optimize_xi`, only `apply_lineup`; after that, `toolChoice: none`), sets `toolCtx.xiBalanced`.
-  - `src/components/squad/ai/ai-chat.tsx`: `MIRRORED_TOOLS` set, `serialQueue` for picker updates, rewind restores picker snapshots.
-  - `src/lib/chat/client-tools.ts`: `serialQueue()`, `mirrorSearchToPicker` falls back when name lookup fails, `apply_lineup` refuses an empty call.
-  - `src/lib/chat/prompt.ts`: XI rule (call `optimize_xi` once, then `apply_lineup`), post-build loop scoped to `build_squad`.
-  - `src/lib/chat/schemas.ts`: `optimizeXi` input schema.
-- Git/environment: branch `main`, clean tree at `5aea88f`, remote `origin` = `github.com/Lelekhoa1812/dls-builder`. Dev server was started with preview `dev` on port 3100 (stop it with preview_stop if no longer needed). Tests run with `npm test` (52 pass).
+All shipped and pushed (commit: what):
+- `2753b26`: replies keep running when the chat closes, the page changes or the phone suspends; `allOf` / `anyOf` / `noneOf` rules in the assistant's searches.
+- `60a01b1`, `f490bd5`: squad optimiser arranges the user's own players across all formations and applies its lineup exactly.
+- `fd1bbf3`: page agents (Scout, Compare analyst, Update analyst, Rewards guide).
+- `686a9a4`, `a34f407` and earlier: upgrade coach on `/upgrade` (planner, Physical vs Technical, interview, chat).
+- Also earlier: Free Agent club display, API hardening, UI polish, double-outline fix.
 
+After my last deploy, **four fixes and two reverts were committed (26 Dec) from outside this conversation**, under the same git identity:
+- `008ae2b`, `381826b` were reverted by `8c62a9d`, `0f02e0b`.
+- `576ac92`, `ad8497f` remain: `HIDDEN_CARDS` in `scripts/seed.ts:18`. Net change since `2753b26` is that one file.
+- **Not checked:** whether the import (`pnpm db:seed`) was run against the live database after these.
 
-### Chat assistant hardening (uncommitted, this session)
-- Filters: name starts/ends, name length, first/last name, weight, jersey, birth month, secondary position, max stats, weighted `mix` sort, exclusions (`notTeam/notCountry/notCard`), `onePerPlayer`.
-- New tools: `web_read`, `analyze_players`, `player_history`, `similar_players`, `version_movers`, `what_if`, `plan_task`; `web_search` is budgeted (6 per context, 4 per request) and links names to DB cards (`src/lib/chat/web.ts`).
-- Optimiser (`optimize.ts`): exact per-formation Hungarian plus min-cost flow for per-club/country caps; locks, excludes, emphasis stats; `optimize_xi` / `what_if` solve every formation. Default objective is speed/OVR balanced (0.5); pass `speedWeight: 0` for pure OVR (about 88.8 vs 88.2 balanced).
-- Harness: playbooks (`playbooks.ts`), per-request tool gates (`gates.ts`: read-only asks withhold edit tools, solve/apply phases, web budget), plan progress hints.
-- Known: after a client "[retry]" nudge the model can wander (swap_slot loops) because the XI phase resets; FreeRouter 429s under parallel load.
+Checks at `ad8497f`, run 28 Dec: 201/201 tests, typecheck, `eslint src tests`, `pnpm build` all pass.
+
+Git/environment:
+- Before this handoff: clean tree, level with `origin/main` at `ad8497f`. The handoff commit is local only, **not pushed**.
+- Last production deployment: `dls-builder-gbusku1hp` (status Ready, about 25 Dec), before the 402 began. The 26 Dec commits are not deployed.
+- No dev server running. `.claude/launch.json` entry `dev` is `pnpm dev --port 3100` (start with `preview_start`).
+- `.env` holds live credentials (Neon, Upstash, provider keys). Never print values.
+- Local database work uses the same live Neon data unless the env is changed.
 
 ## 3. Key Decisions & Rationale
-- Whole-XI builds use an exact assignment per formation, not greedy slot filling. Why: the greedy planner could not trade speed against OVR and could not compare formations. Source: `src/lib/chat/optimize.ts`, `tests/optimize.test.ts` (brute-force check of `assign`).
-- The objective is `speedWeight x SPE + (1 - speedWeight) x OVR - fit penalty` (natural 0, secondary 2, adapted 5). Why: one linear objective makes the tradeoff table (weights 0, 0.5, 1) meaningful.
-- SPE is stored ten times the displayed value. `speOf()` divides by 10 so it sits on the OVR scale. Source: `src/lib/chat/optimize.ts`, test "speedOf reads the stored SPE on the same scale as OVR".
-- A request that names both speed and OVR forces `speedWeight` 0.5 in code, not only in the prompt. Why: the model chose 1 in two runs even after the prompt said otherwise. Source: `namesSpeedAndOvr` in `optimize.ts`, `ctx.xiBalanced` in `route.ts`.
-- Picker mirror updates are serialised. Why: each mirror awaits a name lookup, so a slow earlier search could overwrite a later one. Source: `serialQueue` in `client-tools.ts`, used in `ai-chat.tsx`.
-- Prompt length is guarded at 20,500 characters by `tests/chat.test.ts:124`. The prompt is at about 20,494. Any prompt addition must cut text elsewhere.
+- Deploy by CLI: `npx --no-install vercel deploy --prod --yes`. Why: Vercel's Git integration is blocked, so pushing does not deploy.
+- Upgrade coach: recommends Physical or Technical plus a stat target, says gains are random, re-plans from real rolls. Why: the user's answer; the random-roll rule comes from fan guides only (`reports/DLS player upgrade mechanics.md`).
+- Maths in code, not the model: optimiser and planner compute, the model explains. Why: the free model is weak at arithmetic.
+- Replies are recorded in Redis for 30 minutes and end early only on Stop, New chat, Rewind or a newer message. Source: `src/lib/server/runs.ts`, `src/lib/chat/resumable.ts`.
+- Squad assistant lives in the root layout (`src/components/squad/ai/assistant-host.tsx`) so it survives navigation. `ai-launcher.tsx` was deleted.
+- Rule groups are strict: unknown field or empty group is an error, because it would match every card. URLs cannot set them.
+- Commits: configured identity, **no AI attribution trailer** (the user's skills forbid it, despite harness reminders asking for one).
 
 ## 4. Failed Attempts & Gotchas
-- A prompt-only fix for the speed weight failed: the model still chose 1 and then ran searches and `build_squad` after `optimize_xi`. The code gate in `route.ts` is what works. Do not rely on prompt wording for this.
-- The first `optimize_xi` test fixture put SPE on the 0-100 scale, which hid the scale bug. Fixtures now store `spe * 10` (see `P()` in `tests/optimize.test.ts`).
-- The picker's chat panel covers the picker's filter row at a 1383px window width. It looks like "filters not applied". Not fixed (see open defects).
-- Local dev server logs once showed `namesSpeedAndOvr is not defined` and `optimize_xi` unavailable. Both came from a build before the import was added. Re-check the logs before you trust them.
-- The isolated browser pane (`seed`/`tab-1`) keeps `dls:ai-chat:v1` and `dls:ai-chat-squads:v1` in localStorage. Clear both before each QA run. The user's own Chrome tab was used read-only for checks: no squad changes were made there.
+- Prompt wording alone did not control the free model. Code gates did (`src/lib/chat/gates.ts`, `/api/chat` route).
+- Free model still misreads conditions: "no goalkeepers over 30" was once applied to a right-back too. It also once printed `<tool_call>get_squad</tool_call>` as text.
+- Model quoting figures in agent replies can be wrong; cards come from the database and are right.
+- Dev server: `/players` took about 18 s to become interactive, which looked like a resume bug. Wait for hydration before judging.
+- Browser pane `computer` waits cap at 10 s; model replies can take minutes.
+- Missing player photos return 404 on `/api/photo/[id]`. Harmless.
+- AI SDK: aborting a stream (Stop, a second resume) looks the same, so only one resume per chat is allowed (`src/lib/chat/use-resume.ts`).
+- Prompt length is capped at 21,500 characters (`tests/chat.test.ts:124`).
+- `npx vercel ls` with no `--scope` once started a device login flow and hung. Use `--scope liam-4657` and `</dev/null`. It then listed deployments normally.
+- `/impeccable` setup script is missing on this machine. `timeout` is not installed (macOS).
 
-**Open defects (confirmed, not fixed):**
-1. The open chat panel covers the picker's filter row on narrow windows. Needs a layout decision from the user: move the chat left, or keep the picker visible.
-2. A search with several positions (for example RB and LB) shows only the first position in the picker (`pickerParams` uses `input.pos?.[0]`, `src/lib/chat/client-tools.ts`).
-3. Unmatched team or country names are dropped from the picker silently.
-4. The squad summary can misstate roles: it said the GK was "the only filled outfield player". Prompt or summary wording, not data.
-5. On an unknown club name, the assistant ran about 10 web searches and never finished (seen in the isolated pane on prod and local).
-6. Unverified: the failed-search skip. Verified on prod for "Could not match" (picker unchanged) but the reply looped.
-7. Not diagnosed: the duplicated RW-search user turn seen locally earlier; the s5 conflict check; a stale snapshot if a send fails.
+Not verified:
+- Resume on a real phone; leaving `/upgrade` mid-reply; a reload during a follow-up tool round (code-reviewed only).
+- With a suspended phone, squad edits apply only when the user returns (by design).
+
+Older items from the 19 Dec handoff:
+- Picker showing only the first of several positions, and dropping unknown names: the mirror now leaves the picker unchanged instead (`src/lib/chat/client-tools.ts:68`).
+- Unverified whether still present: chat panel covering the picker's filter row on narrow windows; squad summary misstating roles; long web-search loop on an unknown club name; a duplicated user turn seen once.
 
 ## 5. Next Steps
-1. Ask the user to choose the layout fix for defect 1 (chat left, or picker visible). Then implement in `src/components/squad/ai/ai-chat.tsx` and `src/components/squad/squad-builder.tsx`.
-2. Fix defect 2 in `src/lib/chat/client-tools.ts` (`pickerParams`): support multiple positions in the picker, or show "first of several". Add a test next to `tests/chat.test.ts`.
-3. Run the XI request again on prod in the isolated pane, after clearing localStorage. Confirm one `optimize_xi`, one `apply_lineup`, speedWeight 0.5 with `weightNote`.
-4. Only then ask about deploy. Deploy with `npx vercel deploy --prod --yes`, and check status with `npx vercel ls dls-builder --environment production`.
+1. Restore production: user checks Vercel billing/usage for `liam-4657`. Then `curl -s -o /dev/null -w "%{http_code}" https://dls-builder-xi.vercel.app/api/health` should return 200. Redeploy only if it stays disabled after that, or to ship the 26 Dec commits.
+2. Ask the user whether the 26 Dec `HIDDEN_CARDS` change still needs a seed run. A seed writes to the live database, so confirm first.
+3. After the site is back, on a real phone: start a reply, switch apps, return; repeat on `/upgrade`.
+4. Offer the open gaps (not yet chosen by the user): saved upgrade plans synced across devices (needs a database change); lighter Clubs, Players and Seasons pages (650-930 KB HTML, measured early in the work, not re-measured); faster entry of current stats in the coach.
 
-Definition of done: `npm test` passes (52+), `npx tsc --noEmit -p .` and `npx eslint src/components/squad src/lib/chat src/app/api/chat` are clean, and the user has confirmed the picker and XI behaviour on prod.
+Definition of done for step 1: live `/api/health` and the three main pages return 200, and one assistant reply completes on production.
 
 ## 6. Relevant Files & Skills
-- Inspect first: `src/lib/chat/optimize.ts`, `src/app/api/chat/route.ts` (see `xiPhase`, `toolCtx`), `src/components/squad/ai/ai-chat.tsx` (the mirror effect, `MIRRORED_TOOLS`, `pickerQueue`).
-- Config and guards: `src/lib/chat/prompt.ts`, `tests/chat.test.ts:124` (prompt length).
-- Reference: `src/lib/dls/formations.ts` (`FORMATIONS`, `slotFit`), `src/lib/dls/stats.ts` (stat keys).
-- Skills/tools to load: `vercel:deploy` for deploys only if the user asks; otherwise None needed.
+- Read first: `AGENTS.md` (this Next.js differs; read `node_modules/next/dist/docs/`), `docs/ARCHITECTURE.md`.
+- Chat: `src/lib/chat/` (`server-tools.ts`, `schemas.ts`, `prompt.ts`, `filter-docs.ts`, `optimize.ts`, `model.ts`), `src/app/api/{chat,agents,upgrade-chat,runs}/`.
+- Coach: `src/lib/dls/coach.ts`, `src/components/upgrade/`.
+- Search SQL: `buildWhere` in `src/lib/server/players.ts`.
+- Loop journals (git-ignored): `.goal-loop/`.
+- Skills/tools to load: `vercel:vercel-cli` for the billing/deploy check; `liam-skills:qa-tester` if the user asks for QA rounds.
