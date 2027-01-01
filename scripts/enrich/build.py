@@ -4,9 +4,10 @@ Builds data/enrichment/players.json: extra positions and former clubs for the pe
 Inputs (not committed): a folder with players/transfers/game_lineups.csv.gz from dcaribou/transfermarkt-datasets (CC0),
 and optionally wikidata.json from scripts/enrich/wikidata.py. Usage: python3 -I scripts/enrich/build.py <data-folder>
 """
-import collections, csv, gzip, json, os, re, sys, unicodedata
+import collections, csv, datetime, gzip, json, os, re, sys, unicodedata
 
 DATA = sys.argv[1]
+TODAY = datetime.date.today().isoformat()
 MIN_STARTS = 5  # starts in a position before a card gains it
 POSITIONS = {"Goalkeeper": "GK", "Centre-Back": "CB", "Sweeper": "CB", "Left-Back": "LB", "Right-Back": "RB", "Defensive Midfield": "DM",
              "Central Midfield": "CM", "Attacking Midfield": "AM", "Left Midfield": "LM", "Right Midfield": "RM", "Left Winger": "LW",
@@ -89,7 +90,8 @@ for r in rows("game_lineups"):
         starts[pid][POSITIONS[r["position"]]] += 1
 for r in rows("transfers"):
     if r["player_id"] in ids:
-        clubs_of[r["player_id"]].update((r["from_club_id"], r["to_club_id"]))
+        # A move dated in the future has not happened: only the club being left has been played for.
+        clubs_of[r["player_id"]].update((r["from_club_id"], r["to_club_id"]) if r["transfer_date"] <= TODAY else (r["from_club_id"],))
 
 # Which dataset club is which game club: learnt from where the matched current players play.
 votes = collections.defaultdict(collections.Counter)
