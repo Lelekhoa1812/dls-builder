@@ -71,7 +71,7 @@ export function PlayersTable({ items, sort, dir, sortHref, label = "Players tabl
               </td>
               <td className="px-1 text-center">
                 <PositionBadge pos={p.pos} />
-                {p.sec_pos && <div className="mt-0.5 text-[11px] text-ink-3">{p.sec_pos}</div>}
+                {p.sec_pos && <div className="mt-0.5 text-[11px] text-ink-3">{p.sec_pos.replaceAll(",", ", ")}</div>}
               </td>
               <td className="px-1 text-center">
                 <div className="flex flex-col items-center">

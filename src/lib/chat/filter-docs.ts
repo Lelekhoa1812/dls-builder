@@ -5,7 +5,7 @@ const CORE_DOCS: Record<string, string> = {
   card: "Card type, exact match against stored keys (normal, classic, dynamicstar, champion, champion26, dreamstar25, dreamstar26, cultheroes, team2025, team2026, world_cup_heroes, kickoff, kickoff27, seasonpass). Labels such as 'Dream Star 26' are resolved to the key. OR across the list.",
   team: "Team the card currently plays for, exact match on the stored short name ('R Madrid', 'J Turin', 'Manchester C'). Free text is resolved fuzzily against club names, full names and common nicknames; the result reports what it was resolved to and how confident it is. 'Free Agent' holds about 7,500 teamless cards. OR across the list.",
   country: "Player nationality, exact match on the stored country name. Not the same as team. OR across the list.",
-  secPos: "Secondary position only: the card's second listed position equals one of these (each card has at most one). Players with no secondary position never match.",
+  secPos: "Secondary position only: one of the card's second positions is one of these (a card can have several). Players with no secondary position never match.",
   canPlay: "Natural cover: the primary OR the secondary position equals one of these. Use this for 'who can play X' questions; pos alone would miss players whose second position is X.",
   adaptable: "Adaptable cover: the primary position is a close neighbour of the target (e.g. RWB, RM or CB for RB; DM or AM for CM) and the target is neither their primary nor secondary position. In the builder these show as 'Can adapt'. Goalkeepers never adapt.",
   foot: "Preferred foot: Left, Right or Both.",

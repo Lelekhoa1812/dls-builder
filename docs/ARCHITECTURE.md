@@ -150,6 +150,12 @@ When `SITE_PASSCODE` is set (in the git-ignored `.env.tunnel`), `src/proxy.ts` p
 
 A quick tunnel delivers a response only once it has ended, so on that host the chats follow the recorded reply with short requests (`polled` in `src/lib/chat/resumable.ts`) instead of a stream.
 
+## Extra positions and former clubs
+
+`data/enrichment/players.json` holds, per person (name and date of birth), the positions they have started in at least five times and the clubs they have played for. `scripts/seed.ts` merges it into the cards on every import: `sec_pos` becomes a comma-separated list and `past_teams` backs "Including ex-players". Keeper cards are never changed.
+
+To rebuild it, download `players`, `transfers`, `game_lineups` and `clubs` `.csv.gz` from [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (CC0) into a folder, then run `python3 -I scripts/enrich/build.py <folder>`, `python3 -I scripts/enrich/wikidata.py <folder>` (Wikidata, CC0, for people the dataset lacks) and `build.py` once more.
+
 ## Page agents
 
 Scout (players, clubs, nations), Compare analyst, Update analyst (versions) and Rewards guide (seasons) share one route, `/api/agents/[agent]`, and one panel, `src/components/agents/agent-dock.tsx`. Each agent is a file in `src/lib/agents/` with instructions, tools and a page context; `meta.ts` says which paths it serves.

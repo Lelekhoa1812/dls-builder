@@ -190,6 +190,13 @@ export function FilterFields({ facets, get, update, omit = [] }: { facets: Facet
         </div>
       </Section>
       <Section title="Club or team">
+        <label className="mb-2 flex min-h-11 cursor-pointer items-center gap-2.5 text-sm">
+          <input type="checkbox" checked={params.get("exPlayers") === "1"} onChange={(e) => update({ exPlayers: e.target.checked ? "1" : null })} className="size-4 accent-[var(--accent)]" />
+          <span>
+            Including ex-players
+            <span className="block text-xs text-ink-3">Anyone who has played for the club, legends and special cards too.</span>
+          </span>
+        </label>
         <SearchableList items={facets.teams} selected={list("team")} onToggle={(v) => toggleIn("team", v)} placeholder="Find a club or team" />
       </Section>
       <Section title="Nation">

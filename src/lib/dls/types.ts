@@ -35,6 +35,8 @@ export type PlayerDetail = PlayerRow & {
   club: { id: number; slug: string } | null;
   /** False when every card from the nation has been removed from the game. */
   has_nation_page: boolean;
+  /** Clubs this person has played for, as far as the data goes. */
+  past_teams: string[] | null;
   jersey_number: number | null;
   boot: number | null;
   game_version: string | null;

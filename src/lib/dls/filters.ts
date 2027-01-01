@@ -53,6 +53,8 @@ export const playerFilterSchema = z.object({
   notCard: csv,
   notTeam: csv,
   notCountry: csv,
+  /** With `team`: also the cards of anyone who used to play for that club. */
+  exPlayers: bool,
   onePerPlayer: bool,
   foot: z.enum(["Left", "Right", "Both"]).optional().catch(undefined),
   ovrMin: int(0, 100),

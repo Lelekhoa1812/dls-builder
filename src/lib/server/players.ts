@@ -45,8 +45,14 @@ export const likeEscape = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
 const fold = (col: string) => `lower(unaccent(${col}))`;
 const ALL_STAT_KEYS = ["spe", "acc", "sta", "str", "con", "pas", "sho", "tac", "gkr", "gkh"] as const;
 
-/** Cards belonging to a team: their club, or a national or all-star squad they are picked for. `$n` is a text[]. */
-export const inTeams = (n: string) => `(team_name = any(${n}::text[]) or coalesce(squads, '{}') && ${n}::text[])`;
+/**
+ * Cards belonging to a team: their club, or a national or all-star squad they are picked for. `$n` is a text[].
+ * With `ex`, also every card of a person who has played for one of those clubs (past_teams, see scripts/seed.ts).
+ */
+export const inTeams = (n: string, ex = false) => `(team_name = any(${n}::text[]) or coalesce(squads, '{}') && ${n}::text[]${ex ? ` or coalesce(past_teams, '{}') && ${n}::text[]` : ""})`;
+
+/** sec_pos is a comma-separated list: a card can have several second positions. */
+const SECONDS = "string_to_array(coalesce(sec_pos, ''), ',')";
 
 export function buildWhere(f: PlayerFilters) {
   const params: unknown[] = [];
@@ -65,15 +71,15 @@ function conditions(f: PlayerFilters, params: unknown[], grouped: boolean): stri
     for (const t of terms) where.push(`search_text like ${p(`%${t.replace(/[%_]/g, "")}%`)}`);
   }
   if (f.pos.length) where.push(`(pos = any(${p(f.pos)}) )`);
-  if (f.secPos.length) where.push(`sec_pos = any(${p(f.secPos)})`);
-  if (f.canPlay.length) where.push(`(pos = any(${p(f.canPlay)}) or sec_pos = any(${p(f.canPlay)}))`);
+  if (f.secPos.length) where.push(`${SECONDS} && ${p(f.secPos)}::text[]`);
+  if (f.canPlay.length) where.push(`(pos = any(${p(f.canPlay)}) or ${SECONDS} && ${p(f.canPlay)}::text[])`);
   if (f.adaptable.length) {
     // Can adapt to the role: primary is a close neighbour, and it is not already their primary or secondary position.
     const from = [...new Set(f.adaptable.flatMap(adaptersTo))];
-    where.push(from.length ? `(pos = any(${p(from)}) and pos <> all(${p(f.adaptable)}) and coalesce(sec_pos, '') <> all(${p(f.adaptable)}))` : "false");
+    where.push(from.length ? `(pos = any(${p(from)}) and pos <> all(${p(f.adaptable)}) and not ${SECONDS} && ${p(f.adaptable)}::text[])` : "false");
   }
   if (f.card.length) where.push(`card_type = any(${p(f.card)})`);
-  if (f.team.length) where.push(inTeams(p(f.team)));
+  if (f.team.length) where.push(inTeams(p(f.team), f.exPlayers));
   if (f.country.length) where.push(`country = any(${p(f.country)})`);
   // Exclusions. A card with no club or country is not "in" an excluded one, so nulls are kept.
   if (f.notCard?.length) where.push(`card_type <> all(${p(f.notCard)})`);
@@ -180,7 +186,7 @@ export async function quickSearch(q: string, opts: { pos?: string; limit?: numbe
   return cached(`qs:${term}:${opts.pos ?? ""}:${limit}`, 3600, () =>
     query<PlayerRow>(
       `select ${LIST_COLUMNS} from players
-       where not hidden and search_text like all($1::text[]) ${opts.pos ? "and (pos = $3 or sec_pos = $3)" : ""}
+       where not hidden and search_text like all($1::text[]) ${opts.pos ? "and (pos = $3 or $3 = any(${SECONDS}))" : ""}
        order by (search_text like $2) desc, final_ovr desc, retired asc, id desc limit ${limit}`,
       // Words match in any order, so "caicedo moises" finds Moisés Caicedo.
       [words.map((w) => `%${likeEscape(w)}%`), `${likeEscape(term)}%`, ...(opts.pos ? [opts.pos] : [])],
@@ -189,9 +195,9 @@ export async function quickSearch(q: string, opts: { pos?: string; limit?: numbe
 }
 
 export async function getPlayer(id: number): Promise<PlayerDetail | null> {
-  return cached(`player:${id}`, 3600, async () => {
+  return cached(`player2:${id}`, 3600, async () => {
     const rows = await query<PlayerDetail>(
-      `select ${LIST_COLUMNS}, jersey_number, boot, game_version, synced_at,
+      `select ${LIST_COLUMNS}, jersey_number, boot, game_version, synced_at, past_teams,
               (select json_build_object('id', t.id, 'slug', t.slug) from teams t where t.name = case when players.team_name = 'Free Agent' then coalesce(players.base_club, players.team_name) else players.team_name end limit 1) as club,
               exists (select 1 from players q where q.country = players.country and not q.hidden and not q.retired) as has_nation_page
        from players where id = $1`,
@@ -346,7 +352,7 @@ export async function getTopByGroup(n = 5): Promise<{ group: string; pos: string
 
 export type GroupKey = "pos" | "secPos" | "team" | "country" | "card" | "foot" | "birthYear" | "ovr";
 const GROUP_SQL: Record<GroupKey, string> = {
-  pos: "pos", secPos: "sec_pos", team: "team_name", country: "country", card: "card_type", foot: "foot", birthYear: "birth_year", ovr: "final_ovr",
+  pos: "pos", secPos: "second.role", team: "team_name", country: "country", card: "card_type", foot: "foot", birthYear: "birth_year", ovr: "final_ovr",
 };
 export type GroupRow = { key: string | number | null; n: number; avgOvr: number | null; maxOvr: number | null; avgStat: number | null; bestName: string | null };
 
@@ -356,6 +362,8 @@ export async function aggregatePlayers(f: PlayerFilters, by: GroupKey, opts: { s
   const params = built.params;
   const where = f.onePerPlayer ? onePerPerson(built.where, "ovr_exact desc nulls last") : built.where;
   const col = GROUP_SQL[by];
+  // A card with several second positions counts once in each of their groups.
+  const from = by === "secPos" ? "players left join lateral unnest(string_to_array(sec_pos, ',')) as second(role) on true" : "players";
   const stat = opts.stat && (ALL_STAT_KEYS as readonly string[]).includes(opts.stat) ? opts.stat : null;
   const order = { n: "n", avgOvr: "avg_ovr", maxOvr: "max_ovr", avgStat: stat ? "avg_stat" : "n", key: "key" }[opts.order ?? "n"];
   const limit = Math.min(Math.max(opts.limit ?? 15, 1), 60);
@@ -364,11 +372,11 @@ export async function aggregatePlayers(f: PlayerFilters, by: GroupKey, opts: { s
     `select ${col} as key, count(*)::int as n, round(avg(ovr_exact)::numeric, 2) as avg_ovr, max(final_ovr)::int as max_ovr,
             ${stat ? `round((avg(${stat}) / 10)::numeric, 1)` : "null"} as avg_stat,
             (array_agg(display_name order by ovr_exact desc nulls last))[1] as best
-     from players where ${where} group by ${col} ${having}
+     from ${from} where ${where} group by ${col} ${having}
      order by ${order} ${opts.dir === "asc" ? "asc" : "desc"} nulls last, n desc limit ${limit}`,
     params,
   );
-  const total = await query<{ n: number; groups: number }>(`select count(*)::int as n, count(distinct ${col})::int as groups from players where ${where}`, params);
+  const total = await query<{ n: number; groups: number }>(`select count(distinct players.id)::int as n, count(distinct ${col})::int as groups from ${from} where ${where}`, params);
   return {
     total: total[0]?.n ?? 0,
     groups: total[0]?.groups ?? 0,
@@ -385,13 +393,13 @@ export async function topPerPosition(f: PlayerFilters, perPos: number, sort: "ov
   return cached(key, 3600, async () => {
     const { where, params } = buildWhere({ ...f, pos: [], secPos: [], canPlay: [], adaptable: [] });
     const col = sort === "ovr" ? "ovr_exact" : sort;
-    const run = (part: string, extra = "") =>
+    const run = (part: string, extra = "", from = "players") =>
       query<PlayerRow>(
         `select ${LIST_COLUMNS} from (select *, row_number() over (partition by ${part} order by ${col} desc nulls last, final_ovr desc, id) rn
-           from players where ${where} ${extra}) t where rn <= ${Math.floor(perPos)}`,
+           from ${from} where ${where} ${extra}) t where rn <= ${Math.floor(perPos)}`,
         params,
       );
-    const [primary, secondary] = await Promise.all([run("pos"), run("sec_pos", "and sec_pos is not null")]);
+    const [primary, secondary] = await Promise.all([run("pos"), run("second.role", "", "players cross join lateral unnest(string_to_array(sec_pos, ',')) as second(role)")]);
     return [...new Map([...primary, ...secondary].map((p) => [p.id, p])).values()];
   });
 }

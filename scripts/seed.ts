@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { neon } from "@neondatabase/serverless";
 import { exactOvr, type Stats } from "../src/lib/dls/stats";
+import { enrich } from "./enrich/apply";
 
 const url = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is not set");
@@ -69,7 +70,7 @@ function promote({ table, conflict }: Load, cols: string[]) {
     on conflict (${conflict}) ${rest.length ? `do update set ${rest.map((c) => `${c} = excluded.${c}`).join(", ")}` : "do nothing"}`;
 }
 
-type RawPlayer = Record<string, any> & { id: number; stats: Stats; pos: string };
+type RawPlayer = Record<string, any> & { id: number; name: string; stats: Stats; pos: string };
 type Team = { id: number; name: string; fullName: string; kind: string; league: string | null; formation: string; rating: number; attack: number; midfield: number; defence: number };
 
 /** Drops cached query results so fresh data shows immediately (L1 entries expire within 10 minutes). */
@@ -106,13 +107,15 @@ async function main() {
     return { id: t.id, name: t.name, full_name: t.fullName || t.name, slug, kind: t.kind, league: t.league, formation: t.formation, rating: t.rating, attack: t.attack, midfield: t.midfield, defence: t.defence };
   });
   const gameNames = loadJson<Record<string, { n?: string; f?: string; l?: string }>>("embedded_game_names");
-  const players = load<RawPlayer>("players").map((p) => {
+  const source = load<RawPlayer>("players");
+  const extra = enrich(source);
+  const players = source.map((p) => {
     const g = p.game_name ?? gameNames[p.id];
     const base = `${(p.fname ?? "").trim()} ${(p.lname ?? p.name).trim()}`.trim();
     const display = g?.n ? g.n : g?.l ? `${g.f ?? ""} ${g.l}`.trim() : base;
     const s = p.stats ?? {};
     return {
-      id: p.id, name: p.name, fname: p.fname, lname: p.lname, display_name: display, pos: p.pos, sec_pos: p.sec_pos,
+      id: p.id, name: p.name, fname: p.fname, lname: p.lname, display_name: display, pos: p.pos, ...extra(p),
       year: p.year, rating: p.rating, final_ovr: p.final_ovr, ovr_exact: Math.floor(exactOvr(p.pos, s) * 1000 + 1e-6) / 1000,
       card_type: p.card_type, card_type_priority: p.card_type_priority, pos_priority: p.pos_priority,
       team_name: p.team_name, team_id: p.team_id, country: p.country, flag_code: p.flag_code,

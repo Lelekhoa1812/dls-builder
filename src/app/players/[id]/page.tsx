@@ -70,7 +70,7 @@ export default async function PlayerPage({ params }: PageProps<"/players/[id]">)
   const tone = p.card_type === "normal" ? null : CARD_TYPES[p.card_type]?.tone;
   const crest = crestUrl(p.club?.id);
   const facts: [string, React.ReactNode][] = [
-    ["Position", <span key="p" className="flex items-center gap-2"><PositionBadge pos={p.pos} />{POSITION_NAMES[p.pos]}{p.sec_pos ? <span className="text-ink-3"> · also {p.sec_pos}</span> : null}</span>],
+    ["Position", <span key="p" className="flex items-center gap-2"><PositionBadge pos={p.pos} />{POSITION_NAMES[p.pos]}{p.sec_pos ? <span className="text-ink-3"> · also {p.sec_pos.replaceAll(",", ", ")}</span> : null}</span>],
     ["Club", p.club ? <Link key="c" href={`/clubs/${p.club.slug}`} className={factLink}>{p.team_name}</Link> : p.team_name ?? "–"],
     ["Nation", <span key="n" className="flex items-center gap-2"><Flag code={p.flag_code} country={p.country} decorative />{p.country && p.has_nation_page ? <Link href={`/nations/${slugify(p.country)}`} className={factLink}>{p.country}</Link> : p.country ?? "–"}</span>],
     ["Age", age(p) ? `${age(p)}${p.birth_day && p.birth_month ? ` (born ${p.birth_day}/${p.birth_month}/${p.birth_year})` : ""}` : "–"],
@@ -79,6 +79,8 @@ export default async function PlayerPage({ params }: PageProps<"/players/[id]">)
     ["Card", `${cardTypeLabel(p.card_type)} · ${p.year}`],
     ["Transfer market", p.on_market ? "Can be signed" : "Not on the market"],
   ];
+  const former = (p.past_teams ?? []).filter((t) => t !== p.team_name);
+  if (former.length) facts.splice(2, 0, ["Also played for", former.join(", ")]);
   if (p.dynamic_level) facts.push(["Dynamic level", String(p.dynamic_level)]);
   if (p.retired) facts.push(["Status", "Removed from the current game"]);
 

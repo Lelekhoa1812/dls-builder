@@ -236,6 +236,8 @@ from users u where u.id = r.user_id and r.author like '%@%';
 -- Special cards arrive from the source without a club. Show the club of the same person's standard card.
 -- Display only: filters and club pages keep using team_name, so a squad is never filled with two cards of one player.
 alter table players add column if not exists base_club text;
+-- Clubs the person has played for (names as in teams), for "including ex-players". Filled by scripts/seed.ts.
+alter table players add column if not exists past_teams text[];
 create or replace function dls_fill_base_club() returns void language sql as $$
   update players s set base_club = (
     select n.team_name from players n
