@@ -2,6 +2,7 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { AlertTriangle, Check, ChevronRight, Copy, Loader2, Pencil, Plus, Sparkles, Undo2 } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
+import { stripStatus } from "@/lib/chat/mission";
 import { cn } from "@/lib/utils";
 import { CONTINUE_MARK, RETRY_MARK, STATE_MARK, STEER_READONLY_MARK, SUMMARY_MARK } from "@/lib/chat/history";
 
@@ -43,6 +44,7 @@ function inline(text: string): ReactNode[] {
 }
 
 export function Markdown({ text }: { text: string }) {
+  text = stripStatus(text);
   const lines = text.replace(/\r/g, "").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -287,9 +289,10 @@ const actionButton = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 te
 
 /** The reply's written text (not the tool cards), joined in order. */
 function replyText(parts: UIMessage["parts"]): string {
-  return parts
+  const said = parts
     .flatMap((p) => (p.type === "text" && p.text.trim() ? [p.text.trim()] : []))
     .join("\n\n");
+  return stripStatus(said);
 }
 
 // Copies the message text; shows "Copied" briefly.

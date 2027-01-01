@@ -114,6 +114,7 @@ function toFilters(f: FilterInput, resolved: Resolved, extra: { limit?: number; 
   if (nc.length) set("notCountry", nc);
   if (nk.length) set("notCard", nk);
   if (f.onePerPlayer) raw.onePerPlayer = "1";
+  if (f.exPlayers) raw.exPlayers = "1";
   for (const key of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "birthYearMin", "birthYearMax", "sort", "dir", "weightMin", "weightMax", "jersey", "birthMonth", "nameStarts", "nameEnds", "firstStarts", "lastStarts", "nameLenMin", "nameLenMax", "mix"] as const) set(key, f[key]);
   if (f.nameNot?.length) set("nameNot", f.nameNot);
   for (const key of ["market", "special", "retired", "retiredOnly", "hasSecPos"] as const) if (f[key] !== undefined) raw[key] = f[key] ? "1" : "0";
@@ -134,7 +135,7 @@ function describeApplied(f: PlayerFilters, grouped = false): string[] {
   if (f.canPlay.length) out.push(`can play ${f.canPlay.join(" or ")} (primary or secondary position)`);
   if (f.adaptable.length) out.push(`can adapt to ${f.adaptable.join(" or ")} (close neighbour position, not primary or secondary)`);
   if (f.card.length) out.push(`card type is ${f.card.join(" or ")}`);
-  if (f.team.length) out.push(`team is ${f.team.join(" or ")}`);
+  if (f.team.length) out.push(`${f.exPlayers ? "has played for (now or before)" : "team is"} ${f.team.join(" or ")}`);
   if (f.country.length) out.push(`nationality is ${f.country.join(" or ")}`);
   if (f.notTeam?.length) out.push(`team is NOT ${f.notTeam.join(" or ")}`);
   if (f.notCountry?.length) out.push(`nationality is NOT ${f.notCountry.join(" or ")}`);
@@ -340,7 +341,7 @@ export async function planLineup(input: z.infer<typeof serverToolInputs.planLine
     const relaxed: { slot: number; role: string; dropped: string }[] = [];
     for (const [i, r] of roles.entries()) {
       if (chosen[i]) continue;
-      const res = await searchPlayers(toFilters({ q: baseF.q, team: baseF.team, country: baseF.country, card: baseF.card, anyOf: baseF.anyOf, allOf: baseF.allOf, noneOf: baseF.noneOf, pos: [r.role] as FilterInput["pos"] }, resolved, { limit: 20 }));
+      const res = await searchPlayers(toFilters({ q: baseF.q, team: baseF.team, exPlayers: baseF.exPlayers, country: baseF.country, card: baseF.card, anyOf: baseF.anyOf, allOf: baseF.allOf, noneOf: baseF.noneOf, pos: [r.role] as FilterInput["pos"] }, resolved, { limit: 20 }));
       const pick = res.items.find((p) => free(p) && (passes as readonly string[]).includes(slotFit(r.role, p.pos, p.sec_pos)));
       if (pick) {
         chosen[i] = pick;

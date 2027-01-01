@@ -30,6 +30,7 @@ export const findInput = z.object({
   foot: z.string().optional().describe("Left, Right or Both"),
   country: z.string().max(40).optional().describe("Nation name as on the site, e.g. Brazil"),
   team: z.string().max(40).optional().describe("Club name as on the site, e.g. Chelsea"),
+  exPlayers: z.boolean().optional().describe("With team: also anyone who has played for that club before"),
   stats: z.record(z.string().max(4), z.number()).optional().describe(`Minimum per stat, 0-100. Keys: ${STATS.join(", ")}`),
   sort: z.string().max(12).optional().describe(`Sort by one of: ${SORTS.join(", ")}`),
   standardOnly: z.boolean().optional().describe("Standard cards only"),
@@ -52,6 +53,7 @@ export function findParams(i: FindInput): URLSearchParams {
   put("foot", i.foot ? i.foot[0].toUpperCase() + i.foot.slice(1).toLowerCase() : undefined);
   put("country", i.country);
   put("team", i.team);
+  if (i.team && i.exPlayers) put("exPlayers", "1");
   put("sort", i.sort);
   if (i.standardOnly) put("card", "normal");
   if (i.onePerPlayer) put("onePerPlayer", "1");
@@ -199,6 +201,7 @@ export const agent: AgentDef = {
 - Otherwise search at once with find_players. A wish about a quality is a stat minimum: fast means spe 85, strong str 85, good finisher sho 80, good tackler tac 80, good passer pas 80. A named player goes in name, on its own unless the user also gave limits.
 - Recommend exactly one player from the results, in two or three sentences: why they fit. The dock lists the others. Only praise a stat that appears in that player's note.
 - On a club or nation page, call squad_read for questions about strengths and weaknesses. For "the best keeper" or any one position, call find_players with that position and the club as team, or the nation as country.
+- For former players, legends or anyone who has played for a club, set exPlayers with the team.
 - If nothing matches, offer only the change the Relax fact reports. Cards have no prices: "cheaper" means a lower overall.`,
   tools: scoutTools,
   context: async (ctx) => {

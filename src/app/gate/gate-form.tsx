@@ -67,6 +67,12 @@ export function GateForm() {
     if (out.every(Boolean)) void submit(out.join(""));
   };
 
+  /** Android keyboards do not name the Backspace key, so a deletion only shows up as an emptied slot. */
+  const clear = (i: number) => {
+    setDigits(digits.map((d, j) => (j === i ? "" : d)));
+    boxes.current[Math.max(0, i - 1)]?.focus();
+  };
+
   const onKey = (i: number, e: React.KeyboardEvent) => {
     if (e.key === "Backspace") {
       e.preventDefault();
@@ -116,7 +122,7 @@ export function GateForm() {
               inputMode="numeric"
               autoComplete={i === 0 ? "one-time-code" : "off"}
               aria-label={`Digit ${i + 1} of ${LENGTH}`}
-              onChange={(e) => fill(i, d ? e.target.value.replace(d, "") || e.target.value : e.target.value)}
+              onChange={(e) => (e.target.value ? fill(i, d ? e.target.value.replace(d, "") || e.target.value : e.target.value) : clear(i))}
               onPaste={(e) => {
                 e.preventDefault();
                 fill(i, e.clipboardData.getData("text"));
@@ -140,7 +146,7 @@ export function GateForm() {
         <button type="button" onClick={reset} disabled={!!busy} className="min-h-11 font-semibold text-accent underline disabled:opacity-50">
           {busy === "mail" ? "Sending…" : "Forgot or reset passcode"}
         </button>
-        <p role="status" className={`min-h-6 text-sm ${message?.bad ? "text-danger" : "text-ink-2"}`}>{message?.text}</p>
+        <p role={message?.bad ? "alert" : "status"} className={`min-h-6 text-sm ${message?.bad ? "text-danger" : "text-ink-2"}`}>{message?.text}</p>
       </form>
     </div>
   );

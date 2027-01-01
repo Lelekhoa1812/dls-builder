@@ -144,7 +144,7 @@ Plain filters are ANDed. `allOf`, `anyOf` and `noneOf` add groups of the same fi
 
 ## Self-hosting behind a Cloudflare quick tunnel
 
-`scripts/selfhost.sh start` builds the site, serves it on 127.0.0.1:3200, opens a free `trycloudflare.com` tunnel and keeps the Mac awake; `stop` and `status` do the rest. The address changes on every start, and nothing restarts after a reboot. Do not run `pnpm build` while it is serving: it replaces the files in use.
+`scripts/selfhost.sh restart` rebuilds and swaps only the app, so the address stays the same (the site is down for about a minute). `scripts/selfhost.sh start` builds the site, serves it on 127.0.0.1:3200, opens a free `trycloudflare.com` tunnel and keeps the Mac awake; `stop` and `status` do the rest. The address changes on every start, and nothing restarts after a reboot. Do not run `pnpm build` while it is serving: it replaces the files in use.
 
 When `SITE_PASSCODE` is set (in the git-ignored `.env.tunnel`), `src/proxy.ts` puts an 8-digit passcode in front of every page and API except card images. "Forgot or reset" emails a random code to `SITE_RESET_EMAIL` over SMTP; using it replaces the passcode and signs other devices out. State (hashes and the cookie key) is in `.data/gate.json`; deleting it returns to `SITE_PASSCODE`.
 

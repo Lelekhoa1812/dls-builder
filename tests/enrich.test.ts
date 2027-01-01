@@ -4,6 +4,8 @@ import { enrich, personKey } from "../scripts/enrich/apply";
 import { slotFit } from "../src/lib/dls/formations";
 import { buildWhere } from "../src/lib/server/players";
 import { parseFilters } from "../src/lib/dls/filters";
+import { findParams } from "../src/lib/agents/scout";
+import { stripStatus } from "../src/lib/chat/mission";
 
 const card = { id: 1, name: "Ødegaard", fname: "Martin", lname: "Ødegaard", pos: "AM", sec_pos: "CM", team_name: "Arsenal", birth_year: 1998, birth_month: 12, birth_day: 17 };
 
@@ -27,7 +29,27 @@ test("researched legend positions are added by name and birth year", () => {
   assert.equal(got.sec_pos, "CM,RW");
 });
 
+test("Scout passes the ex-players choice on, only with a club", () => {
+  assert.equal(findParams({ team: "R Madrid", exPlayers: true }).get("exPlayers"), "1");
+  assert.equal(findParams({ exPlayers: true }).get("exPlayers"), null);
+});
+
 test("former clubs are searched only when asked", () => {
   assert.ok(!buildWhere(parseFilters({ team: "R Madrid" })).where.includes("past_teams"));
   assert.ok(buildWhere(parseFilters({ team: "R Madrid", exPlayers: "1" })).where.includes("past_teams"));
+});
+
+test("a typed mission status line is hidden from the reply", () => {
+  assert.equal(stripStatus("Done.\n\n*Status: needs_user*"), "Done.");
+  assert.equal(stripStatus("**Status:** satisfied\nKept"), "\nKept");
+  assert.equal(stripStatus("Injury status: active since May."), "Injury status: active since May.");
+});
+
+test("a legend listed by one name applies to that person's cards, and national teams are not former clubs", () => {
+  const pedri = { id: 9, name: "Pedri", fname: "Pedro", lname: "Gonzalez Lopez", pos: "CM", birth_year: 2002, team_name: "Czech R" };
+  const namesake = { ...pedri, id: 10, fname: "Other", lname: "Person", card_type: "normal" };
+  const legends = { "pedri|2002": { p: ["LM"], sources: [] } };
+  const run = enrich([{ ...pedri, card_type: "champion" }, namesake], {}, legends);
+  assert.deepEqual(run({ ...pedri, card_type: "champion" }), { sec_pos: "LM", past_teams: [] });
+  assert.equal(run(namesake).sec_pos, null);
 });

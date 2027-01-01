@@ -93,11 +93,15 @@ for r in rows("transfers"):
         # A move dated in the future has not happened: only the club being left has been played for.
         clubs_of[r["player_id"]].update((r["from_club_id"], r["to_club_id"]) if r["transfer_date"] <= TODAY else (r["from_club_id"],))
 
+game_teams = json.load(open("data/source/embedded_teams.json"))
+# A card whose club is not in the game shows a national team, which must never stand in for a club.
+real_clubs = {t["name"] for t in game_teams if t["kind"] == "club"}
+
 # Which dataset club is which game club: learnt from where the matched current players play.
 votes = collections.defaultdict(collections.Counter)
 for key, (_, pid, club, season) in matched.items():
     for c in people[key]:
-        if c["card_type"] == "normal" and c.get("team_name") not in (None, "Free Agent") and season >= "2025":
+        if c["card_type"] == "normal" and c.get("team_name") in real_clubs and season >= "2025":
             votes[club][c["team_name"]] += 1
 team_of = {}
 for club, v in votes.items():
@@ -113,7 +117,6 @@ def plain(name):
     return " ".join(w for w in words(name) if w not in DROP and not w.isdigit())
 
 
-game_teams = json.load(open("data/source/embedded_teams.json"))
 names = collections.defaultdict(set)
 for t in game_teams:
     if t["kind"] == "club":
@@ -145,7 +148,7 @@ for key, group in people.items():
         positions = [p for p, n in starts[pid].most_common() if n >= MIN_STARTS and p != "GK" and "GK" not in own]
         teams = {team_of[c] for c in clubs_of[pid] if c in team_of}
     teams |= wiki.get("|".join(key), set())
-    teams |= {c["team_name"] for c in group if c.get("team_name") not in (None, "Free Agent")}
+    teams |= {c["team_name"] for c in group if c.get("team_name") in real_clubs}
     if positions or teams:
         out["|".join(key)] = {**({"p": positions} if positions else {}), **({"t": sorted(teams)} if teams else {})}
         gained += any(p not in (c["pos"], c.get("sec_pos")) for p in positions for c in group)

@@ -43,7 +43,7 @@ export async function pickerParams(input: PickerFilters): Promise<{ fp: Record<s
   if (vals(res.card).length) fp.card = vals(res.card).join(",");
   const unresolved = [...(input.team ?? []).filter((_, i) => !res.team[i]?.value), ...(input.country ?? []).filter((_, i) => !res.country[i]?.value), ...(input.card ?? []).filter((_, i) => !res.card[i]?.value)];
   for (const k of ["foot", "ovrMin", "ovrMax", "heightMin", "heightMax", "ageMin", "ageMax", "birthYearMin", "birthYearMax", "sort", "dir"] as const) if (input[k] !== undefined) fp[k] = String(input[k]);
-  for (const k of ["market", "special", "retired"] as const) if (input[k] !== undefined) fp[k] = input[k] ? "1" : "0";
+  for (const k of ["market", "special", "retired", "exPlayers"] as const) if (input[k] !== undefined) fp[k] = input[k] ? "1" : "0";
   for (const k of ["secPos", "canPlay", "adaptable"] as const) if (input[k]?.length) fp[k] = input[k]!.join(",");
   for (const [s, v] of Object.entries(input.minStats ?? {})) if (typeof v === "number" && v > 0) fp[`min_${s}`] = String(v);
   return { fp, pos: input.pos?.[0], unresolved };
@@ -314,6 +314,7 @@ async function runClientToolInner(name: ClientToolName, rawInput: unknown, c: Bu
       if ((input.team && !team) || (input.country && !country)) return { ok: false, error: `Could not match ${!team && input.team ? `team "${input.team}"` : `country "${input.country}"`}. Use lookup_names to find the stored name.` };
       const p = new URLSearchParams({ formation });
       if (team) p.set("team", team);
+      if (team && input.exPlayers) p.set("ex", "1");
       if (country) p.set("country", country);
       if (input.maxOvr) p.set("maxOvr", String(input.maxOvr));
       if (input.includeSpecial) p.set("special", "1");

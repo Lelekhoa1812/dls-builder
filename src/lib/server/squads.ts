@@ -6,7 +6,10 @@ import { FORMATIONS, normalizeFormation, slotFit } from "@/lib/dls/formations";
 import { BENCH_SIZE } from "@/lib/dls/squad";
 import type { PlayerRow } from "@/lib/dls/types";
 
-export type AutofillOptions = { formation: string; team?: string; country?: string; maxOvr?: number; includeSpecial?: boolean };
+export type AutofillOptions = { formation: string; team?: string; country?: string; maxOvr?: number; includeSpecial?: boolean; exPlayers?: boolean };
+
+/** One real player can have many cards; a squad takes only one of them. */
+const person = (p: PlayerRow) => `${p.display_name}|${p.birth_year}`;
 
 /**
  * Best XI for a formation: candidates ranked by OVR, each slot filled greedily (natural fit
@@ -15,11 +18,11 @@ export type AutofillOptions = { formation: string; team?: string; country?: stri
 export async function autofill(o: AutofillOptions): Promise<{ slots: (PlayerRow | null)[]; bench: PlayerRow[] }> {
   const slots = FORMATIONS[o.formation];
   if (!slots) throw new Error("Unknown formation");
-  const key = `autofill:${o.formation}:${o.team ?? ""}:${o.country ?? ""}:${o.maxOvr ?? ""}:${o.includeSpecial ? 1 : 0}`;
+  const key = `autofill2:${o.formation}:${o.team ?? ""}:${o.country ?? ""}:${o.maxOvr ?? ""}:${o.includeSpecial ? 1 : 0}:${o.exPlayers ? 1 : 0}`;
   return cached(key, 3600, async () => {
     const where = ["not hidden", "not retired"];
     const params: unknown[] = [];
-    if (o.team) where.push(inTeams(`$${params.push([o.team])}`));
+    if (o.team) where.push(inTeams(`$${params.push([o.team])}`, o.exPlayers));
     if (o.country) where.push(`country = $${params.push(o.country)}`);
     if (o.maxOvr) where.push(`final_ovr <= $${params.push(o.maxOvr)}`);
     if (!o.includeSpecial && !o.team) where.push("card_type = 'normal'");
@@ -27,7 +30,7 @@ export async function autofill(o: AutofillOptions): Promise<{ slots: (PlayerRow 
       `select ${LIST_COLUMNS} from players where ${where.join(" and ")} order by ovr_exact desc limit ${o.team || o.country ? 200 : 600}`,
       params,
     );
-    const used = new Set<number>();
+    const used = new Set<string>();
     const result: (PlayerRow | null)[] = slots.map(() => null);
     // Hardest roles first: fewer natural candidates.
     const order = slots
@@ -36,14 +39,16 @@ export async function autofill(o: AutofillOptions): Promise<{ slots: (PlayerRow 
     for (const pass of ["natural", "secondary", "adapted"] as const) {
       for (const { i, role } of order) {
         if (result[i]) continue;
-        const pick = pool.find((p) => !used.has(p.id) && slotFit(role, p.pos, p.sec_pos) === pass);
+        const pick = pool.find((p) => !used.has(person(p)) && slotFit(role, p.pos, p.sec_pos) === pass);
         if (pick) {
           result[i] = pick;
-          used.add(pick.id);
+          used.add(person(pick));
         }
       }
     }
-    const bench = pool.filter((p) => !used.has(p.id)).slice(0, BENCH_SIZE);
+    // `add` returns false for a person already on the bench under a better card.
+    const add = (key: string) => !used.has(key) && !!used.add(key);
+    const bench = pool.filter((p) => add(person(p))).slice(0, BENCH_SIZE);
     return { slots: result, bench };
   }, "shared");
 }
