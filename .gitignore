@@ -44,3 +44,6 @@ next-env.d.ts
 
 # local UI audit output (includes captured HTML, not application source)
 /.taste-skill/
+
+# self-hosting: passcode state
+.data/

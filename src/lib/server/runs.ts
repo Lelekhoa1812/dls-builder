@@ -80,6 +80,16 @@ export async function stopRun(id: string) {
   await getRedis()?.set(stopKey(id), 1, { ex: TTL });
 }
 
+/** What has been recorded from event number `from`, returned at once. Null when there is no such recording (yet). */
+export async function readRun(id: string, from: number): Promise<{ body: string; done: boolean } | null> {
+  const redis = getRedis();
+  if (!redis) return null;
+  const [exists, events] = await redis.pipeline().exists(key(id)).lrange<string>(key(id), from, -1).exec<[number, string[]]>();
+  if (!exists) return null;
+  const end = events.indexOf(END);
+  return { body: (end >= 0 ? events.slice(0, end) : events).join(""), done: end >= 0 };
+}
+
 /** The recorded reply from event number `from`, following it live until it ends. Null when there is no such recording. */
 export async function replayRun(id: string, from: number, signal: AbortSignal): Promise<ReadableStream<Uint8Array> | null> {
   const redis = getRedis();

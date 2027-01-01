@@ -81,6 +81,57 @@ function asNewMessage(res: Response): Response {
   return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
 }
 
+/**
+ * Cloudflare's free tunnel hands a response over only when it has ended, so there a reply is followed by asking for the
+ * recording again and again instead of streaming it. `dls:poll` forces the same for testing.
+ */
+function buffered() {
+  try {
+    return location.hostname.endsWith(".trycloudflare.com") || localStorage.getItem("dls:poll") === "1";
+  } catch {
+    return false;
+  }
+}
+
+const POLL_MS = 700;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The recorded reply as a stream built from short requests. A 204 answer means there is no recording. */
+export async function polled(id: string, from: number, signal: AbortSignal | null | undefined, wait = POLL_MS): Promise<Response> {
+  let at = from;
+  let failures = 0;
+  const ask = () => fetch(`/api/runs/${id}?poll=1&from=${at}`, { signal: signal ?? undefined, cache: "no-store" });
+  let next: Response | null = await ask();
+  if (next.status === 204 || !next.ok) return next;
+  const encode = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(out) {
+      for (;;) {
+        signal?.throwIfAborted();
+        try {
+          const res: Response = next ?? (await ask());
+          next = null;
+          if (res.status !== 200) throw new Error(`poll answered ${res.status}`);
+          const text = await res.text();
+          const done = res.headers.get("x-run-done") === "1";
+          failures = 0;
+          at += text.split("\n\n").length - 1;
+          if (text) out.enqueue(encode.encode(text));
+          if (done) return out.close();
+          await pause(wait);
+          if (text) return;
+        } catch (e) {
+          signal?.throwIfAborted();
+          // Reads as a dropped connection, which is picked up again later.
+          if (++failures > 8) throw new Error(`network error: ${(e as Error).message}`);
+          await pause(wait * failures);
+        }
+      }
+    },
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+
 /** Stop, New chat and steering abort this signal, and only those end the run on the server. A lost connection does not. */
 function stopOnAbort(signal: AbortSignal | null | undefined, chat: string, p: Pending) {
   signal?.addEventListener("abort", () => {
@@ -104,7 +155,7 @@ export function resumable(chat: string) {
         live.set(chat, p);
         stopOnAbort(init?.signal, chat, p);
         const fresh = p.seen === 0;
-        const res = await fetch(url, init);
+        const res = buffered() ? await polled(p.id, p.seen, init?.signal) : await fetch(url, init);
         if (res.status === 204) {
           settleRun(chat);
           // Say so rather than leave a question unanswered or half a reply looking finished.
@@ -126,6 +177,14 @@ export function resumable(chat: string) {
         p.answered = true;
         keep(chat, p);
       } else settleRun(chat);
+      if (res.ok && buffered()) {
+        const follow = await polled(p.id, 0, init?.signal);
+        if (follow.status === 200) {
+          // The server records the reply whether or not this response is read to its end.
+          void res.body?.cancel().catch(() => {});
+          return counted(follow, p);
+        }
+      }
       return counted(res, p);
     }) as typeof fetch,
   };

@@ -63,8 +63,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </div>
           </footer>
         </NuqsAdapter>
-        <Analytics />
-        <SpeedInsights />
+        {/* Their scripts exist only on Vercel. */}
+        {process.env.VERCEL && (
+          <>
+            <Analytics />
+            <SpeedInsights />
+          </>
+        )}
       </body>
     </html>
   );

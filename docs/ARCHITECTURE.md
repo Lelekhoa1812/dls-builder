@@ -142,6 +142,14 @@ All three chats keep working when their panel closes, the user moves page, or a 
 
 Plain filters are ANDed. `allOf`, `anyOf` and `noneOf` add groups of the same filters, one level of nesting deep, built into parameterised SQL by `buildWhere`. Groups are strict: an unknown field or an empty group is an error, because it would silently match every card. Page URLs cannot set them.
 
+## Self-hosting behind a Cloudflare quick tunnel
+
+`scripts/selfhost.sh start` builds the site, serves it on 127.0.0.1:3200, opens a free `trycloudflare.com` tunnel and keeps the Mac awake; `stop` and `status` do the rest. The address changes on every start, and nothing restarts after a reboot. Do not run `pnpm build` while it is serving: it replaces the files in use.
+
+When `SITE_PASSCODE` is set (in the git-ignored `.env.tunnel`), `src/proxy.ts` puts an 8-digit passcode in front of every page and API except card images. "Forgot or reset" emails a random code to `SITE_RESET_EMAIL` over SMTP; using it replaces the passcode and signs other devices out. State (hashes and the cookie key) is in `.data/gate.json`; deleting it returns to `SITE_PASSCODE`.
+
+A quick tunnel delivers a response only once it has ended, so on that host the chats follow the recorded reply with short requests (`polled` in `src/lib/chat/resumable.ts`) instead of a stream.
+
 ## Page agents
 
 Scout (players, clubs, nations), Compare analyst, Update analyst (versions) and Rewards guide (seasons) share one route, `/api/agents/[agent]`, and one panel, `src/components/agents/agent-dock.tsx`. Each agent is a file in `src/lib/agents/` with instructions, tools and a page context; `meta.ts` says which paths it serves.
