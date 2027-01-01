@@ -152,7 +152,7 @@ A quick tunnel delivers a response only once it has ended, so on that host the c
 
 ## Extra positions and former clubs
 
-`data/enrichment/players.json` holds, per person (name and date of birth), the positions they have started in at least five times and the clubs they have played for. `scripts/seed.ts` merges it into the cards on every import: `sec_pos` becomes a comma-separated list and `past_teams` backs "Including ex-players". Keeper cards are never changed.
+`data/enrichment/players.json` holds, per person (name and date of birth), the positions they have started in at least five times and the clubs they have played for. `scripts/seed.ts` merges it into the cards on every import: `sec_pos` becomes a comma-separated list and `past_teams` backs "Including ex-players". Keeper cards are never changed. `data/enrichment/legends.json` adds hand-researched positions, with sources, for special-card players the line-up data does not cover.
 
 To rebuild it, download `players`, `transfers`, `game_lineups` and `clubs` `.csv.gz` from [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (CC0) into a folder, then run `python3 -I scripts/enrich/build.py <folder>`, `python3 -I scripts/enrich/wikidata.py <folder>` (Wikidata, CC0, for people the dataset lacks) and `build.py` once more.
 

@@ -22,6 +22,11 @@ test("a special card with only a birth year is the same person", () => {
   assert.deepEqual(apply(special).past_teams, ["Arsenal", "R Madrid"]);
 });
 
+test("researched legend positions are added by name and birth year", () => {
+  const got = enrich([card], {}, { "martin odegaard|1998": { p: ["RW", "AM"], sources: [] } })(card);
+  assert.equal(got.sec_pos, "CM,RW");
+});
+
 test("former clubs are searched only when asked", () => {
   assert.ok(!buildWhere(parseFilters({ team: "R Madrid" })).where.includes("past_teams"));
   assert.ok(buildWhere(parseFilters({ team: "R Madrid", exPlayers: "1" })).where.includes("past_teams"));

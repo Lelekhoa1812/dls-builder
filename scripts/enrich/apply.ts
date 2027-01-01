@@ -15,7 +15,11 @@ export function personKey(c: Card): string | null {
   return `${name}|${c.birth_year}-${String(c.birth_month ?? 0).padStart(2, "0")}-${String(c.birth_day ?? 0).padStart(2, "0")}`;
 }
 
-export function enrich(cards: Card[], data: Record<string, Extra> = JSON.parse(readFileSync("data/enrichment/players.json", "utf8"))) {
+const read = <T,>(file: string): T => JSON.parse(readFileSync(`data/enrichment/${file}`, "utf8"));
+/** Hand-researched positions, each with its source, for people the line-up data is too recent for. Keyed by name and birth year. */
+type Researched = Record<string, { p: string[]; sources: string[] }>;
+
+export function enrich(cards: Card[], data: Record<string, Extra> = read("players.json"), legends: Researched = read("legends.json")) {
   // Many special cards record only the birth year: they take the key of the one fully dated namesake of that year.
   const dated = new Map<string, Set<string>>();
   for (const c of cards) {
@@ -38,7 +42,8 @@ export function enrich(cards: Card[], data: Record<string, Extra> = JSON.parse(r
     const extra = (key && data[key]) || {};
     const own = c.sec_pos ? c.sec_pos.split(",") : [];
     // A goalkeeper card stays a goalkeeper, and an outfield card never gains goal.
-    const added = c.pos === "GK" ? [] : (extra.p ?? []);
+    const legend = legends[words(`${(c.fname ?? "").trim()} ${(c.lname ?? c.name).trim()}`) + `|${c.birth_year}`];
+    const added = c.pos === "GK" ? [] : [...(extra.p ?? []), ...(legend?.p ?? [])];
     const seconds = [...new Set([...own, ...added])].filter((p) => p !== c.pos);
     const teams = [...new Set([...(extra.t ?? []), ...((key && onCards.get(key)) || [])])].sort();
     return { sec_pos: seconds.length ? seconds.join(",") : null, past_teams: teams };
